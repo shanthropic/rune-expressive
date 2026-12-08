@@ -3,10 +3,16 @@
 extern crate rune as rune_core;
 
 pub mod color;
+pub mod elevation;
+pub mod interaction;
+pub mod layout;
+pub mod motion;
 pub mod shape;
 pub mod typography;
 
 pub use color::ColorScheme;
+pub use interaction::TextSelectionColors;
+pub use motion::MotionScheme;
 pub use shape::Shapes;
 pub use typography::Typography;
 
