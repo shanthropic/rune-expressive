@@ -1,0 +1,20 @@
+[package]
+name = "rune-expressive"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Material 3 Expressive design foundations for Rune"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767", default-features = false }
+
+[patch.crates-io]
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
