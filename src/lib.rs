@@ -6,6 +6,7 @@ pub mod color;
 pub mod elevation;
 pub mod interaction;
 pub mod layout;
+pub mod material_shapes;
 pub mod motion;
 pub mod shape;
 pub mod typography;
