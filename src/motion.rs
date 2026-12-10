@@ -15,17 +15,14 @@
 //! Material motion foundations from AndroidX Material3 1.6.0-alpha03,
 //! commit `eb1a68925b0b9759246783c594a7533e600dbc8c`.
 //!
-//! `MotionScheme.kt` and `ExpressiveMotionTokens.kt` define the six physical
-//! springs. Spatial springs animate bounds and shape; effects springs animate
-//! color and opacity without overshoot. Legacy duration/easing tokens and the
-//! official web approximations are separate from these spring parameters.
+//! `MotionScheme.kt` and its token files define six physical springs. Their
+//! AndroidX stiffness and damping-ratio values remain available as-is. Spatial
+//! tokens are underdamped and effects tokens critically damped; a trajectory's
+//! overshoot also depends on its starting velocity. Legacy duration and easing
+//! tokens are separate from these spring parameters.
 //! Reduced motion is a runtime accessibility policy, not another static spring slot.
-//! Components choose a slot; this module does not prescribe component recipes.
-//! Consumers read Rune's current reduced-motion preference at runtime; a theme
-//! must not set the commit-wide `Cx` override for a nested subtree.
 
-use rune::{Curve, Easing, Spring};
-use std::time::Duration;
+use rune::{Anim, Blend, Curve, Spring, Velocity};
 
 const DEFAULT_EFFECTS: SpringSpec = SpringSpec {
     stiffness: 1600.0,
@@ -48,82 +45,156 @@ pub struct SpringSpec {
 }
 
 impl SpringSpec {
-    /// Preserves the physical parameters in Rune's duration/bounce representation.
+    /// Approximates these AndroidX parameters with Rune's duration/bounce spring.
     ///
-    /// Rune's duration is the undamped period `2π / sqrt(stiffness)`, not the
-    /// spring's settling time or the duration of a web fallback. This always
-    /// creates a spring; represent instant motion with `Spring::NONE` or
-    /// `Curve::Instant` explicitly.
-    pub fn to_rune(self) -> Spring {
-        assert!(self.stiffness.is_finite() && self.stiffness > 0.0);
-        assert!(self.damping_ratio.is_finite() && self.damping_ratio > 0.0);
-        Spring::from_omega_zeta(self.stiffness.sqrt(), self.damping_ratio)
+    /// Rune derives duration as `2π / sqrt(stiffness)` and bounce from the
+    /// damping ratio. The f32 conversion can round, and Rune bounds bounce to
+    /// [-0.999, 0.999], so retain this `SpringSpec` when the exact AndroidX
+    /// parameters matter. Returns `None` for parameters outside Rune's range.
+    /// This conversion does not promise matching sampled values or a matching
+    /// completion time to AndroidX's finite animation spec.
+    pub fn to_rune_approx(self) -> Option<Spring> {
+        if !self.stiffness.is_finite()
+            || self.stiffness <= 0.0
+            || !self.damping_ratio.is_finite()
+            || self.damping_ratio <= 0.0
+        {
+            return None;
+        }
+
+        let duration = std::f32::consts::TAU / self.stiffness.sqrt();
+        let bounce = if self.damping_ratio <= 1.0 {
+            1.0 - self.damping_ratio
+        } else {
+            1.0 / self.damping_ratio - 1.0
+        };
+        if !duration.is_finite()
+            || duration <= 0.0
+            || duration >= 1e4
+            || !(-0.999..=0.999).contains(&bounce)
+        {
+            return None;
+        }
+
+        Some(Spring::new(duration, bounce))
     }
 }
 
-impl From<SpringSpec> for Spring {
-    fn from(spec: SpringSpec) -> Self {
-        spec.to_rune()
+/// An AndroidX spring or a Rune-native finite curve in one motion slot.
+///
+/// AndroidX accepts generic finite animation specs; Rune expresses animations as
+/// scalar curves. Conversion rejects decay and invalid timing/physics parameters.
+/// Easing parameters follow Rune's native contract.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MotionSpec {
+    Spring(SpringSpec),
+    Curve(Curve),
+}
+
+impl MotionSpec {
+    /// Converts a Material spring approximately and returns its Rune animation policy.
+    ///
+    /// Tweens use replacement and zero incoming velocity, matching Compose's finite tween
+    /// behavior. Rune springs retain their normal merged, interruptible velocity.
+    /// Returns `None` for decay, non-finite or negative durations, invalid springs,
+    /// or non-finite Hermite end velocities. Zero-duration tweens/Hermites are instant.
+    pub fn to_rune_approx(self) -> Option<Anim> {
+        match self {
+            Self::Spring(spec) => spec.to_rune_approx().map(|spring| Anim::new(spring.into())),
+            Self::Curve(Curve::Decay(_)) => None,
+            Self::Curve(Curve::Spring(spring))
+                if !spring.duration.is_finite()
+                    || spring.duration <= 0.0
+                    || spring.duration >= 1e4
+                    || !spring.bounce.is_finite()
+                    || spring.bounce <= -1.0
+                    || spring.bounce >= 1.0 =>
+            {
+                None
+            }
+            Self::Curve(Curve::Tween { duration, .. } | Curve::Hermite { duration, .. })
+                if !duration.is_finite() || duration < 0.0 =>
+            {
+                None
+            }
+            Self::Curve(Curve::Hermite { end_velocity, .. }) if !end_velocity.is_finite() => None,
+            Self::Curve(curve @ Curve::Tween { .. }) => Some(Anim {
+                blend: Blend::Merge,
+                velocity: Velocity::Zero,
+                ..Anim::new(curve)
+            }),
+            Self::Curve(curve) => Some(Anim::new(curve)),
+        }
     }
 }
 
-impl From<SpringSpec> for Curve {
-    fn from(spec: SpringSpec) -> Self {
-        Self::Spring(spec.to_rune())
+impl From<SpringSpec> for MotionSpec {
+    fn from(value: SpringSpec) -> Self {
+        Self::Spring(value)
     }
 }
 
-/// The six motion slots in the AndroidX Material motion scheme.
+impl From<Curve> for MotionSpec {
+    fn from(value: Curve) -> Self {
+        Self::Curve(value)
+    }
+}
+
+/// The six AndroidX motion slots, with exact spring tokens or custom Rune curves.
+///
+/// Rune curves allow finite custom motion without reimplementing Compose's generic
+/// `FiniteAnimationSpec` interface. Conversion does not reproduce its vector-specific
+/// visibility thresholds or completion times.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionScheme {
-    pub default_spatial: SpringSpec,
-    pub fast_spatial: SpringSpec,
-    pub slow_spatial: SpringSpec,
-    pub default_effects: SpringSpec,
-    pub fast_effects: SpringSpec,
-    pub slow_effects: SpringSpec,
+    pub default_spatial: MotionSpec,
+    pub fast_spatial: MotionSpec,
+    pub slow_spatial: MotionSpec,
+    pub default_effects: MotionSpec,
+    pub fast_effects: MotionSpec,
+    pub slow_effects: MotionSpec,
 }
 
 impl MotionScheme {
     /// Exact values from `ExpressiveMotionTokens.kt`, token version 41.1.19.
     pub const fn expressive() -> Self {
         Self {
-            default_spatial: SpringSpec {
+            default_spatial: MotionSpec::Spring(SpringSpec {
                 stiffness: 380.0,
                 damping_ratio: 0.8,
-            },
-            fast_spatial: SpringSpec {
+            }),
+            fast_spatial: MotionSpec::Spring(SpringSpec {
                 stiffness: 800.0,
                 damping_ratio: 0.6,
-            },
-            slow_spatial: SpringSpec {
+            }),
+            slow_spatial: MotionSpec::Spring(SpringSpec {
                 stiffness: 200.0,
                 damping_ratio: 0.8,
-            },
-            default_effects: DEFAULT_EFFECTS,
-            fast_effects: FAST_EFFECTS,
-            slow_effects: SLOW_EFFECTS,
+            }),
+            default_effects: MotionSpec::Spring(DEFAULT_EFFECTS),
+            fast_effects: MotionSpec::Spring(FAST_EFFECTS),
+            slow_effects: MotionSpec::Spring(SLOW_EFFECTS),
         }
     }
 
     /// Exact values from `StandardMotionTokens.kt`, token version 41.1.19.
     pub const fn standard() -> Self {
         Self {
-            default_spatial: SpringSpec {
+            default_spatial: MotionSpec::Spring(SpringSpec {
                 stiffness: 700.0,
                 damping_ratio: 0.9,
-            },
-            fast_spatial: SpringSpec {
+            }),
+            fast_spatial: MotionSpec::Spring(SpringSpec {
                 stiffness: 1400.0,
                 damping_ratio: 0.9,
-            },
-            slow_spatial: SpringSpec {
+            }),
+            slow_spatial: MotionSpec::Spring(SpringSpec {
                 stiffness: 300.0,
                 damping_ratio: 0.9,
-            },
-            default_effects: DEFAULT_EFFECTS,
-            fast_effects: FAST_EFFECTS,
-            slow_effects: SLOW_EFFECTS,
+            }),
+            default_effects: MotionSpec::Spring(DEFAULT_EFFECTS),
+            fast_effects: MotionSpec::Spring(FAST_EFFECTS),
+            slow_effects: MotionSpec::Spring(SLOW_EFFECTS),
         }
     }
 }
@@ -171,94 +242,4 @@ pub mod easing {
     pub const STANDARD: Easing = Easing::cubic(0.2, 0.0, 0.0, 1.0);
     pub const STANDARD_ACCELERATE: Easing = Easing::cubic(0.3, 0.0, 1.0, 1.0);
     pub const STANDARD_DECELERATE: Easing = Easing::cubic(0.0, 0.0, 0.0, 1.0);
-}
-
-/// A fixed-duration fallback, separate from a physical spring.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TweenSpec {
-    pub duration: Duration,
-    pub easing: Easing,
-}
-
-impl TweenSpec {
-    pub fn to_rune(self) -> Curve {
-        Curve::tween(self.duration.as_secs_f32(), self.easing)
-    }
-}
-
-/// Official web approximations for uninterrupted animations without gestures.
-///
-/// These come from the Material web conversion table, retrieved 2026-12-09:
-/// <https://m3.material.io/styles/motion/overview/specs>.
-/// Prefer the physical [`MotionScheme`] springs for interruptible Rune motion.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WebMotionFallbacks {
-    pub default_spatial: TweenSpec,
-    pub fast_spatial: TweenSpec,
-    pub slow_spatial: TweenSpec,
-    pub default_effects: TweenSpec,
-    pub fast_effects: TweenSpec,
-    pub slow_effects: TweenSpec,
-}
-
-impl WebMotionFallbacks {
-    /// Official fallback curves for the Expressive scheme.
-    pub const fn expressive() -> Self {
-        Self {
-            default_spatial: TweenSpec {
-                duration: Duration::from_millis(500),
-                easing: Easing::cubic(0.38, 1.21, 0.22, 1.0),
-            },
-            fast_spatial: TweenSpec {
-                duration: Duration::from_millis(350),
-                easing: Easing::cubic(0.42, 1.67, 0.21, 0.90),
-            },
-            slow_spatial: TweenSpec {
-                duration: Duration::from_millis(650),
-                easing: Easing::cubic(0.39, 1.29, 0.35, 0.98),
-            },
-            default_effects: TweenSpec {
-                duration: Duration::from_millis(200),
-                easing: Easing::cubic(0.34, 0.80, 0.34, 1.0),
-            },
-            fast_effects: TweenSpec {
-                duration: Duration::from_millis(150),
-                easing: Easing::cubic(0.31, 0.94, 0.34, 1.0),
-            },
-            slow_effects: TweenSpec {
-                duration: Duration::from_millis(300),
-                easing: Easing::cubic(0.34, 0.88, 0.34, 1.0),
-            },
-        }
-    }
-
-    /// Official fallback curves for the Standard scheme.
-    pub const fn standard() -> Self {
-        Self {
-            default_spatial: TweenSpec {
-                duration: Duration::from_millis(500),
-                easing: Easing::cubic(0.27, 1.06, 0.18, 1.0),
-            },
-            fast_spatial: TweenSpec {
-                duration: Duration::from_millis(350),
-                easing: Easing::cubic(0.27, 1.06, 0.18, 1.0),
-            },
-            slow_spatial: TweenSpec {
-                duration: Duration::from_millis(750),
-                easing: Easing::cubic(0.27, 1.06, 0.18, 1.0),
-            },
-            default_effects: TweenSpec {
-                duration: Duration::from_millis(200),
-                easing: Easing::cubic(0.34, 0.80, 0.34, 1.0),
-            },
-            fast_effects: TweenSpec {
-                duration: Duration::from_millis(150),
-                easing: Easing::cubic(0.31, 0.94, 0.34, 1.0),
-            },
-            slow_effects: TweenSpec {
-                duration: Duration::from_millis(300),
-                easing: Easing::cubic(0.34, 0.88, 0.34, 1.0),
-            },
-        }
-    }
 }
