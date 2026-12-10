@@ -32,7 +32,7 @@
 //! [`Morph`] ports AndroidX's measured-feature mapping, contour shifting, cubic splitting, and
 //! interpolation. Rune flattens only when the resulting path is converted at its drawing size.
 
-use rune_core::{Color, Path, Shape};
+use rune::{Color, Path, Shape};
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
@@ -401,6 +401,25 @@ impl RoundedPolygon {
         bounds
     }
 
+    /// Returns AndroidX's rotation-bounds estimate, sampling each cubic's anchor and midpoint
+    /// around the polygon center. This is not an exact bound for arbitrary custom cubics.
+    pub fn calculate_max_bounds(&self) -> [f32; 4] {
+        let mut max_distance_squared: f32 = 0.0;
+        for cubic in &self.cubics {
+            let anchor = sub(cubic.anchor0, self.center);
+            let midpoint = sub(cubic.point_on_curve(0.5), self.center);
+            max_distance_squared =
+                max_distance_squared.max(dot(anchor, anchor).max(dot(midpoint, midpoint)));
+        }
+        let distance = max_distance_squared.sqrt();
+        [
+            self.center[0] - distance,
+            self.center[1] - distance,
+            self.center[0] + distance,
+            self.center[1] + distance,
+        ]
+    }
+
     /// Centers the control bounds in a unit square, preserving their aspect ratio.
     /// Panics for a zero-sized polygon, which cannot be normalized.
     pub fn normalized(&self) -> Self {
@@ -441,7 +460,7 @@ impl RoundedPolygon {
 
     /// As [`Self::to_path_at_size`], with the source-compatible start-angle override.
     pub fn to_path_at_size_with_start_angle(&self, size: Point, start_angle: i32) -> Path {
-        sized_path_from_cubics(&self.cubics, size, start_angle, self.center)
+        sized_path_from_cubics(&self.cubics, size, start_angle, self.center, true)
     }
 
     pub fn to_shape(&self, size: Point, color: Color) -> Shape {
@@ -798,11 +817,20 @@ fn positive_modulo(value: f32, modulo: f32) -> f32 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Morph {
     matched: Vec<(Cubic, Cubic)>,
+    bounds: [[f32; 4]; 2],
+    max_bounds: [f32; 4],
 }
 
 impl Morph {
     /// Matches corners by convexity and proximity, then aligns and splits their measured cubics.
     pub fn new(start: &RoundedPolygon, end: &RoundedPolygon) -> Self {
+        let bounds = [true, false].map(|approximate| {
+            union_bounds(
+                start.calculate_bounds(approximate),
+                end.calculate_bounds(approximate),
+            )
+        });
+        let max_bounds = union_bounds(start.calculate_max_bounds(), end.calculate_max_bounds());
         let start = MeasuredPolygon::measure(start);
         let end = MeasuredPolygon::measure(end);
         let feature_map = feature_mapping(&start.features, &end.features);
@@ -852,7 +880,11 @@ impl Morph {
             start_cubic.is_none() && end_cubic.is_none(),
             "expected both polygons' cubics to be fully matched"
         );
-        Self { matched }
+        Self {
+            matched,
+            bounds,
+            max_bounds,
+        }
     }
 
     /// The upstream linear cubic interpolation, including an exactly closed final anchor.
@@ -879,6 +911,17 @@ impl Morph {
         &self.matched
     }
 
+    /// Returns the union of the start and end polygon bounds.
+    pub fn calculate_bounds(&self, approximate: bool) -> [f32; 4] {
+        let index = usize::from(!approximate);
+        self.bounds[index]
+    }
+
+    /// Returns the union of the start and end polygons' sampled rotation-bounds estimates.
+    pub fn calculate_max_bounds(&self) -> [f32; 4] {
+        self.max_bounds
+    }
+
     /// Exports a flattened interpolated path in the morph's source coordinates.
     ///
     /// Coordinates are not constrained to `[0, 1]`; normalize the input polygons before creating
@@ -893,7 +936,8 @@ impl Morph {
         path_from_cubics(&self.as_cubics(progress), start_angle, [0.0, 0.0])
     }
 
-    /// Scales and centers the interpolated cubic control-point bounds before Rune flattens them.
+    /// Scales the interpolated source coordinates before Rune flattens them, preserving their
+    /// translation relative to the source origin.
     pub fn to_path_at_size(&self, progress: f32, size: Point) -> Path {
         self.to_path_at_size_with_start_angle(progress, size, 0)
     }
@@ -905,7 +949,36 @@ impl Morph {
         size: Point,
         start_angle: i32,
     ) -> Path {
-        sized_path_from_cubics(&self.as_cubics(progress), size, start_angle, [0.0, 0.0])
+        sized_path_from_cubics(
+            &self.as_cubics(progress),
+            size,
+            start_angle,
+            [0.0, 0.0],
+            false,
+        )
+    }
+
+    /// Rune sizing convenience that centers each frame's interpolated control bounds.
+    ///
+    /// Unlike upstream morph path conversion, this removes endpoint translation.
+    pub fn to_centered_path_at_size(&self, progress: f32, size: Point) -> Path {
+        self.to_centered_path_at_size_with_start_angle(progress, size, 0)
+    }
+
+    /// As [`Self::to_centered_path_at_size`], with the source-compatible start-angle override.
+    pub fn to_centered_path_at_size_with_start_angle(
+        &self,
+        progress: f32,
+        size: Point,
+        start_angle: i32,
+    ) -> Path {
+        sized_path_from_cubics(
+            &self.as_cubics(progress),
+            size,
+            start_angle,
+            [0.0, 0.0],
+            true,
+        )
     }
 }
 
@@ -995,7 +1068,7 @@ impl MaterialShapes {
             Self::Square => rectangle(1.0, 1.0, [round(0.3); 4]),
             Self::Slanted => recipe!(2, false; (0.926,0.970,0.189,0.811), (-0.021,0.967,0.187,0.057)),
             Self::Arch => regular(4, 1.0, &[round(1.0), round(1.0), round(0.2), round(0.2)])
-                .transformed(|p| rotate(p, -135.0)),
+                .transformed(|p| rotate_matrix(p, -135.0)),
             Self::Fan => recipe!(1, false; (1.004,1.000,0.148,0.417), (0.000,1.000,0.151,0.0), (0.000,-0.003,0.148,0.0), (0.978,0.020,0.803,0.0)),
             Self::Arrow => recipe!(1, false; (0.500,0.892,0.313,0.0), (-0.216,1.050,0.207,0.0), (0.499,-0.160,0.215,1.000), (1.225,1.060,0.211,0.0)),
             Self::SemiCircle => {
@@ -1003,9 +1076,10 @@ impl MaterialShapes {
             }
             Self::Oval => circle(8)
                 .transformed(|p| [p[0], p[1] * 0.64])
-                .transformed(|p| rotate(p, -45.0)),
+                .transformed(|p| rotate_matrix(p, -45.0)),
             Self::Pill => recipe!(2, true; (0.961,0.039,0.426,0.0), (1.001,0.428,0.0,0.0), (1.000,0.609,1.000,0.0)),
-            Self::Triangle => regular(3, 1.0, &[round(0.2); 3]).transformed(|p| rotate(p, -90.0)),
+            Self::Triangle => regular(3, 1.0, &[round(0.2); 3])
+                .transformed(|p| rotate_matrix(p, -90.0)),
             Self::Diamond => recipe!(2, false; (0.500,1.096,0.151,0.524), (0.040,0.500,0.159,0.0)),
             Self::ClamShell => recipe!(2, false; (0.171,0.841,0.159,0.0), (-0.020,0.500,0.140,0.0), (0.170,0.159,0.159,0.0)),
             Self::Pentagon => recipe!(1, true; (0.500,-0.009,0.172,0.0), (1.030,0.365,0.164,0.0), (0.828,0.970,0.169,0.0)),
@@ -1014,9 +1088,12 @@ impl MaterialShapes {
             Self::VerySunny => recipe!(8, false; (0.500,1.080,0.085,0.0), (0.358,0.843,0.085,0.0)),
             Self::Cookie4Sided => recipe!(4, false; (1.237,1.236,0.258,0.0), (0.500,0.918,0.233,0.0)),
             Self::Cookie6Sided => recipe!(6, false; (0.723,0.884,0.394,0.0), (0.500,1.099,0.398,0.0)),
-            Self::Cookie7Sided => star(7, 0.75, round(0.5)).transformed(|p| rotate(p, -90.0)),
-            Self::Cookie9Sided => star(9, 0.8, round(0.5)).transformed(|p| rotate(p, -90.0)),
-            Self::Cookie12Sided => star(12, 0.8, round(0.5)).transformed(|p| rotate(p, -90.0)),
+            Self::Cookie7Sided => star(7, 0.75, round(0.5))
+                .transformed(|p| rotate_matrix(p, -90.0)),
+            Self::Cookie9Sided => star(9, 0.8, round(0.5))
+                .transformed(|p| rotate_matrix(p, -90.0)),
+            Self::Cookie12Sided => star(12, 0.8, round(0.5))
+                .transformed(|p| rotate_matrix(p, -90.0)),
             Self::Ghostish => recipe!(1, true; (0.500,0.0,1.000,0.0), (1.0,0.0,1.000,0.0), (1.0,1.140,0.254,0.106), (0.575,0.906,0.253,0.0)),
             Self::Clover4Leaf => recipe!(4, true; (0.500,0.074,0.0,0.0), (0.725,-0.099,0.476,0.0)),
             Self::Clover8Leaf => recipe!(8, false; (0.500,0.036,0.0,0.0), (0.758,-0.101,0.209,0.0)),
@@ -1183,79 +1260,62 @@ impl RoundedCorner {
 }
 
 fn path_from_cubics(cubics: &[Cubic], start_angle: i32, pivot: Point) -> Path {
+    transformed_path_from_cubics(cubics, None, start_angle, pivot, false)
+}
+
+fn sized_path_from_cubics(
+    cubics: &[Cubic],
+    size: Point,
+    start_angle: i32,
+    pivot: Point,
+    center_bounds: bool,
+) -> Path {
+    if !finite(size) || size[0] <= 0.0 || size[1] <= 0.0 || cubics.is_empty() {
+        return Path::new();
+    }
+    transformed_path_from_cubics(cubics, Some(size), start_angle, pivot, center_bounds)
+}
+
+fn transformed_path_from_cubics(
+    cubics: &[Cubic],
+    size: Option<Point>,
+    start_angle: i32,
+    pivot: Point,
+    center_bounds: bool,
+) -> Path {
     if cubics.is_empty() {
         return Path::new();
     }
     let rotation = if start_angle == 0 {
-        0.0
+        None
     } else {
         let first = sub(cubics[0].anchor0, pivot);
         let angle = (f64::from(first[1].atan2(first[0])) * 180.0 / std::f64::consts::PI) as f32;
-        -angle + start_angle as f32
+        Some(-angle + start_angle as f32)
     };
-    let cubics: Vec<_> = cubics
-        .iter()
-        .map(|c| {
-            c.transformed(&|p| {
-                if start_angle == 0 {
-                    p
-                } else {
-                    rotate(p, rotation)
-                }
-            })
-        })
-        .collect();
-    if !cubics.iter().flat_map(Cubic::points).all(finite) {
-        return Path::new();
-    }
-    let first = cubics[0].anchor0;
-    let mut path = Path::new().move_to(first);
-    for cubic in cubics {
-        path = path.cubic_to(cubic.control0, cubic.control1, cubic.anchor1);
-    }
-    path.close()
-}
-
-fn sized_path_from_cubics(cubics: &[Cubic], size: Point, start_angle: i32, pivot: Point) -> Path {
-    if !finite(size) || size[0] <= 0.0 || size[1] <= 0.0 || cubics.is_empty() {
-        return Path::new();
-    }
-    let rotation = if start_angle == 0 {
-        0.0
-    } else {
-        let first = sub(cubics[0].anchor0, pivot);
-        let angle = (f64::from(first[1].atan2(first[0])) * 180.0 / std::f64::consts::PI) as f32;
-        -angle + start_angle as f32
+    let transform = |point: Point| {
+        let point = rotation.map_or(point, |degrees| rotate_matrix(point, degrees));
+        size.map_or(point, |size| [point[0] * size[0], point[1] * size[1]])
     };
-    let cubics: Vec<_> = cubics
-        .iter()
-        .map(|c| {
-            c.transformed(&|p| {
-                let p = if start_angle == 0 {
-                    p
-                } else {
-                    rotate(p, rotation)
-                };
-                [p[0] * size[0], p[1] * size[1]]
-            })
-        })
-        .collect();
-    if !cubics.iter().flat_map(Cubic::points).all(finite) {
-        return Path::new();
-    }
-    let first = cubics[0].anchor0;
+    let first = transform(cubics[0].anchor0);
     let mut bounds = [first[0], first[1], first[0], first[1]];
-    for cubic in &cubics {
-        for point in cubic.points() {
+    for cubic in cubics {
+        for point in cubic.transformed(&transform).points() {
+            if !finite(point) {
+                return Path::new();
+            }
             include_point(&mut bounds, point);
         }
     }
-    let offset = [
-        size[0] / 2.0 - (bounds[0] + bounds[2]) / 2.0,
-        size[1] / 2.0 - (bounds[1] + bounds[3]) / 2.0,
-    ];
+    let offset = size.filter(|_| center_bounds).map_or([0.0; 2], |size| {
+        [
+            size[0] / 2.0 - (bounds[0] + bounds[2]) / 2.0,
+            size[1] / 2.0 - (bounds[1] + bounds[3]) / 2.0,
+        ]
+    });
     let mut path = Path::new().move_to(add(first, offset));
     for cubic in cubics {
+        let cubic = cubic.transformed(&transform);
         path = path.cubic_to(
             add(cubic.control0, offset),
             add(cubic.control1, offset),
@@ -1425,6 +1485,11 @@ fn rotate(p: Point, degrees: f32) -> Point {
         p[0] * angle.sin() + p[1] * angle.cos(),
     ]
 }
+fn rotate_matrix(p: Point, degrees: f32) -> Point {
+    let angle = f64::from(degrees) * (std::f64::consts::PI / 180.0);
+    let (sin, cos) = (angle.sin() as f32, angle.cos() as f32);
+    [p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos]
+}
 fn interpolate(a: Point, b: Point, t: f32) -> Point {
     [((1.0 - t) * a[0]) + t * b[0], ((1.0 - t) * a[1]) + t * b[1]]
 }
@@ -1433,4 +1498,12 @@ fn include_point(bounds: &mut [f32; 4], point: Point) {
     bounds[1] = bounds[1].min(point[1]);
     bounds[2] = bounds[2].max(point[0]);
     bounds[3] = bounds[3].max(point[1]);
+}
+fn union_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
 }
