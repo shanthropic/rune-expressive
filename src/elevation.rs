@@ -56,7 +56,7 @@ impl Elevation {
     }
 }
 
-/// Opacity of `surface_tint` over `surface` for an absolute tonal elevation.
+/// Calculated opacity of `surface_tint` before Compose packs it into an sRGB color.
 ///
 /// Parent and child tonal elevations are added before this calculation. A zero
 /// elevation leaves the surface unchanged. The caller composites the tint and
@@ -79,36 +79,42 @@ pub fn accumulated_tonal_elevation(parent_dp: f32, local_dp: f32) -> f32 {
     parent_dp + local_dp
 }
 
-/// Applies the Material tonal overlay using AndroidX's sRGB source-over
-/// compositing, then converts the straight result back to Rune's linear sRGB.
+/// Projects the inputs into Compose's 8-bit sRGB, composites the tint using the
+/// elevation's alpha, and converts the packed result back to Rune's linear sRGB.
 /// Returns the exact surface color at zero elevation.
 pub fn surface_color_at_elevation(
     surface: rune::Color,
     surface_tint: rune::Color,
     accumulated_tonal_elevation_dp: f32,
 ) -> rune::Color {
-    let foreground_alpha = tonal_overlay_opacity(accumulated_tonal_elevation_dp);
-    if foreground_alpha == 0.0 {
+    let overlay_opacity = tonal_overlay_opacity(accumulated_tonal_elevation_dp);
+    if accumulated_tonal_elevation_dp == 0.0 {
         return surface;
     }
 
-    let background_alpha = surface.a;
-    let result_alpha = foreground_alpha + background_alpha * (1.0 - foreground_alpha);
-    if result_alpha == 0.0 {
-        return rune::Color::TRANSPARENT;
-    }
+    // Compose's sRGB Color constructor and component getters round-trip through an ARGB byte.
+    let packed = |value: f32| f32::from((value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8) / 255.0;
+    let foreground_alpha = packed(overlay_opacity);
+    let background_alpha = packed(surface.a);
+    let remaining = 1.0 - foreground_alpha;
+    let result_alpha = foreground_alpha + background_alpha * remaining;
 
-    let background_weight = background_alpha * (1.0 - foreground_alpha);
     let composite = |foreground: f32, background: f32| {
-        let foreground = srgb_encode(foreground);
-        let background = srgb_encode(background);
-        srgb_decode((foreground * foreground_alpha + background * background_weight) / result_alpha)
+        let foreground = packed(srgb_encode(foreground));
+        let background = packed(srgb_encode(background));
+        let channel = if result_alpha == 0.0 {
+            0.0
+        } else {
+            (foreground * foreground_alpha + (background * background_alpha) * remaining)
+                / result_alpha
+        };
+        srgb_decode(packed(channel))
     };
 
     rune::Color {
         r: composite(surface_tint.r, surface.r),
         g: composite(surface_tint.g, surface.g),
         b: composite(surface_tint.b, surface.b),
-        a: result_alpha,
+        a: packed(result_alpha),
     }
 }

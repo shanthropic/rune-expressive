@@ -20,7 +20,7 @@
 //! colors, selected containers, disabled containers, or elevation changes.
 //! Selection is a persistent component state, not an additional state layer.
 
-use crate::color::{ColorRole, ColorScheme};
+use crate::color::{ColorRole, ColorScheme, material_copy_alpha};
 use rune::{Color, Easing};
 use std::time::Duration;
 
@@ -60,7 +60,7 @@ pub enum FocusIndicator {
     InsetRing,
 }
 
-/// Material paints the state layer above the ripple and an inset focus ring above both.
+/// Material draws content, then the ripple, state layer, and optional inset focus ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RippleDrawLayer {
     Content,
@@ -157,9 +157,10 @@ impl ScrimTokens {
     pub const CONTAINER_OPACITY: f32 = 0.32;
 
     pub fn container_color(color_scheme: &ColorScheme) -> Color {
-        color_scheme
-            .color(Self::CONTAINER_COLOR)
-            .alpha(Self::CONTAINER_OPACITY)
+        material_copy_alpha(
+            color_scheme.color(Self::CONTAINER_COLOR),
+            Self::CONTAINER_OPACITY,
+        )
     }
 }
 
@@ -177,7 +178,7 @@ impl TextSelectionColors {
     pub fn from_primary(primary: Color) -> Self {
         Self {
             handle: primary,
-            background: primary.alpha(TEXT_SELECTION_BACKGROUND_OPACITY),
+            background: material_copy_alpha(primary, TEXT_SELECTION_BACKGROUND_OPACITY),
         }
     }
 }

@@ -20,7 +20,19 @@
 //! Source ARGB values are decoded into Rune's linear sRGB colors.
 
 use rune::Color;
-use rune::color::srgb_decode;
+use rune::color::{srgb_decode, srgb_encode};
+
+/// Reproduces AndroidX `Color.copy(alpha)` for Rune's linear-sRGB color storage.
+pub(crate) fn material_copy_alpha(color: Color, alpha: f32) -> Color {
+    let packed = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let unpacked = |channel: f32| srgb_decode(f32::from(packed(srgb_encode(channel))) / 255.0);
+    Color {
+        r: unpacked(color.r),
+        g: unpacked(color.g),
+        b: unpacked(color.b),
+        a: f32::from(packed(alpha)) / 255.0,
+    }
+}
 
 macro_rules! color_roles {
     ($($field:ident: $role:ident = ($light:ident, $dark:ident)),+ $(,)?) => {
