@@ -7,7 +7,7 @@
 //! one sp maps to one Rune logical point. Brand and plain both use sans serif;
 //! the unused variable-typeface tokens do not select Roboto Flex.
 
-use rune_core::{El, Family, LineHeightMode, TextStyle};
+use rune::{Cx, El, Family, LineHeightMode, TextStyle};
 
 /// Material's paragraph defaults that Rune's `TextStyle` cannot express.
 ///
@@ -31,51 +31,47 @@ pub const DEFAULT_LAYOUT_DEFAULTS: LayoutDefaults = LayoutDefaults {
 
 /// A Material text style with its paragraph semantics retained.
 ///
-/// `font` carries Rune's weight, size, absolute line height and tracking.
-/// `font_family` is optional so a shared typography family only fills an absent
-/// family; a supplied family, including sans, is retained. `layout_defaults`
-/// records paragraph behavior Rune cannot apply.
+/// The font family is resolved directly into Rune's `TextStyle`. Paragraph behavior Rune
+/// cannot apply remains available in `layout_defaults`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypographyStyle {
     pub font: TextStyle,
-    pub font_family: Option<Family>,
     pub layout_defaults: LayoutDefaults,
 }
 
 impl TypographyStyle {
-    /// Creates a style with the Rune font family explicitly selected.
+    /// Creates a style with its Rune font family explicitly selected.
     pub const fn new(font: TextStyle) -> Self {
         Self {
             font,
-            font_family: Some(font.family),
             layout_defaults: DEFAULT_LAYOUT_DEFAULTS,
         }
     }
 
-    /// Lets the typography's shared default family supply this style's family.
-    pub const fn inherit_font_family(mut self) -> Self {
-        self.font_family = None;
+    const fn with_font_family(mut self, family: Family) -> Self {
+        self.font = self.font.family(family);
         self
     }
 
-    /// Converts the font properties to a Rune `TextStyle`, resolving an absent family.
-    ///
-    /// The `layout_defaults` value remains available because Rune cannot apply
-    /// those paragraph behaviors; this conversion only returns font metrics.
-    pub const fn to_rune_font(self, default_family: Family) -> TextStyle {
-        self.font.family(match self.font_family {
-            Some(family) => family,
-            None => default_family,
-        })
+    /// Applies this font with Rune's system text scale and Material's absolute line-height mode.
+    pub(crate) fn apply_to<S: 'static>(self, cx: &Cx<S>, text: El) -> El {
+        self.apply_with_scale(text, cx.system_text_scale())
     }
 
-    /// Applies this font and Material's fixed line-height mode to a Rune text element.
-    ///
-    /// AndroidX paragraph defaults that Rune cannot represent remain available
-    /// in `layout_defaults`.
-    pub fn apply_to(self, text: El, default_family: Family) -> El {
-        text.font(self.to_rune_font(default_family))
-            .line_height_mode(LineHeightMode::Absolute)
+    /// Applies this font without system text scaling, for content already host-zoomed.
+    pub(crate) fn apply_unscaled(self, text: El) -> El {
+        self.apply_with_scale(text, 1.0)
+    }
+
+    fn apply_with_scale(self, text: El, scale: f32) -> El {
+        let font = self.font;
+        text.font(TextStyle {
+            size: font.size * scale,
+            line_height: font.line_height * scale,
+            tracking: font.tracking * scale,
+            ..font
+        })
+        .line_height_mode(LineHeightMode::Absolute)
     }
 }
 
@@ -85,8 +81,6 @@ impl TypographyStyle {
 /// field does not change the corresponding emphasized field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Typography {
-    /// Family used only by styles whose `font_family` is `None`.
-    pub default_font_family: Family,
     pub display_large: TypographyStyle,
     pub display_medium: TypographyStyle,
     pub display_small: TypographyStyle,
@@ -126,42 +120,39 @@ impl Default for Typography {
 }
 
 impl Typography {
-    /// Builds all 30 token defaults with a shared fallback font family.
-    ///
-    /// An explicitly supplied style family still takes precedence.
+    /// Builds all 30 token defaults with the supplied family resolved into each style.
     pub const fn with_font_family(family: Family) -> Self {
         Self {
-            default_font_family: family,
-            display_large: style(57.0, 400.0, 64.0, -0.25),
-            display_medium: style(45.0, 400.0, 52.0, 0.0),
-            display_small: style(36.0, 400.0, 44.0, 0.0),
-            headline_large: style(32.0, 400.0, 40.0, 0.0),
-            headline_medium: style(28.0, 400.0, 36.0, 0.0),
-            headline_small: style(24.0, 400.0, 32.0, 0.0),
-            title_large: style(22.0, 400.0, 28.0, 0.0),
-            title_medium: style(16.0, 500.0, 24.0, 0.15),
-            title_small: style(14.0, 500.0, 20.0, 0.1),
-            body_large: style(16.0, 400.0, 24.0, 0.5),
-            body_medium: style(14.0, 400.0, 20.0, 0.25),
-            body_small: style(12.0, 400.0, 16.0, 0.4),
-            label_large: style(14.0, 500.0, 20.0, 0.1),
-            label_medium: style(12.0, 500.0, 16.0, 0.5),
-            label_small: style(11.0, 500.0, 16.0, 0.5),
-            display_large_emphasized: style(57.0, 500.0, 64.0, -0.25),
-            display_medium_emphasized: style(45.0, 500.0, 52.0, 0.0),
-            display_small_emphasized: style(36.0, 500.0, 44.0, 0.0),
-            headline_large_emphasized: style(32.0, 500.0, 40.0, 0.0),
-            headline_medium_emphasized: style(28.0, 500.0, 36.0, 0.0),
-            headline_small_emphasized: style(24.0, 500.0, 32.0, 0.0),
-            title_large_emphasized: style(22.0, 500.0, 28.0, 0.0),
-            title_medium_emphasized: style(16.0, 700.0, 24.0, 0.15),
-            title_small_emphasized: style(14.0, 700.0, 20.0, 0.1),
-            body_large_emphasized: style(16.0, 500.0, 24.0, 0.5),
-            body_medium_emphasized: style(14.0, 500.0, 20.0, 0.25),
-            body_small_emphasized: style(12.0, 500.0, 16.0, 0.4),
-            label_large_emphasized: style(14.0, 700.0, 20.0, 0.1),
-            label_medium_emphasized: style(12.0, 700.0, 16.0, 0.5),
-            label_small_emphasized: style(11.0, 700.0, 16.0, 0.5),
+            display_large: style(57.0, 400.0, 64.0, -0.25).with_font_family(family),
+            display_medium: style(45.0, 400.0, 52.0, 0.0).with_font_family(family),
+            display_small: style(36.0, 400.0, 44.0, 0.0).with_font_family(family),
+            headline_large: style(32.0, 400.0, 40.0, 0.0).with_font_family(family),
+            headline_medium: style(28.0, 400.0, 36.0, 0.0).with_font_family(family),
+            headline_small: style(24.0, 400.0, 32.0, 0.0).with_font_family(family),
+            title_large: style(22.0, 400.0, 28.0, 0.0).with_font_family(family),
+            title_medium: style(16.0, 500.0, 24.0, 0.15).with_font_family(family),
+            title_small: style(14.0, 500.0, 20.0, 0.1).with_font_family(family),
+            body_large: style(16.0, 400.0, 24.0, 0.5).with_font_family(family),
+            body_medium: style(14.0, 400.0, 20.0, 0.25).with_font_family(family),
+            body_small: style(12.0, 400.0, 16.0, 0.4).with_font_family(family),
+            label_large: style(14.0, 500.0, 20.0, 0.1).with_font_family(family),
+            label_medium: style(12.0, 500.0, 16.0, 0.5).with_font_family(family),
+            label_small: style(11.0, 500.0, 16.0, 0.5).with_font_family(family),
+            display_large_emphasized: style(57.0, 500.0, 64.0, -0.25).with_font_family(family),
+            display_medium_emphasized: style(45.0, 500.0, 52.0, 0.0).with_font_family(family),
+            display_small_emphasized: style(36.0, 500.0, 44.0, 0.0).with_font_family(family),
+            headline_large_emphasized: style(32.0, 500.0, 40.0, 0.0).with_font_family(family),
+            headline_medium_emphasized: style(28.0, 500.0, 36.0, 0.0).with_font_family(family),
+            headline_small_emphasized: style(24.0, 500.0, 32.0, 0.0).with_font_family(family),
+            title_large_emphasized: style(22.0, 500.0, 28.0, 0.0).with_font_family(family),
+            title_medium_emphasized: style(16.0, 700.0, 24.0, 0.15).with_font_family(family),
+            title_small_emphasized: style(14.0, 700.0, 20.0, 0.1).with_font_family(family),
+            body_large_emphasized: style(16.0, 500.0, 24.0, 0.5).with_font_family(family),
+            body_medium_emphasized: style(14.0, 500.0, 20.0, 0.25).with_font_family(family),
+            body_small_emphasized: style(12.0, 500.0, 16.0, 0.4).with_font_family(family),
+            label_large_emphasized: style(14.0, 700.0, 20.0, 0.1).with_font_family(family),
+            label_medium_emphasized: style(12.0, 700.0, 16.0, 0.5).with_font_family(family),
+            label_small_emphasized: style(11.0, 700.0, 16.0, 0.5).with_font_family(family),
         }
     }
 }
@@ -171,7 +162,6 @@ const fn style(size: f32, weight: f32, line_height: f32, tracking: f32) -> Typog
         font: TextStyle::new(size, weight)
             .lh(line_height)
             .tracking(tracking),
-        font_family: None,
         layout_defaults: DEFAULT_LAYOUT_DEFAULTS,
     }
 }
