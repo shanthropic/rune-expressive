@@ -21,7 +21,7 @@
 //! Selection is a persistent component state, not an additional state layer.
 
 use crate::color::{ColorRole, ColorScheme, material_copy_alpha};
-use rune::{Color, Easing};
+use rune::{Color, Cx, Easing, Provided};
 use std::time::Duration;
 
 /// `StateLayerTokens.DisabledOpacity`, applied to disabled content, not a layer.
@@ -100,6 +100,246 @@ impl Default for InsetFocusRing {
             inner_stroke_width_dp: 3.0,
         }
     }
+}
+
+/// `LocalRippleThemeConfiguration`: selects the focus style for the whole subtree.
+///
+/// Override with a caller-owned `Provided<RippleThemeConfiguration>` passed to
+/// `Cx::provide`, and reuse that handle across view builds. Material theme entry
+/// installs an indication without resetting this independent scope.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum RippleThemeConfiguration {
+    #[default]
+    Opacity,
+    InsetRing(InsetFocusRing),
+}
+
+impl RippleThemeConfiguration {
+    pub fn current<S: 'static>(cx: &Cx<S>) -> Self {
+        cx.provided::<Self>()
+            .map(|value| *value)
+            .unwrap_or_default()
+    }
+}
+
+/// Per-ripple focus override. It only applies to the matching theme focus style.
+/// Ring dimensions belong to [`RippleThemeConfiguration`]; colors belong here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RippleFocusConfiguration {
+    Opacity,
+    InsetRing {
+        outer_stroke_color: Color,
+        inner_stroke_color: Color,
+    },
+}
+
+/// The alpha override retained by the pinned alpha's `RippleConfiguration` API.
+/// These values replace, rather than multiply, the corresponding state tokens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RippleAlpha {
+    pub dragged: f32,
+    pub focused: f32,
+    pub hovered: f32,
+    pub pressed: f32,
+}
+
+impl Default for RippleAlpha {
+    fn default() -> Self {
+        Self {
+            dragged: StateLayer::Dragged.opacity(),
+            focused: StateLayer::Focused.opacity(),
+            hovered: StateLayer::Hovered.opacity(),
+            pressed: StateLayer::Pressed.opacity(),
+        }
+    }
+}
+
+/// Per-ripple overrides, independently inherited from the indication and focus theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RippleConfiguration {
+    /// An explicit [`RippleParameters::color`] always wins over this override.
+    pub color: Option<Color>,
+    pub focus: Option<RippleFocusConfiguration>,
+    pub ripple_alpha: Option<RippleAlpha>,
+}
+
+/// Nullable `LocalRippleConfiguration`; `None` disables all ripple indications.
+///
+/// Keep a `Provided<LocalRippleConfiguration>` in application state and pass it
+/// to `Cx::provide`. A nested scope replaces the entire outer configuration;
+/// `Some(RippleConfiguration::default())` re-enables indications inside a disabled
+/// scope. An absent provider uses that same enabled default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalRippleConfiguration(pub Option<RippleConfiguration>);
+
+impl Default for LocalRippleConfiguration {
+    fn default() -> Self {
+        Self(Some(RippleConfiguration::default()))
+    }
+}
+
+impl LocalRippleConfiguration {
+    pub const DISABLED: Self = Self(None);
+
+    pub fn current<S: 'static>(cx: &Cx<S>) -> Self {
+        cx.provided::<Self>()
+            .map(|value| *value)
+            .unwrap_or_default()
+    }
+}
+
+/// Individual ripple callsite policy. This describes behavior, not a renderer.
+///
+/// The component owns its stable focus-ring shape and clipping. If no shape is
+/// supplied, Compose uses a rounded rectangle with `radius_dp`, or a rectangle
+/// when the radius is unspecified. `bounded` only clips the opacity layers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RippleParameters {
+    pub bounded: bool,
+    /// `None` requests the automatic radius from [`RippleTokens::end_radius_dp`].
+    pub radius_dp: Option<f32>,
+    pub color: Option<Color>,
+    pub enable_press_indication: bool,
+    pub enable_focus_indication: bool,
+    pub enable_hover_indication: bool,
+    pub enable_drag_indication: bool,
+}
+
+impl Default for RippleParameters {
+    fn default() -> Self {
+        Self {
+            bounded: RippleTokens::BOUNDED,
+            radius_dp: None,
+            color: None,
+            enable_press_indication: true,
+            enable_focus_indication: true,
+            enable_hover_indication: true,
+            enable_drag_indication: true,
+        }
+    }
+}
+
+/// Resolved focus indication; ring colors are independent of the ripple color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ResolvedRippleFocus {
+    Opacity(f32),
+    InsetRing {
+        geometry: InsetFocusRing,
+        outer_stroke_color: Color,
+        inner_stroke_color: Color,
+    },
+}
+
+/// Effective policy for a future indication renderer. `None` fields disable that
+/// interaction, while `Some(0.0)` retains an opacity indication with zero alpha.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResolvedRipple {
+    pub bounded: bool,
+    pub radius_dp: Option<f32>,
+    pub color: Color,
+    pub pressed_alpha: Option<f32>,
+    pub focus: Option<ResolvedRippleFocus>,
+    pub hovered_alpha: Option<f32>,
+    pub dragged_alpha: Option<f32>,
+}
+
+impl RippleParameters {
+    /// Resolves `Ripple.kt` precedence without allocating provider handles.
+    ///
+    /// `configuration == None` disables everything, including an explicitly
+    /// colored ripple. Otherwise color is explicit, then configured, then current
+    /// content color. A per-ripple focus override cannot change the theme's style.
+    pub fn resolve(
+        self,
+        theme: RippleThemeConfiguration,
+        configuration: Option<RippleConfiguration>,
+        content_color: Color,
+        color_scheme: &ColorScheme,
+    ) -> Option<ResolvedRipple> {
+        let configuration = configuration?;
+        let alpha = configuration.ripple_alpha.unwrap_or_default();
+        let focus = self.enable_focus_indication.then(|| match theme {
+            RippleThemeConfiguration::Opacity => ResolvedRippleFocus::Opacity(alpha.focused),
+            RippleThemeConfiguration::InsetRing(mut geometry) => {
+                let (outer_stroke_color, inner_stroke_color) = match configuration.focus {
+                    Some(RippleFocusConfiguration::InsetRing {
+                        outer_stroke_color,
+                        inner_stroke_color,
+                    }) => (outer_stroke_color, inner_stroke_color),
+                    _ => (color_scheme.secondary, color_scheme.on_secondary),
+                };
+                geometry.outer_stroke_inset_dp = geometry.outer_stroke_inset_dp.max(0.0);
+                geometry.inner_stroke_inset_dp = geometry.inner_stroke_inset_dp.max(0.0);
+                ResolvedRippleFocus::InsetRing {
+                    geometry,
+                    outer_stroke_color,
+                    inner_stroke_color,
+                }
+            }
+        });
+        Some(ResolvedRipple {
+            bounded: self.bounded,
+            radius_dp: self.radius_dp,
+            color: self.color.or(configuration.color).unwrap_or(content_color),
+            pressed_alpha: self.enable_press_indication.then_some(alpha.pressed),
+            focus,
+            hovered_alpha: self.enable_hover_indication.then_some(alpha.hovered),
+            dragged_alpha: self.enable_drag_indication.then_some(alpha.dragged),
+        })
+    }
+
+    /// Reads the two independent ripple scopes. The caller supplies its current
+    /// content color and color scheme, including any enclosing container override.
+    pub fn resolve_in<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        content_color: Color,
+        color_scheme: &ColorScheme,
+    ) -> Option<ResolvedRipple> {
+        self.resolve(
+            RippleThemeConfiguration::current(cx),
+            LocalRippleConfiguration::current(cx).0,
+            content_color,
+            color_scheme,
+        )
+    }
+}
+
+/// Material's `LocalIndication` contract, separate from both ripple scopes.
+///
+/// Keep overrides in a reusable `Provided<Indication>`. Explicit ripple callsites
+/// resolve their own [`RippleParameters`]; only consumers of the inherited
+/// indication consult this scope. This value does not install drawing or handlers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Indication {
+    None,
+    Ripple(RippleParameters),
+}
+
+impl Default for Indication {
+    fn default() -> Self {
+        Self::Ripple(RippleParameters::default())
+    }
+}
+
+impl Indication {
+    /// No Material indication is installed outside a providing scope.
+    pub fn current<S: 'static>(cx: &Cx<S>) -> Option<Self> {
+        cx.provided::<Self>().map(|value| *value)
+    }
+}
+
+thread_local! {
+    static DEFAULT_INDICATION: Provided<Indication> = Provided::new(Indication::default());
+}
+
+/// Installs MaterialTheme's default bounded ripple with stable provider identity.
+/// Each theme boundary calls this, leaving the ripple configuration scopes intact.
+pub fn provide_default_indication<S: 'static, R>(
+    cx: &mut Cx<S>,
+    build: impl FnOnce(&mut Cx<S>) -> R,
+) -> R {
+    DEFAULT_INDICATION.with(|indication| cx.provide(indication, build))
 }
 
 /// Default common ripple geometry and timings; Android uses a platform renderer.
