@@ -25,9 +25,11 @@
 //! Rune flattens curves when constructing a `Path`. This module keeps the original corner
 //! features and cubic curves until [`RoundedPolygon::to_path_at_size`] receives the final drawing size.
 //! The resulting Rune path uses Rune's own tessellation; pixel-identical Skia rasterization is
-//! outside this API. `to_shape` only creates a fill: Rune does not provide child clipping or
-//! non-rectangular hit testing through this geometry. Rebuild the path when its drawing size
-//! changes.
+//! outside this API. `to_shape` only creates a fill: it does not clip children/ripples,
+//! set a shadow caster, or change hit testing. Wrap a resulting path in
+//! [`crate::shape::ShapeOutline::Path`] to query native integration support, and see
+//! [`crate::shape`] for the rounded-clip, custom-compositor and accessible-target contracts.
+//! Rebuild the path when its drawing size changes.
 //!
 //! [`Morph`] ports AndroidX's measured-feature mapping, contour shifting, cubic splitting, and
 //! interpolation. Rune flattens only when the resulting path is converted at its drawing size.
@@ -955,29 +957,6 @@ impl Morph {
             start_angle,
             [0.0, 0.0],
             false,
-        )
-    }
-
-    /// Rune sizing convenience that centers each frame's interpolated control bounds.
-    ///
-    /// Unlike upstream morph path conversion, this removes endpoint translation.
-    pub fn to_centered_path_at_size(&self, progress: f32, size: Point) -> Path {
-        self.to_centered_path_at_size_with_start_angle(progress, size, 0)
-    }
-
-    /// As [`Self::to_centered_path_at_size`], with the source-compatible start-angle override.
-    pub fn to_centered_path_at_size_with_start_angle(
-        &self,
-        progress: f32,
-        size: Point,
-        start_angle: i32,
-    ) -> Path {
-        sized_path_from_cubics(
-            &self.as_cubics(progress),
-            size,
-            start_angle,
-            [0.0, 0.0],
-            true,
         )
     }
 }

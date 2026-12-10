@@ -13,8 +13,55 @@
 //! are application-supplied Rune path builders. The rounded fallback approximates
 //! each quarter-circle with one cubic (maximum radial error about 0.0273% of the
 //! radius), then Rune flattens it to line segments; it is not an exact arc.
+//!
+//! Renderer contract at Rune `40da3c0`:
+//!
+//! | Outline | Fill | Child and bounded-ripple clip | Shadow caster |
+//! | --- | --- | --- | --- |
+//! | Rectangle / native rounded rectangle | `Shape::rect` / `rounded_rect_corners` | `El::clip_corners` (uniform: `clip_rounded`) | `El::corners` + `box_shadow` |
+//! | Oversized rounded corners | Cubic path fallback | Requires expanded intersecting masks | No built-in matching caster |
+//! | Cut / custom / catalog / morph path | `Shape::fill_path` | No built-in path clip | No built-in path caster |
+//!
+//! [`Shape::resolve_outline`] preserves the outline separately from painting.
+//! [`ShapeOutline::rune_paint_corners`] reports whether Rune can use its native
+//! corner primitives; [`Shape::rune_element_corners`] supplies their logical
+//! counterpart for element fills and box shadows. [`Shape::clip_children`]
+//! installs the corresponding child/ripple clip or returns a typed error. Put
+//! outer shadows on a separate, unclipped element. These adapters describe Rune
+//! geometry support, not Android shadow rendering or pixel parity: mixed clip
+//! radii are packed at 0.5 or 2 device-pixel steps, capped at 254 device pixels;
+//! uniform clip radii retain float precision. Re-resolve after resizing, keep
+//! fill/clip geometry in sync during animation, and do not set `continuous_corners`.
+//!
+//! Rune does expose custom compositing: `El::shader(ElementShader)` receives the
+//! rendered subtree, so a shader can multiply its premultiplied color by a mask.
+//! However, CPU painting, unavailable layer isolation, or shader failure draws
+//! the subtree **unmasked**. `Compositor`, `Frame::paint_subtree_at_scale` and
+//! `Frame::draw_scaled_range_with` can also render into an application-owned
+//! texture for custom masking. Both routes require application rendering work;
+//! neither is a built-in arbitrary-path clip guarantee. `pixels_tint` masks only
+//! that image, `cutout_circles` removes circular holes, and `cache`/`layer_opacity`
+//! do not accept path masks. A blurred path fill can provide a decorative shadow,
+//! but it is not the Android elevation shadow model. SVG arcs are also converted
+//! to cubics and flattened; they do not fix the oversized-corner approximation.
+//! Expanded uniform rounded masks can retain circular oversized corners: anchor
+//! one large rounded rectangle at each corner, put its other corners beyond the
+//! original bounds, and intersect all masks with the original rectangle. This
+//! avoids the radius clamp and mixed-radius packing, but needs extra elements,
+//! layer intersections and coordinated layout/transforms. The single-element
+//! clip helper reports `UnsupportedRadius` for this case; the fill adapter keeps
+//! its cubic fallback. Neither route establishes Skia edge-pixel equivalence.
+//! These constraints follow Rune's `el/visuals/paint.rs`, `el/shader.rs`,
+//! `compose.rs`, `render/instance.rs` and `shaders/clip.wgsl` at the pinned revision.
+//!
+//! Accessible input remains rectangular and independent of decorative outlines.
+//! Rune rounded clips restrict hit testing to their rectangle, including clipped
+//! corners; shape fills and custom shaders do not supply shape hit testing. Put
+//! handlers and accessibility semantics on an outer target with the required
+//! accessible size (normally at least 48 dp), outside the smaller clipped visual.
+//! Disabling Material minimum layout reservation does not enlarge Rune hit targets.
 
-use rune::{Color, Path, Shape as RuneShape};
+use rune::{Color, El, Path, Shape as RuneShape};
 use std::rc::Rc;
 
 /// A corner in logical dp, percent of the smaller dimension, or a custom size function.
@@ -123,9 +170,10 @@ impl PartialEq for CornerTreatment {
 pub enum ShapeConversionError {
     InvalidBounds,
     InvalidCorner,
-    /// Rune's native corner-radius helper clamps this radius; use `try_to_rune` for a path.
+    /// A single Rune native fill, clip or shadow primitive clamps this radius.
+    /// `try_to_rune` supplies an approximate fill path, not a matching native clip/caster.
     UnsupportedRadius,
-    /// Rune's corner-radius APIs cannot represent cut or custom treatments.
+    /// Rune's native corner, child/ripple clip and shadow APIs cannot represent this path.
     UnsupportedCornerTreatment,
 }
 
@@ -136,9 +184,7 @@ impl std::fmt::Display for ShapeConversionError {
             Self::InvalidCorner => {
                 "corners must be finite and nonnegative; percentages at most 100"
             }
-            Self::UnsupportedRadius => {
-                "Rune cannot render this asymmetric corner radius faithfully"
-            }
+            Self::UnsupportedRadius => "Rune native corner primitives clamp this radius",
             Self::UnsupportedCornerTreatment => {
                 "Rune corner-radius APIs only support rounded corners"
             }
@@ -147,6 +193,89 @@ impl std::fmt::Display for ShapeConversionError {
 }
 
 impl std::error::Error for ShapeConversionError {}
+
+/// Resolved physical geometry, before choosing paint or native element integration.
+///
+/// Bounds are `[x, y, width, height]`; rounded radii are TL, TR, BR, BL.
+/// [`Shape::resolve_outline`] validates bounds and retains AndroidX-fitted radii,
+/// including values Rune would clamp. A path is already flattened by Rune.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShapeOutline {
+    Rectangle {
+        rect: [f32; 4],
+    },
+    RoundedRectangle {
+        rect: [f32; 4],
+        radii: [f32; 4],
+    },
+    /// A nonzero-winding fill outline. The caller must supply finite geometry.
+    Path(Path),
+}
+
+impl ShapeOutline {
+    /// Physical radii when native rectangle/rounded fill, clip and shadow
+    /// primitives can represent this outline. Paths and oversized radii return
+    /// typed errors; painting a path does not satisfy those capabilities.
+    ///
+    /// For an element use [`Shape::rune_element_corners`] instead: Rune mirrors
+    /// element corners in RTL. Native clipping still has the precision limits
+    /// documented in this module.
+    pub fn rune_paint_corners(&self) -> Result<[f32; 4], ShapeConversionError> {
+        match self {
+            Self::Rectangle { rect } => {
+                validate_rect(*rect)?;
+                Ok([0.0; 4])
+            }
+            Self::RoundedRectangle { rect, radii } => {
+                validate_rect(*rect)?;
+                if radii.iter().any(|r| !r.is_finite() || *r < 0.0) {
+                    return Err(ShapeConversionError::InvalidCorner);
+                }
+                let half = rect[2].min(rect[3]) * 0.5;
+                if radii.iter().any(|r| *r > half) {
+                    return Err(ShapeConversionError::UnsupportedRadius);
+                }
+                Ok(*radii)
+            }
+            Self::Path(_) => Err(ShapeConversionError::UnsupportedCornerTreatment),
+        }
+    }
+
+    /// Paints this resolved outline. It does not clip descendants, set hit
+    /// bounds, or change the element's shadow caster. Oversized rounded corners
+    /// use the cubic approximation described in this module.
+    pub fn try_to_rune(&self, color: Color) -> Result<RuneShape, ShapeConversionError> {
+        match self {
+            Self::Rectangle { rect } => {
+                validate_rect(*rect)?;
+                Ok(RuneShape::new().rect(*rect, color))
+            }
+            Self::RoundedRectangle { rect, radii } => match self.rune_paint_corners() {
+                Ok(radii) => Ok(RuneShape::new().rounded_rect_corners(*rect, radii, color)),
+                Err(ShapeConversionError::UnsupportedRadius) => {
+                    let [x, y, width, height] = *rect;
+                    let path = rounded_rect_path([x, y, x + width, y + height], *radii);
+                    Ok(RuneShape::new().fill_path(&path, color))
+                }
+                Err(error) => Err(error),
+            },
+            Self::Path(path) => Ok(RuneShape::new().fill_path(path, color)),
+        }
+    }
+}
+
+fn validate_rect(rect: [f32; 4]) -> Result<(), ShapeConversionError> {
+    if rect.iter().any(|value| !value.is_finite())
+        || rect[2] <= 0.0
+        || rect[3] <= 0.0
+        || !(rect[0] + rect[2]).is_finite()
+        || !(rect[1] + rect[3]).is_finite()
+    {
+        Err(ShapeConversionError::InvalidBounds)
+    } else {
+        Ok(())
+    }
+}
 
 /// A rounded, cut, or application-defined shape with four logical corners.
 #[derive(Clone, Debug, PartialEq)]
@@ -280,29 +409,23 @@ impl CornerBasedShape {
         direction: LayoutDirection,
         color: Color,
     ) -> Result<RuneShape, ShapeConversionError> {
-        if rect.iter().any(|value| !value.is_finite())
-            || rect[2] <= 0.0
-            || rect[3] <= 0.0
-            || !(rect[0] + rect[2]).is_finite()
-            || !(rect[1] + rect[3]).is_finite()
-        {
-            return Err(ShapeConversionError::InvalidBounds);
-        }
+        self.resolve_outline(rect, direction)?.try_to_rune(color)
+    }
+
+    /// Resolves physical geometry while retaining oversized rounded radii.
+    /// Use the outline's [`ShapeOutline::rune_paint_corners`] result to determine
+    /// whether native clip and shadow primitives can follow it.
+    pub fn resolve_outline(
+        &self,
+        rect: [f32; 4],
+        direction: LayoutDirection,
+    ) -> Result<ShapeOutline, ShapeConversionError> {
+        validate_rect(rect)?;
+        let radii = self.resolved_corners([rect[2], rect[3]], direction)?;
         match &self.treatment {
-            CornerTreatment::Rounded => {
-                let radii = self.resolved_corners([rect[2], rect[3]], direction)?;
-                let half = rect[2].min(rect[3]) * 0.5;
-                if radii.iter().any(|radius| *radius > half) {
-                    let [x, y, width, height] = rect;
-                    let (right, bottom) = (x + width, y + height);
-                    let path = rounded_rect_path([x, y, right, bottom], radii);
-                    Ok(RuneShape::new().fill_path(&path, color))
-                } else {
-                    Ok(RuneShape::new().rounded_rect_corners(rect, radii, color))
-                }
-            }
+            CornerTreatment::Rounded => Ok(ShapeOutline::RoundedRectangle { rect, radii }),
             CornerTreatment::Cut => {
-                let [tl, tr, br, bl] = self.resolved_corners([rect[2], rect[3]], direction)?;
+                let [tl, tr, br, bl] = radii;
                 let [x, y, width, height] = rect;
                 let (right, bottom) = (x + width, y + height);
                 let path = Path::new()
@@ -315,12 +438,9 @@ impl CornerBasedShape {
                     .line_to([x + bl, bottom])
                     .line_to([x, bottom - bl])
                     .close();
-                Ok(RuneShape::new().fill_path(&path, color))
+                Ok(ShapeOutline::Path(path))
             }
-            CornerTreatment::Custom(build) => {
-                let radii = self.resolved_corners([rect[2], rect[3]], direction)?;
-                Ok(RuneShape::new().fill_path(&build(rect, radii), color))
-            }
+            CornerTreatment::Custom(build) => Ok(ShapeOutline::Path(build(rect, radii))),
         }
     }
 
@@ -369,7 +489,7 @@ impl CornerBasedShape {
 }
 
 fn rounded_rect_path([left, top, right, bottom]: [f32; 4], [tl, tr, br, bl]: [f32; 4]) -> Path {
-    // shortcut: Rune has no public arc builder; use quarter-circle cubics until it does.
+    // shortcut: Rune paths flatten polynomial cubics (SVG arcs too); replace when exact arcs are supported.
     const KAPPA: f32 = 0.552_284_8;
     Path::new()
         .move_to([left + tl, top])
@@ -442,6 +562,45 @@ impl PartialEq for Shape {
 }
 
 impl Shape {
+    /// Resolves the physical outline independently of paint color or element
+    /// integration. Arbitrary paths remain fill geometry, with unsupported
+    /// native clipping and shadows reported by [`ShapeOutline::rune_paint_corners`].
+    pub fn resolve_outline(
+        &self,
+        rect: [f32; 4],
+        direction: LayoutDirection,
+    ) -> Result<ShapeOutline, ShapeConversionError> {
+        validate_rect(rect)?;
+        match self {
+            Self::Rectangle => Ok(ShapeOutline::Rectangle { rect }),
+            Self::CornerBased(corners) => corners.resolve_outline(rect, direction),
+            Self::Custom(build) => Ok(ShapeOutline::Path(build(rect, direction))),
+        }
+    }
+
+    /// Logical TS, TE, BE, BS radii for a same-sized Rune element's `corners`
+    /// (fill and `box_shadow` caster) and `clip_corners` (children and ripples).
+    /// Paths and oversized rounded corners return a typed error. Rune mirrors
+    /// these radii itself; do not resolve RTL first or use continuous corners.
+    pub fn rune_element_corners(&self, size: [f32; 2]) -> Result<[f32; 4], ShapeConversionError> {
+        validate_rect([0.0, 0.0, size[0], size[1]])?;
+        match self {
+            Self::Rectangle => Ok([0.0; 4]),
+            Self::CornerBased(corners) => corners.rune_element_corners(size),
+            Self::Custom(_) => Err(ShapeConversionError::UnsupportedCornerTreatment),
+        }
+    }
+
+    /// Clips the element and its descendants, including bounded ripple paint,
+    /// using Rune's native rounded mask. `size` must match the element's final
+    /// logical-point size; resolve again after resizing. This sets only the
+    /// clip; use [`Self::rune_element_corners`] for fill and shadow corners.
+    /// Keep outer shadows and accessible targets outside this clipped element.
+    /// See the module contract for clip precision and animation constraints.
+    pub fn clip_children(&self, element: El, size: [f32; 2]) -> Result<El, ShapeConversionError> {
+        Ok(element.clip_corners(self.rune_element_corners(size)?))
+    }
+
     /// Creates Rune paint geometry at `[x, y, width, height]`.
     ///
     /// Corner-based shapes use these fixed logical-point bounds; resizing them
@@ -454,19 +613,7 @@ impl Shape {
         direction: LayoutDirection,
         color: Color,
     ) -> Result<RuneShape, ShapeConversionError> {
-        if rect.iter().any(|value| !value.is_finite())
-            || rect[2] <= 0.0
-            || rect[3] <= 0.0
-            || !(rect[0] + rect[2]).is_finite()
-            || !(rect[1] + rect[3]).is_finite()
-        {
-            return Err(ShapeConversionError::InvalidBounds);
-        }
-        match self {
-            Self::Rectangle => Ok(RuneShape::new().rect(rect, color)),
-            Self::CornerBased(corners) => corners.try_to_rune(rect, direction, color),
-            Self::Custom(build) => Ok(RuneShape::new().fill_path(&build(rect, direction), color)),
-        }
+        self.resolve_outline(rect, direction)?.try_to_rune(color)
     }
 }
 
