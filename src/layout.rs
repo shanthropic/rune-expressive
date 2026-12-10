@@ -23,7 +23,7 @@
 /// Reserve at least this much layout space in both dimensions around an
 /// interactive element, keeping smaller visuals centered. This value does not
 /// enlarge hit testing by itself; the input implementation must provide a target
-/// of at least 48Ã—48dp as well.
+/// of at least 48 by 48 dp as well.
 pub const MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP: f32 = 48.0;
 
 /// The complete shared spacing scale in the pinned `MeasurementTokens.kt`.
