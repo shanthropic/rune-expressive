@@ -2,25 +2,47 @@
 
 use std::cell::RefCell;
 
-use rune::{Color, Cx, El, Provided, SelectionStyle};
+use rune::{Cx, El, Provided, SelectionStyle};
 
-use crate::typography::TypographyStyle;
+use crate::color::ContentColor;
+use crate::interaction::provide_default_indication;
+use crate::typography::{TextStyleOverride, TypographyStyle};
 use crate::{ColorScheme, MotionScheme, Shapes, Typography};
 
-pub use crate::interaction::TextSelectionColors;
+mod scope;
 
-/// Stable overrides for a Material Expressive subtree.
+pub use crate::interaction::TextSelectionColors;
+pub use scope::{SurfaceScope, TextStyleScope};
+
+/// Shareable overrides for Material Expressive subtrees.
 ///
-/// Clone and reuse a theme handle across view builds. The first Expressive scope uses
-/// AndroidX defaults for omitted slots; nested Expressive scopes inherit their parent.
+/// Retain a `Provided<MaterialExpressiveTheme>` in application state and a separate
+/// [`ThemeScope`] for each boundary. The first Expressive scope uses AndroidX defaults
+/// for omitted slots; nested Expressive scopes inherit their parent.
 #[derive(Clone, Default)]
 pub struct MaterialExpressiveTheme {
     color_scheme: Option<Provided<ColorScheme>>,
     motion_scheme: Option<Provided<MotionScheme>>,
     shapes: Option<Provided<Shapes>>,
     typography: Option<Provided<Typography>>,
-    /// Keeps the derived handle stable while the active primary color is unchanged.
-    derived_selection_colors: RefCell<Option<(Color, Provided<TextSelectionColors>)>>,
+}
+
+/// Persistent derived providers owned by one theme boundary.
+///
+/// Construct once per site in application state and reuse across view builds.
+/// Two sites may share the same theme configuration, but must own separate scopes:
+/// each inherits its own primary color and text style. Rune compares every provider
+/// identity when deciding whether to reuse a memoized subtree.
+#[derive(Default)]
+pub struct ThemeScope {
+    selection_colors: RefCell<Option<Provided<TextSelectionColors>>>,
+    text_style: TextStyleScope,
+}
+
+impl ThemeScope {
+    pub fn new() -> Self {
+        Self::default()
+    }
 }
 
 impl MaterialExpressiveTheme {
@@ -44,12 +66,15 @@ impl MaterialExpressiveTheme {
         self
     }
 
-    /// Builds a subtree with this stable theme handle and its resolved slots in scope.
+    /// Builds a subtree with the resolved theme, selection, indication and merged body-large style.
     ///
-    /// Rune does not inherit text styles. Apply [`Self::apply_body_large`] to each text
-    /// element that should use Material's default; styling a container does not style its children.
+    /// Keep `scope` in application state, one per boundary, even when sharing `theme`.
+    /// Content color, accumulated elevation and independent interaction policies remain
+    /// inherited. Rune text primitives consume the active style through
+    /// [`Self::apply_body_large`] or [`Self::apply_text_style`].
     pub fn provide<S: 'static, R>(
         theme: &Provided<Self>,
+        scope: &ThemeScope,
         cx: &mut Cx<S>,
         build: impl FnOnce(&mut Cx<S>) -> R,
     ) -> R {
@@ -98,39 +123,76 @@ impl MaterialExpressiveTheme {
                 }
             })
             .unwrap_or_else(default_typography);
-        let selection_colors = theme.selection_colors_for(&color_scheme);
+        let selection_colors = retained_value(
+            &scope.selection_colors,
+            TextSelectionColors::from_primary(color_scheme.primary),
+        );
 
         cx.provide(theme, |cx| {
             cx.provide(&color_scheme, |cx| {
                 cx.provide(&motion_scheme, |cx| {
                     cx.provide(&shapes, |cx| {
-                        cx.provide(&typography, |cx| cx.provide(&selection_colors, build))
+                        cx.provide(&typography, |cx| {
+                            cx.provide(&selection_colors, |cx| {
+                                provide_default_indication(cx, |cx| {
+                                    scope.text_style.provide(
+                                        cx,
+                                        typography.body_large.as_override(),
+                                        build,
+                                    )
+                                })
+                            })
+                        })
                     })
                 })
             })
         })
     }
 
-    /// Applies the active theme's body-large default with system scaling and absolute line height.
+    /// Applies the active merged style, initialized to body-large at theme entry.
+    /// Text color falls back to the current content color when unspecified by the style.
     pub fn apply_body_large<S: 'static>(cx: &Cx<S>, text: El) -> Option<El> {
-        let typography = cx.provided::<Typography>()?;
-        Some(typography.body_large.apply_to(cx, text))
+        Self::apply_text_style(cx, TextStyleOverride::default(), text)
     }
 
-    /// Applies the supplied style in a Material scope with system scaling and absolute line height.
+    /// Merges explicit text attributes over the active style, then applies system scaling.
+    pub fn apply_text_style<S: 'static>(
+        cx: &Cx<S>,
+        style: TextStyleOverride,
+        text: El,
+    ) -> Option<El> {
+        let typography = cx.provided::<Typography>()?;
+        Some(TextStyleScope::current(cx).merge(style).apply_to(
+            cx,
+            text,
+            typography.body_large.font,
+            ContentColor::current(cx),
+        ))
+    }
+
+    /// Applies an explicit style, replacing the ambient style as Material's `Text(style)` does.
+    /// Its unspecified color uses the current content color. System scaling is applied.
     pub fn apply_style<S: 'static>(cx: &Cx<S>, style: TypographyStyle, text: El) -> Option<El> {
         let _typography = cx.provided::<Typography>()?;
-        Some(style.apply_to(cx, text))
+        Some(
+            style
+                .as_override()
+                .apply_to(cx, text, style.font, ContentColor::current(cx)),
+        )
     }
 
-    /// Applies the supplied style in a Material scope without system scaling.
+    /// Applies an explicit style, replacing the ambient style without system scaling.
     pub fn apply_style_unscaled<S: 'static>(
         cx: &Cx<S>,
         style: TypographyStyle,
         text: El,
     ) -> Option<El> {
         let _typography = cx.provided::<Typography>()?;
-        Some(style.apply_unscaled(text))
+        Some(
+            style
+                .as_override()
+                .apply_unscaled(cx, text, style.font, ContentColor::current(cx)),
+        )
     }
 
     /// Material's selection handle and 40% primary highlight for the active theme scope.
@@ -142,23 +204,21 @@ impl MaterialExpressiveTheme {
     pub fn selection_style<S: 'static>(cx: &Cx<S>) -> Option<SelectionStyle> {
         Self::selection_colors(cx).map(|colors| SelectionStyle::new(colors.background))
     }
+}
 
-    fn selection_colors_for(
-        &self,
-        color_scheme: &Provided<ColorScheme>,
-    ) -> Provided<TextSelectionColors> {
-        let primary = color_scheme.primary;
-        let mut cached = self.derived_selection_colors.borrow_mut();
-        if let Some((cached_primary, colors)) = cached.as_ref()
-            && *cached_primary == primary
-        {
-            return colors.clone();
-        }
-
-        let colors = Provided::new(TextSelectionColors::from_primary(primary));
-        *cached = Some((primary, colors.clone()));
-        colors
+fn retained_value<T: PartialEq + 'static>(
+    slot: &RefCell<Option<Provided<T>>>,
+    value: T,
+) -> Provided<T> {
+    let mut slot = slot.borrow_mut();
+    if let Some(current) = slot.as_ref()
+        && **current == value
+    {
+        return current.clone();
     }
+    let current = Provided::new(value);
+    *slot = Some(current.clone());
+    current
 }
 
 thread_local! {

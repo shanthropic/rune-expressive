@@ -21,6 +21,51 @@
 //! roles remain independent of shadow elevation.
 
 use rune::color::{srgb_decode, srgb_encode};
+use rune::{Color, Cx};
+
+use crate::ColorScheme;
+
+/// Accumulated tonal elevation in dp, scoped with `Provided<AbsoluteTonalElevation>`.
+/// A surface adds its local elevation; changing themes preserves the total.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AbsoluteTonalElevation(pub f32);
+
+impl AbsoluteTonalElevation {
+    /// The inherited total, or zero outside a surface scope.
+    /// Negative and non-finite values are treated as zero.
+    pub fn current<S: 'static>(cx: &Cx<S>) -> f32 {
+        valid_elevation(cx.provided::<Self>().map_or(0.0, |value| value.0))
+    }
+}
+
+/// Independent overlay policy, scoped with `Provided<TonalElevationEnabled>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TonalElevationEnabled(pub bool);
+
+impl Default for TonalElevationEnabled {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+impl TonalElevationEnabled {
+    pub fn current<S: 'static>(cx: &Cx<S>) -> bool {
+        cx.provided::<Self>().is_none_or(|value| value.0)
+    }
+}
+
+/// Applies an overlay only when enabled and `color` exactly equals the current `surface` role.
+/// The supplied elevation is the accumulated total, not the local surface elevation.
+pub fn apply_tonal_elevation<S: 'static>(cx: &Cx<S>, color: Color, elevation_dp: f32) -> Color {
+    let scheme = cx
+        .provided::<ColorScheme>()
+        .map_or_else(ColorScheme::light, |scheme| *scheme);
+    if TonalElevationEnabled::current(cx) && color == scheme.surface {
+        surface_color_at_elevation(color, scheme.surface_tint, elevation_dp)
+    } else {
+        color
+    }
+}
 
 /// The six shared elevation tokens, in logical dp.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -61,9 +106,9 @@ impl Elevation {
 /// Parent and child tonal elevations are added before this calculation. A zero
 /// elevation leaves the surface unchanged. The caller composites the tint and
 /// decides which surfaces receive tonal elevation, as Compose's `Surface` does.
-/// Panics on negative or non-finite elevation.
+/// Negative or non-finite elevation is treated as zero.
 pub fn tonal_overlay_opacity(elevation_dp: f32) -> f32 {
-    assert!(elevation_dp.is_finite() && elevation_dp >= 0.0);
+    let elevation_dp = valid_elevation(elevation_dp);
     if elevation_dp == 0.0 {
         0.0
     } else {
@@ -73,22 +118,29 @@ pub fn tonal_overlay_opacity(elevation_dp: f32) -> f32 {
 
 /// Adds local tonal elevation to its parent's accumulated tonal elevation.
 /// This total controls color overlay only; shadow elevation is separate.
+/// Invalid inputs contribute zero; overflow saturates at the largest finite value.
 pub fn accumulated_tonal_elevation(parent_dp: f32, local_dp: f32) -> f32 {
-    assert!(parent_dp.is_finite() && parent_dp >= 0.0);
-    assert!(local_dp.is_finite() && local_dp >= 0.0);
-    parent_dp + local_dp
+    (valid_elevation(parent_dp) + valid_elevation(local_dp)).min(f32::MAX)
+}
+
+fn valid_elevation(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
 }
 
 /// Projects the inputs into Compose's 8-bit sRGB, composites the tint using the
 /// elevation's alpha, and converts the packed result back to Rune's linear sRGB.
-/// Returns the exact surface color at zero elevation.
+/// Returns the exact surface color at zero or invalid elevation.
 pub fn surface_color_at_elevation(
     surface: rune::Color,
     surface_tint: rune::Color,
     accumulated_tonal_elevation_dp: f32,
 ) -> rune::Color {
     let overlay_opacity = tonal_overlay_opacity(accumulated_tonal_elevation_dp);
-    if accumulated_tonal_elevation_dp == 0.0 {
+    if overlay_opacity == 0.0 {
         return surface;
     }
 

@@ -19,8 +19,36 @@
 //! (v0_210); palette values follow `PaletteTokens.kt` (41.1.19).
 //! Source ARGB values are decoded into Rune's linear sRGB colors.
 
-use rune::Color;
 use rune::color::{srgb_decode, srgb_encode};
+use rune::{Color, Cx};
+
+/// Preferred foreground for this subtree, provided with `Provided<ContentColor>`.
+/// Theme boundaries preserve this value; surfaces and containers supply it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContentColor(pub Color);
+
+impl Default for ContentColor {
+    fn default() -> Self {
+        Self(Color::BLACK)
+    }
+}
+
+impl ContentColor {
+    /// The innermost content color, or Material's black default.
+    pub fn current<S: 'static>(cx: &Cx<S>) -> Color {
+        cx.provided::<Self>()
+            .map_or(Self::default().0, |value| value.0)
+    }
+}
+
+/// Matches the current scheme's semantic foreground, falling back to inherited content color.
+/// Outside a theme, Material's baseline light scheme supplies the semantic roles.
+pub fn content_color_for<S: 'static>(cx: &Cx<S>, background_color: Color) -> Color {
+    cx.provided::<ColorScheme>()
+        .map_or_else(ColorScheme::light, |scheme| *scheme)
+        .content_color_for(background_color)
+        .unwrap_or_else(|| ContentColor::current(cx))
+}
 
 /// Reproduces AndroidX `Color.copy(alpha)` for Rune's linear-sRGB color storage.
 pub(crate) fn material_copy_alpha(color: Color, alpha: f32) -> Color {
@@ -201,31 +229,26 @@ impl ColorScheme {
             Some(self.on_surface)
         } else if background_color == self.surface_variant {
             Some(self.on_surface_variant)
-        } else if background_color == self.surface_bright {
+        } else if background_color == self.surface_bright
+            || background_color == self.surface_container
+            || background_color == self.surface_container_high
+            || background_color == self.surface_container_highest
+            || background_color == self.surface_container_low
+            || background_color == self.surface_container_lowest
+            || background_color == self.surface_dim
+        {
             Some(self.on_surface)
-        } else if background_color == self.surface_container {
-            Some(self.on_surface)
-        } else if background_color == self.surface_container_high {
-            Some(self.on_surface)
-        } else if background_color == self.surface_container_highest {
-            Some(self.on_surface)
-        } else if background_color == self.surface_container_low {
-            Some(self.on_surface)
-        } else if background_color == self.surface_container_lowest {
-            Some(self.on_surface)
-        } else if background_color == self.surface_dim {
-            Some(self.on_surface)
-        } else if background_color == self.primary_fixed {
+        } else if background_color == self.primary_fixed
+            || background_color == self.primary_fixed_dim
+        {
             Some(self.on_primary_fixed)
-        } else if background_color == self.primary_fixed_dim {
-            Some(self.on_primary_fixed)
-        } else if background_color == self.secondary_fixed {
+        } else if background_color == self.secondary_fixed
+            || background_color == self.secondary_fixed_dim
+        {
             Some(self.on_secondary_fixed)
-        } else if background_color == self.secondary_fixed_dim {
-            Some(self.on_secondary_fixed)
-        } else if background_color == self.tertiary_fixed {
-            Some(self.on_tertiary_fixed)
-        } else if background_color == self.tertiary_fixed_dim {
+        } else if background_color == self.tertiary_fixed
+            || background_color == self.tertiary_fixed_dim
+        {
             Some(self.on_tertiary_fixed)
         } else {
             None

@@ -7,17 +7,43 @@
 //! one sp maps to one Rune logical point. Brand and plain both use sans serif;
 //! the unused variable-typeface tokens do not select Roboto Flex.
 
-use rune::{Cx, El, Family, LineHeightMode, TextStyle};
+use rune::{Color, Cx, El, Family, LineHeightMode, OpticalSize, TextStyle};
 
-/// Material's paragraph defaults that Rune's `TextStyle` cannot express.
+/// The complete raw `TypefaceTokens` inventory, including unused variable families.
+pub struct TypefaceTokens;
+
+impl TypefaceTokens {
+    pub const BRAND: Family = Family::Sans;
+    pub const PLAIN: Family = Family::Sans;
+    pub const VARIABLE_BRAND: &'static str = "Roboto Flex";
+    pub const VARIABLE_PLAIN: &'static str = "Roboto Flex";
+    pub const WEIGHT_BOLD: f32 = 700.0;
+    pub const WEIGHT_MEDIUM: f32 = 500.0;
+    pub const WEIGHT_REGULAR: f32 = 400.0;
+    pub const WEIGHT_SEMIBOLD: f32 = 600.0;
+}
+
+/// Descriptive AndroidX paragraph metadata, not Rune layout controls.
 ///
-/// The alignment is centered, line-height trim is disabled, and Android's
-/// extra font padding is disabled. Line-height mode is the upstream fixed mode.
+/// Changing these values does not change the Rune application path. That path always
+/// uses [`LineHeightMode::Absolute`]: Parley distributes half-leading above and below
+/// each run, keeps first/last-line leading, and has no Android font-padding mechanism.
+/// Rune cannot select AndroidX alignment, trimming, padding or fixed/minimum modes.
+/// In particular, mixed fonts or sizes can expand a shared-baseline line beyond the
+/// requested height; absolute run height is not AndroidX's paragraph-wide fixed mode.
+/// The adapter rounds positive requested line heights up to device pixels, matching
+/// AndroidX Android's centered line-height calculation for the same font metrics.
+/// Android's additional paragraph-edge space for glyph bounds or negative leading
+/// is not reproduced; neither font backend metrics nor pixel parity are guaranteed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutDefaults {
+    /// AndroidX line-height alignment is `Center` when true. Metadata only.
     pub centered_line_height: bool,
+    /// AndroidX trims line-height leading at paragraph boundaries when true. Metadata only.
     pub trim_line_height: bool,
+    /// AndroidX includes its platform font padding when true. Metadata only.
     pub include_font_padding: bool,
+    /// AndroidX uses `LineHeightStyle.Mode.Fixed` when true. Metadata only.
     pub fixed_line_height: bool,
 }
 
@@ -29,22 +55,35 @@ pub const DEFAULT_LAYOUT_DEFAULTS: LayoutDefaults = LayoutDefaults {
     fixed_line_height: true,
 };
 
-/// A Material text style with its paragraph semantics retained.
+/// A Material text style with descriptive AndroidX paragraph metadata.
 ///
-/// The font family is resolved directly into Rune's `TextStyle`. Paragraph behavior Rune
-/// cannot apply remains available in `layout_defaults`.
+/// The font is applied through Rune's absolute line-height mode. The separate
+/// `layout_defaults` records AndroidX intent; see [`LayoutDefaults`] for renderer limits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypographyStyle {
+    /// Unscaled Rune font metrics. On token styles, nondefault edits to italic,
+    /// features, variations or optical sizing become explicit overrides. To specify
+    /// their default values explicitly, use [`Self::new`] or [`TextStyleOverride`].
     pub font: TextStyle,
     pub layout_defaults: LayoutDefaults,
+    font_fields: FontFields,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FontFields {
+    Token,
+    All,
 }
 
 impl TypographyStyle {
-    /// Creates a style with its Rune font family explicitly selected.
+    /// Creates a style with every supplied Rune font field explicitly specified.
+    ///
+    /// This includes false, zero, empty strings and automatic optical sizing.
     pub const fn new(font: TextStyle) -> Self {
         Self {
             font,
             layout_defaults: DEFAULT_LAYOUT_DEFAULTS,
+            font_fields: FontFields::All,
         }
     }
 
@@ -53,25 +92,176 @@ impl TypographyStyle {
         self
     }
 
-    /// Applies this font with Rune's system text scale and Material's absolute line-height mode.
-    pub(crate) fn apply_to<S: 'static>(self, cx: &Cx<S>, text: El) -> El {
-        self.apply_with_scale(text, cx.system_text_scale())
+    /// Converts specified font fields and metadata, leaving color unspecified.
+    ///
+    /// Tokens specify size, weight, family, line height and tracking. Their untouched
+    /// remaining fields inherit; nondefault edits to those fields become specified.
+    /// Styles created with [`Self::new`] specify every font field, including defaults.
+    pub const fn as_override(self) -> TextStyleOverride {
+        let all = matches!(self.font_fields, FontFields::All);
+        TextStyleOverride {
+            size: Some(self.font.size),
+            weight: Some(self.font.weight),
+            family: Some(self.font.family),
+            line_height: Some(self.font.line_height),
+            tracking: Some(self.font.tracking),
+            variations: if all || !self.font.variations.is_empty() {
+                Some(self.font.variations)
+            } else {
+                None
+            },
+            features: if all || !self.font.features.is_empty() {
+                Some(self.font.features)
+            } else {
+                None
+            },
+            optical_size: if all || !matches!(self.font.optical_size, OpticalSize::Auto) {
+                Some(self.font.optical_size)
+            } else {
+                None
+            },
+            italic: if all || self.font.italic {
+                Some(self.font.italic)
+            } else {
+                None
+            },
+            color: None,
+            layout_defaults: Some(self.layout_defaults),
+        }
+    }
+}
+
+/// A partial style for inherited `ProvideTextStyle` values and explicit text overrides.
+///
+/// `None` means unspecified; `Some(false)`, `Some(0.0)` and `Some("")` are explicit
+/// values. Merge while fields are optional, then resolve the final font for Rune.
+/// Sizes, line heights and tracking are in unscaled sp. Layout metadata is descriptive
+/// only, as documented in [`LayoutDefaults`].
+/// For Material `Text`, choose the supplied style or the active style, then merge
+/// explicit attributes. `ProvideTextStyle` merges its value with the active style.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextStyleOverride {
+    pub size: Option<f32>,
+    pub weight: Option<f32>,
+    pub family: Option<Family>,
+    pub line_height: Option<f32>,
+    pub tracking: Option<f32>,
+    pub variations: Option<&'static str>,
+    pub features: Option<&'static str>,
+    pub optical_size: Option<OpticalSize>,
+    pub italic: Option<bool>,
+    pub color: Option<Color>,
+    pub layout_defaults: Option<LayoutDefaults>,
+}
+
+impl TextStyleOverride {
+    /// Merges `overrides` into this style; only specified override fields win.
+    pub fn merge(self, overrides: Self) -> Self {
+        Self {
+            size: overrides.size.or(self.size),
+            weight: overrides.weight.or(self.weight),
+            family: overrides.family.or(self.family),
+            line_height: overrides.line_height.or(self.line_height),
+            tracking: overrides.tracking.or(self.tracking),
+            variations: overrides.variations.or(self.variations),
+            features: overrides.features.or(self.features),
+            optical_size: overrides.optical_size.or(self.optical_size),
+            italic: overrides.italic.or(self.italic),
+            color: overrides.color.or(self.color),
+            layout_defaults: overrides.layout_defaults.or(self.layout_defaults),
+        }
     }
 
-    /// Applies this font without system text scaling, for content already host-zoomed.
-    pub(crate) fn apply_unscaled(self, text: El) -> El {
-        self.apply_with_scale(text, 1.0)
+    /// Resolves remaining unspecified font fields against the supplied unscaled fallback.
+    ///
+    /// Call after all inherited and explicit overrides have been merged. This does not
+    /// alter the partial style or turn fallback values into inherited overrides.
+    pub fn resolve_font(self, fallback: TextStyle) -> TextStyle {
+        TextStyle {
+            size: self.size.unwrap_or(fallback.size),
+            weight: self.weight.unwrap_or(fallback.weight),
+            family: self.family.unwrap_or(fallback.family),
+            line_height: self.line_height.unwrap_or(fallback.line_height),
+            tracking: self.tracking.unwrap_or(fallback.tracking),
+            variations: self.variations.unwrap_or(fallback.variations),
+            features: self.features.unwrap_or(fallback.features),
+            optical_size: self.optical_size.unwrap_or(fallback.optical_size),
+            italic: self.italic.unwrap_or(fallback.italic),
+        }
     }
 
-    fn apply_with_scale(self, text: El, scale: f32) -> El {
-        let font = self.font;
-        text.font(TextStyle {
-            size: font.size * scale,
-            line_height: font.line_height * scale,
-            tracking: font.tracking * scale,
-            ..font
-        })
+    /// Applies the final merged style with system scaling and an inherited content color.
+    ///
+    /// Explicit color should be merged last; a specified style color wins over
+    /// `fallback_color`. Font fallback is used only for fields still unspecified.
+    /// Positive requested line heights round up to whole device pixels after scaling.
+    pub fn apply_to<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        text: El,
+        fallback_font: TextStyle,
+        fallback_color: Color,
+    ) -> El {
+        self.apply_with_scale(
+            text,
+            fallback_font,
+            fallback_color,
+            cx.system_text_scale(),
+            cx.env().scale,
+        )
+    }
+
+    /// Applies the final merged style without system scaling, for host-zoomed content.
+    /// Positive requested line heights still round up to whole device pixels.
+    pub fn apply_unscaled<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        text: El,
+        fallback_font: TextStyle,
+        fallback_color: Color,
+    ) -> El {
+        self.apply_with_scale(text, fallback_font, fallback_color, 1.0, cx.env().scale)
+    }
+
+    fn apply_with_scale(
+        self,
+        text: El,
+        fallback_font: TextStyle,
+        fallback_color: Color,
+        scale: f32,
+        device_scale: f32,
+    ) -> El {
+        text.font(scaled_font(
+            self.resolve_font(fallback_font),
+            scale,
+            device_scale,
+        ))
+        .color(self.color.unwrap_or(fallback_color))
         .line_height_mode(LineHeightMode::Absolute)
+    }
+}
+
+impl From<TypographyStyle> for TextStyleOverride {
+    fn from(style: TypographyStyle) -> Self {
+        style.as_override()
+    }
+}
+
+fn scaled_font(font: TextStyle, scale: f32, device_scale: f32) -> TextStyle {
+    let mut line_height = font.line_height * scale;
+    if line_height > 0.0 {
+        let pixels = (line_height * device_scale).ceil();
+        line_height = pixels / device_scale;
+        // Avoid a one-pixel baseline shift when Parley floors half-leading after scaling back.
+        if line_height * device_scale < pixels {
+            line_height = line_height.next_up();
+        }
+    }
+    TextStyle {
+        size: font.size * scale,
+        line_height,
+        tracking: font.tracking * scale,
+        ..font
     }
 }
 
@@ -163,5 +353,6 @@ const fn style(size: f32, weight: f32, line_height: f32, tracking: f32) -> Typog
             .lh(line_height)
             .tracking(tracking),
         layout_defaults: DEFAULT_LAYOUT_DEFAULTS,
+        font_fields: FontFields::Token,
     }
 }
