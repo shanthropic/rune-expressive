@@ -20,9 +20,18 @@
 //! tokens are underdamped and effects tokens critically damped; a trajectory's
 //! overshoot also depends on its starting velocity. Legacy duration and easing
 //! tokens are separate from these spring parameters.
+//! [`SpringSpec::animation`] evaluates animation-core 1.13.0-alpha03's reference
+//! motion; conversion to Rune's native springs is explicitly approximate.
 //! Reduced motion is a runtime accessibility policy, not another static spring slot.
 
 use rune::{Anim, Blend, Curve, Spring, Velocity};
+
+mod runtime;
+pub use runtime::*;
+mod spring;
+pub use spring::{DEFAULT_VISIBILITY_THRESHOLD, SpringAnimation, SpringSample};
+mod value;
+pub use value::*;
 
 const DEFAULT_EFFECTS: SpringSpec = SpringSpec {
     stiffness: 1600.0,
@@ -48,9 +57,10 @@ impl SpringSpec {
     /// Approximates these AndroidX parameters with Rune's duration/bounce spring.
     ///
     /// Rune derives duration as `2π / sqrt(stiffness)` and bounce from the
-    /// damping ratio. The f32 conversion can round, and Rune bounds bounce to
-    /// [-0.999, 0.999], so retain this `SpringSpec` when the exact AndroidX
-    /// parameters matter. Returns `None` for parameters outside Rune's range.
+    /// damping ratio. Rune requires bounce strictly between -1 and 1; the f32
+    /// conversion rejects values that round to either excluded endpoint.
+    /// Returns `None` for parameters outside Rune's range. Use [`Self::animation`]
+    /// when the exact AndroidX parameters and sampling behavior matter.
     /// This conversion does not promise matching sampled values or a matching
     /// completion time to AndroidX's finite animation spec.
     pub fn to_rune_approx(self) -> Option<Spring> {
@@ -71,7 +81,8 @@ impl SpringSpec {
         if !duration.is_finite()
             || duration <= 0.0
             || duration >= 1e4
-            || !(-0.999..=0.999).contains(&bounce)
+            || bounce <= -1.0
+            || bounce >= 1.0
         {
             return None;
         }
@@ -94,8 +105,8 @@ pub enum MotionSpec {
 impl MotionSpec {
     /// Converts a Material spring approximately and returns its Rune animation policy.
     ///
-    /// Tweens use replacement and zero incoming velocity, matching Compose's finite tween
-    /// behavior. Rune springs retain their normal merged, interruptible velocity.
+    /// Tweens use zero incoming velocity. Rune springs retain their native merged,
+    /// interruptible velocity; both use Rune's sampling and completion policy.
     /// Returns `None` for decay, non-finite or negative durations, invalid springs,
     /// or non-finite Hermite end velocities. Zero-duration tweens/Hermites are instant.
     pub fn to_rune_approx(self) -> Option<Anim> {
@@ -143,8 +154,8 @@ impl From<Curve> for MotionSpec {
 /// The six AndroidX motion slots, with exact spring tokens or custom Rune curves.
 ///
 /// Rune curves allow finite custom motion without reimplementing Compose's generic
-/// `FiniteAnimationSpec` interface. Conversion does not reproduce its vector-specific
-/// visibility thresholds or completion times.
+/// `FiniteAnimationSpec` interface. [`SpringSpec::animation`] provides reference
+/// spring behavior; native Rune conversion uses Rune's completion policy.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionScheme {
     pub default_spatial: MotionSpec,
