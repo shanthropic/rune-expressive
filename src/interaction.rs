@@ -24,6 +24,18 @@ use crate::color::{ColorRole, ColorScheme, material_copy_alpha};
 use rune::{Color, Cx, Easing, Provided};
 use std::time::Duration;
 
+mod press;
+pub use press::{
+    PressEventBatch, PressId, PressInput, PressInteraction, PressInteractionReceiver,
+    PressInteractionSource, TouchPressAdapter, TouchPressCandidate, TouchTarget,
+    arbitrate_touch_target,
+};
+
+mod ripple;
+pub use ripple::{
+    RippleCircle, RippleError, RippleFrame, RippleInteraction, RippleLayout, RippleState,
+};
+
 /// `StateLayerTokens.DisabledOpacity`, applied to disabled content, not a layer.
 pub const DISABLED_CONTENT_OPACITY: f32 = 0.38;
 
