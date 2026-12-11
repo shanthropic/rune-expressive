@@ -254,6 +254,15 @@ impl ColorScheme {
             None
         }
     }
+
+    /// Computes the surface tone at an accumulated tonal elevation.
+    ///
+    /// This is the Rust foundation equivalent of AndroidX
+    /// `ColorScheme.surfaceColorAtElevation`: it overlays `surface_tint` on `surface` using
+    /// Compose's packed sRGB compositing rules. Invalid or zero elevation returns `surface`.
+    pub fn surface_color_at_elevation(&self, elevation_dp: f32) -> Color {
+        crate::elevation::surface_color_at_elevation(self.surface, self.surface_tint, elevation_dp)
+    }
 }
 
 macro_rules! palette_tokens {

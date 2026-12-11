@@ -25,6 +25,9 @@ use rune::{Color, Cx};
 
 use crate::ColorScheme;
 
+mod interaction;
+pub use interaction::AnimatedElevation;
+
 /// Accumulated tonal elevation in dp, scoped with `Provided<AbsoluteTonalElevation>`.
 /// A surface adds its local elevation; changing themes preserves the total.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -61,7 +64,7 @@ pub fn apply_tonal_elevation<S: 'static>(cx: &Cx<S>, color: Color, elevation_dp:
         .provided::<ColorScheme>()
         .map_or_else(ColorScheme::light, |scheme| *scheme);
     if TonalElevationEnabled::current(cx) && color == scheme.surface {
-        surface_color_at_elevation(color, scheme.surface_tint, elevation_dp)
+        scheme.surface_color_at_elevation(elevation_dp)
     } else {
         color
     }

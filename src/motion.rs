@@ -30,7 +30,10 @@ mod runtime;
 pub use runtime::*;
 mod spring;
 pub use spring::{DEFAULT_VISIBILITY_THRESHOLD, SpringAnimation, SpringSample};
+mod tween;
 mod value;
+pub use tween::MaterialEasing;
+pub use tween::TweenAnimation;
 pub use value::*;
 
 const DEFAULT_EFFECTS: SpringSpec = SpringSpec {
