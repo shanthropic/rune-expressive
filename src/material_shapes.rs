@@ -34,6 +34,7 @@
 //! [`Morph`] ports AndroidX's measured-feature mapping, contour shifting, cubic splitting, and
 //! interpolation. Rune flattens only when the resulting path is converted at its drawing size.
 
+mod mask;
 use rune::{Color, Path, Shape};
 use std::f32::consts::PI;
 use std::sync::OnceLock;

@@ -33,13 +33,17 @@
 //! uniform clip radii retain float precision. Re-resolve after resizing, keep
 //! fill/clip geometry in sync during animation, and do not set `continuous_corners`.
 //!
-//! Rune does expose custom compositing: `El::shader(ElementShader)` receives the
-//! rendered subtree, so a shader can multiply its premultiplied color by a mask.
-//! However, CPU painting, unavailable layer isolation, or shader failure draws
-//! the subtree **unmasked**. `Compositor`, `Frame::paint_subtree_at_scale` and
-//! `Frame::draw_scaled_range_with` can also render into an application-owned
-//! texture for custom masking. Both routes require application rendering work;
-//! neither is a built-in arbitrary-path clip guarantee. `pixels_tint` masks only
+//! [`CompositorClip`] carries resolved geometry and can mask an existing image
+//! or Rune CPU-captured subtree snapshot. It does not replace or clip a live
+//! subtree in the current Rune frame.
+//! `capture_subtree` masks a CPU-rendered snapshot; Rune may degrade or omit
+//! some GPU-only effects in that source snapshot. It never presents that result
+//! as the still-live subtree. `El::shader(ElementShader)` also draws the subtree
+//! **unmasked** on CPU, when layer isolation is unavailable, or on shader failure. Rune's
+//! `Compositor`, `Frame::paint_subtree_at_scale` and `Frame::draw_scaled_range_with`
+//! can render into an application-owned texture for custom masking. Both routes
+//! require application rendering work; neither is a built-in arbitrary-path clip
+//! guarantee. `pixels_tint` masks only
 //! that image, `cutout_circles` removes circular holes, and `cache`/`layer_opacity`
 //! do not accept path masks. A blurred path fill can provide a decorative shadow,
 //! but it is not the Android elevation shadow model. SVG arcs are also converted
@@ -60,6 +64,10 @@
 //! handlers and accessibility semantics on an outer target with the required
 //! accessible size (normally at least 48 dp), outside the smaller clipped visual.
 //! Disabling Material minimum layout reservation does not enlarge Rune hit targets.
+
+mod mask;
+
+pub use mask::{CompositorClip, ShapeMaskError};
 
 use rune::{Color, El, Path, Shape as RuneShape};
 use std::rc::Rc;
@@ -170,11 +178,17 @@ impl PartialEq for CornerTreatment {
 pub enum ShapeConversionError {
     InvalidBounds,
     InvalidCorner,
+    /// Morph progress must be finite.
+    InvalidProgress,
+    /// Rune could not construct fill geometry from this path.
+    InvalidPath,
     /// A single Rune native fill, clip or shadow primitive clamps this radius.
     /// `try_to_rune` supplies an approximate fill path, not a matching native clip/caster.
     UnsupportedRadius,
     /// Rune's native corner, child/ripple clip and shadow APIs cannot represent this path.
     UnsupportedCornerTreatment,
+    /// Rune has no native arbitrary-path child clip.
+    UnsupportedPathClip,
 }
 
 impl std::fmt::Display for ShapeConversionError {
@@ -184,10 +198,13 @@ impl std::fmt::Display for ShapeConversionError {
             Self::InvalidCorner => {
                 "corners must be finite and nonnegative; percentages at most 100"
             }
+            Self::InvalidProgress => "morph progress must be finite",
+            Self::InvalidPath => "shape path has no rasterizable fill geometry",
             Self::UnsupportedRadius => "Rune native corner primitives clamp this radius",
             Self::UnsupportedCornerTreatment => {
                 "Rune corner-radius APIs only support rounded corners"
             }
+            Self::UnsupportedPathClip => "Rune has no native arbitrary-path child clip",
         })
     }
 }
@@ -598,7 +615,14 @@ impl Shape {
     /// Keep outer shadows and accessible targets outside this clipped element.
     /// See the module contract for clip precision and animation constraints.
     pub fn clip_children(&self, element: El, size: [f32; 2]) -> Result<El, ShapeConversionError> {
-        Ok(element.clip_corners(self.rune_element_corners(size)?))
+        let corners = self.rune_element_corners(size).map_err(|error| {
+            if error == ShapeConversionError::UnsupportedCornerTreatment {
+                ShapeConversionError::UnsupportedPathClip
+            } else {
+                error
+            }
+        })?;
+        Ok(element.clip_corners(corners))
     }
 
     /// Creates Rune paint geometry at `[x, y, width, height]`.
