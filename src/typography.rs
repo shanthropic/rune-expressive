@@ -6,8 +6,17 @@
 //! Font sizes, line heights and tracking are in sp. At the default font scale,
 //! one sp maps to one Rune logical point. Brand and plain both use sans serif;
 //! the unused variable-typeface tokens do not select Roboto Flex.
+//!
+//! Inherited style attributes live in [`TextStyleOverride`]. Per-call wrapping,
+//! overflow and line counts are applied separately through [`TextLayoutOptions`].
 
 use rune::{Color, Cx, El, Family, LineHeightMode, OpticalSize, TextStyle};
+
+mod text_layout;
+
+pub use text_layout::TextLayoutError;
+pub use text_layout::TextLayoutOptions;
+pub use text_layout::TextOverflow;
 
 /// The complete raw `TypefaceTokens` inventory, including unused variable families.
 pub struct TypefaceTokens;
@@ -23,18 +32,18 @@ impl TypefaceTokens {
     pub const WEIGHT_SEMIBOLD: f32 = 600.0;
 }
 
-/// Descriptive AndroidX paragraph metadata, not Rune layout controls.
+/// Descriptive AndroidX paragraph metadata, separate from Rune's executable controls.
 ///
-/// Changing these values does not change the Rune application path. That path always
-/// uses [`LineHeightMode::Absolute`]: Parley distributes half-leading above and below
-/// each run, keeps first/last-line leading, and has no Android font-padding mechanism.
-/// Rune cannot select AndroidX alignment, trimming, padding or fixed/minimum modes.
-/// In particular, mixed fonts or sizes can expand a shared-baseline line beyond the
-/// requested height; absolute run height is not AndroidX's paragraph-wide fixed mode.
-/// The adapter rounds positive requested line heights up to device pixels, matching
-/// AndroidX Android's centered line-height calculation for the same font metrics.
-/// Android's additional paragraph-edge space for glyph bounds or negative leading
-/// is not reproduced; neither font backend metrics nor pixel parity are guaranteed.
+/// The default Rune application path uses [`LineHeightMode::Absolute`]: Parley distributes
+/// half-leading above and below each run, keeps first/last-line leading, and has no Android
+/// font-padding mechanism. [`TextLayoutOptions::line_height_mode`] can select Rune's other
+/// run-resolution modes, but AndroidX alignment, trimming, padding and minimum/fixed modes
+/// are not reproduced exactly. In particular, mixed fonts or sizes can expand a
+/// shared-baseline line beyond the requested height; absolute run height is not AndroidX's
+/// paragraph-wide fixed mode. The adapter rounds positive requested line heights up to device
+/// pixels, matching AndroidX Android's centered line-height calculation for the same font
+/// metrics. Android's additional paragraph-edge space for glyph bounds or negative leading is
+/// not reproduced; neither font backend metrics nor pixel parity are guaranteed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutDefaults {
     /// AndroidX line-height alignment is `Center` when true. Metadata only.
@@ -135,8 +144,9 @@ impl TypographyStyle {
 ///
 /// `None` means unspecified; `Some(false)`, `Some(0.0)` and `Some("")` are explicit
 /// values. Merge while fields are optional, then resolve the final font for Rune.
-/// Sizes, line heights and tracking are in unscaled sp. Layout metadata is descriptive
-/// only, as documented in [`LayoutDefaults`].
+/// Sizes, line heights and tracking are in unscaled sp. Wrapping, overflow, line counts,
+/// text alignment, and Rune's paragraph run-height mode belong to a text call; use
+/// [`TextLayoutOptions`] to apply them. [`LayoutDefaults`] is descriptive metadata.
 /// For Material `Text`, choose the supplied style or the active style, then merge
 /// explicit attributes. `ProvideTextStyle` merges its value with the active style.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -144,7 +154,9 @@ pub struct TextStyleOverride {
     pub size: Option<f32>,
     pub weight: Option<f32>,
     pub family: Option<Family>,
+    /// Requested line height in sp; zero explicitly selects Rune's automatic 1.25 × size.
     pub line_height: Option<f32>,
+    /// Letter spacing in sp, added to the font's own tracking. Negative values tighten text.
     pub tracking: Option<f32>,
     pub variations: Option<&'static str>,
     pub features: Option<&'static str>,
@@ -190,7 +202,7 @@ impl TextStyleOverride {
         }
     }
 
-    /// Applies the final merged style with system scaling and an inherited content color.
+    /// Applies the final merged font style with system scaling and its resolved color.
     ///
     /// Explicit color should be merged last; a specified style color wins over
     /// `fallback_color`. Font fallback is used only for fields still unspecified.
@@ -211,8 +223,8 @@ impl TextStyleOverride {
         )
     }
 
-    /// Applies the final merged style without system scaling, for host-zoomed content.
-    /// Positive requested line heights still round up to whole device pixels.
+    /// Applies the final merged font style without system scaling, for host-zoomed
+    /// content. Positive requested line heights still round up to whole device pixels.
     pub fn apply_unscaled<S: 'static>(
         self,
         cx: &Cx<S>,
@@ -231,13 +243,17 @@ impl TextStyleOverride {
         scale: f32,
         device_scale: f32,
     ) -> El {
-        text.font(scaled_font(
-            self.resolve_font(fallback_font),
-            scale,
-            device_scale,
-        ))
-        .color(self.color.unwrap_or(fallback_color))
-        .line_height_mode(LineHeightMode::Absolute)
+        self.apply_resolved(
+            text,
+            scaled_font(self.resolve_font(fallback_font), scale, device_scale),
+            fallback_color,
+        )
+    }
+
+    fn apply_resolved(self, text: El, font: TextStyle, fallback_color: Color) -> El {
+        text.font(font)
+            .color(self.color.unwrap_or(fallback_color))
+            .line_height_mode(LineHeightMode::Absolute)
     }
 }
 
