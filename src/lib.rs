@@ -9,7 +9,7 @@
 //! Retain scope state at each subtree boundary so unchanged providers preserve Rune
 //! memo reuse. Shape paint, child clipping, and shadows have separate renderer
 //! contracts; see [`shape`] before applying a custom outline to a container.
-//! [`components`] provides themed text and surfaces.
+//! [`components`] provides themed text, surfaces, and the five button emphasis variants.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
@@ -34,6 +34,13 @@ pub use color::ColorRole;
 pub use color::ColorScheme;
 pub use color::ContentColor;
 pub use color::PaletteToken;
+pub use components::button::Button;
+pub use components::button::ButtonColors;
+pub use components::button::ButtonDefaults;
+pub use components::button::ButtonElevation;
+pub use components::button::ButtonInteractions;
+pub use components::button::ButtonSize;
+pub use components::button::ButtonStyle;
 pub use components::surface::surface;
 pub use components::text::text;
 pub use components::text::with_override as text_with_override;
