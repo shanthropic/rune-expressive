@@ -1,16 +1,226 @@
-//! Shared inherited contracts used by theme boundaries and future components.
+// Copyright 2021 The Android Open Source Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Inherited contracts and native Surface drawing from Material3 1.6.0-alpha03,
+//! revision `eb1a68925b0b9759246783c594a7533e600dbc8c`.
+//! Sources: `Surface.kt`, `internal/ProvideContentColorTextStyle.kt`, and foundation `BorderRenderer.kt`.
 
 use std::cell::RefCell;
 
-use rune::{Color, Cx, Provided};
+use rune::{Color, Cx, El, Provided, Shadow};
 
+use crate::ColorScheme;
 use crate::color::{ContentColor, content_color_for};
 use crate::elevation::{
     AbsoluteTonalElevation, accumulated_tonal_elevation, apply_tonal_elevation,
 };
+use crate::shape::{Shape, ShapeConversionError};
 use crate::typography::{DEFAULT_LAYOUT_DEFAULTS, TextStyleOverride};
 
 use super::retained_value;
+
+/// Why a native surface decoration could not be applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceApplyError {
+    /// Invalid geometry or a shape Rune's native primitives cannot represent.
+    Shape(ShapeConversionError),
+    /// Device scale and the scaled bounds must be finite and positive.
+    InvalidDeviceScale,
+    /// Border width must remain finite at the supplied scale.
+    InvalidBorderWidth,
+    /// Shadow geometry and color must be finite, with nonnegative blur.
+    InvalidShadow,
+}
+
+impl std::fmt::Display for SurfaceApplyError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Shape(error) => std::fmt::Display::fmt(error, formatter),
+            Self::InvalidDeviceScale => formatter
+                .write_str("surface device scale and scaled bounds must be finite and positive"),
+            Self::InvalidBorderWidth => formatter.write_str("surface border width must be finite"),
+            Self::InvalidShadow => {
+                formatter.write_str("surface shadow must be finite with nonnegative blur")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SurfaceApplyError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Shape(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<ShapeConversionError> for SurfaceApplyError {
+    fn from(error: ShapeConversionError) -> Self {
+        Self::Shape(error)
+    }
+}
+
+/// Material surface colors, tonal elevation, and native drawing options.
+///
+/// The default is a rectangular, zero-elevation surface using the active scheme's surface color.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurfaceStyle {
+    /// `None` uses the active scheme's surface role.
+    pub color: Option<Color>,
+    /// `None` resolves the semantic foreground or inherits the content color.
+    pub content_color: Option<Color>,
+    pub tonal_elevation_dp: f32,
+    pub shape: Shape,
+    /// Solid border `(width_dp, color)`. Zero is a one-device-pixel hairline.
+    pub border: Option<(f32, Color)>,
+    /// Caller-supplied Rune decoration, independent of tonal elevation.
+    /// This is not an Android elevation shadow or an official Material shadow recipe.
+    pub shadow: Option<Shadow>,
+}
+
+impl Default for SurfaceStyle {
+    fn default() -> Self {
+        Self {
+            color: None,
+            content_color: None,
+            tonal_elevation_dp: 0.0,
+            shape: Shape::Rectangle,
+            border: None,
+            shadow: None,
+        }
+    }
+}
+
+/// Wraps content in a native surface at its final logical-point `size`.
+///
+/// A fresh outer box paints the background and optional caller-supplied Rune shadow; an inner
+/// box clips content and bounded indications. The optional border draws last, above the content.
+/// Border widths follow Compose: zero is a device-pixel hairline, positive widths round up to
+/// device pixels, and negative widths draw nothing. The border takes no layout space.
+/// Rune still rasterizes the rounded ring and snaps the box edges; this is not Skia pixel parity.
+///
+/// Both boxes retain the supplied size, so rebuild with the final size and current device scale
+/// after resizing. Apply the surface's key, position, direction, and transforms to the returned
+/// outer box; the supplied element is content, with its own layout and decorations. Shape corners
+/// stay logical for Rune's RTL mirroring. Do not enable continuous corners on the surface.
+/// Unsupported outlines return an error instead of a mismatched fill, clip, or shadow caster.
+///
+/// `background` should be the value returned by [`SurfaceScope::provide`] so accumulated tonal
+/// elevation is reflected. The supplied shadow follows Rune's box-shadow rendering, including
+/// its translucent-fill behavior. There is no conversion from tonal dp to an Android shadow.
+/// Rune may use a uniform interior cutout for a translucent surface's shadow even with mixed
+/// corner radii. Use an opaque surface when that renderer limitation is unacceptable.
+/// Native clip precision, rounded-corner hit testing, and animation limits are documented in
+/// [`crate::shape`]. This drawing adapter supplies no click handlers or expanded hit targets.
+pub fn apply_surface(
+    content: El,
+    background: Color,
+    shape: &Shape,
+    size: [f32; 2],
+    border: Option<(f32, Color)>,
+    shadow: Option<Shadow>,
+    device_scale: f32,
+) -> Result<El, SurfaceApplyError> {
+    native_surface(shape, size, border, shadow, device_scale, || {
+        (content, background)
+    })
+}
+
+fn native_surface(
+    shape: &Shape,
+    size: [f32; 2],
+    border: Option<(f32, Color)>,
+    shadow: Option<Shadow>,
+    device_scale: f32,
+    build: impl FnOnce() -> (El, Color),
+) -> Result<El, SurfaceApplyError> {
+    let corners = shape.rune_element_corners(size)?;
+    if !device_scale.is_finite()
+        || device_scale <= 0.0
+        || size.iter().any(|value| {
+            let pixels = value * device_scale;
+            !pixels.is_finite() || pixels <= 0.0
+        })
+    {
+        return Err(SurfaceApplyError::InvalidDeviceScale);
+    }
+    if shadow.is_some_and(|shadow| {
+        [
+            shadow.x,
+            shadow.y,
+            shadow.blur,
+            shadow.spread,
+            shadow.color.r,
+            shadow.color.g,
+            shadow.color.b,
+            shadow.color.a,
+        ]
+        .iter()
+        .any(|value| !value.is_finite())
+            || shadow.blur < 0.0
+            || [shadow.x, shadow.y, shadow.blur, shadow.spread]
+                .iter()
+                .any(|value| !(value * device_scale).is_finite())
+            || !(shadow.x.abs() + shadow.y.abs() + shadow.spread.max(0.0) + shadow.blur * 1.5)
+                .is_finite()
+    }) {
+        return Err(SurfaceApplyError::InvalidShadow);
+    }
+    let border = match border {
+        Some((width, _)) if !width.is_finite() => {
+            return Err(SurfaceApplyError::InvalidBorderWidth);
+        }
+        Some((width, color)) if width >= 0.0 => {
+            let pixels = if width == 0.0 {
+                1.0
+            } else {
+                (width * device_scale).ceil()
+            }
+            .min((size[0].min(size[1]) * device_scale * 0.5).ceil());
+            let mut width = pixels / device_scale;
+            if !width.is_finite() {
+                return Err(SurfaceApplyError::InvalidBorderWidth);
+            }
+            if width * device_scale < pixels {
+                width = width.next_up();
+            }
+            Some((width, color))
+        }
+        _ => None,
+    };
+
+    let (content, background) = build();
+    let mut inner = rune::el()
+        .size(size[0], size[1])
+        .corners(corners)
+        .clip_corners(corners)
+        .child(content);
+    if let Some((width, color)) = border {
+        inner = inner.child(
+            rune::el()
+                .absolute(0.0, 0.0)
+                .size(size[0], size[1])
+                .corners(corners)
+                .border(width, color)
+                .a11y_hidden(),
+        );
+    }
+    // Rune clips an element's own shadow; only the inner box owns the content clip.
+    let mut outer = rune::el()
+        .size(size[0], size[1])
+        .min_w(size[0])
+        .max_w(size[0])
+        .min_h(size[1])
+        .max_h(size[1])
+        .corners(corners)
+        .fill(background)
+        .child(inner);
+    if let Some(shadow) = shadow {
+        outer = outer.box_shadow(shadow);
+    }
+    Ok(outer)
+}
 
 /// One persistent `ProvideTextStyle` boundary, merging only specified attributes.
 ///
@@ -19,6 +229,7 @@ use super::retained_value;
 #[derive(Default)]
 pub struct TextStyleScope {
     value: RefCell<Option<Provided<TextStyleOverride>>>,
+    content_color: RefCell<Option<Provided<ContentColor>>>,
 }
 
 impl TextStyleScope {
@@ -46,12 +257,26 @@ impl TextStyleScope {
         let merged = retained_value(&self.value, Self::current(cx).merge(value));
         cx.provide(&merged, build)
     }
+
+    /// Provides content color and a merged text style, matching `ProvideContentColorTextStyle`.
+    /// The color remains a separate fallback: a specified text-style color still wins for text.
+    /// Retain this scope per boundary so both providers reuse their identities while unchanged.
+    pub fn provide_content_color<S: 'static, R>(
+        &self,
+        cx: &mut Cx<S>,
+        content_color: Color,
+        style: TextStyleOverride,
+        build: impl FnOnce(&mut Cx<S>) -> R,
+    ) -> R {
+        let color = retained_value(&self.content_color, ContentColor(content_color));
+        cx.provide(&color, |cx| self.provide(cx, style, build))
+    }
 }
 
 /// Persistent content-color and tonal-elevation providers for one surface boundary.
 ///
-/// This supplies foundation values and the resolved background color; the caller
-/// owns drawing, clipping, shadows and input behavior. Retain one scope per site.
+/// [`Self::provide_surface`] builds the native fill, border, shadow, and supported rounded clip.
+/// The caller owns interaction and semantics. Retain one scope per site.
 #[derive(Default)]
 pub struct SurfaceScope {
     content_color: RefCell<Option<Provided<ContentColor>>>,
@@ -85,5 +310,40 @@ impl SurfaceScope {
         cx.provide(&content_color, |cx| {
             cx.provide(&elevation, |cx| build(cx, background))
         })
+    }
+
+    /// Builds content with the surface's foreground and accumulated tonal elevation in scope,
+    /// then wraps it in the native drawing layers described by [`apply_surface`].
+    ///
+    /// Invalid drawing parameters are rejected before invoking `build` or updating providers.
+    /// The content uses Rune layout; input blocking, semantics, and minimum interactive sizing
+    /// belong to the caller. Raw Rune text and icons still need the theme's explicit adapters.
+    pub fn provide_surface<S: 'static>(
+        &self,
+        cx: &mut Cx<S>,
+        style: &SurfaceStyle,
+        size: [f32; 2],
+        build: impl FnOnce(&mut Cx<S>, Color) -> El,
+    ) -> Result<El, SurfaceApplyError> {
+        let color = style.color.unwrap_or_else(|| {
+            cx.provided::<ColorScheme>()
+                .map_or_else(|| ColorScheme::light().surface, |scheme| scheme.surface)
+        });
+        native_surface(
+            &style.shape,
+            size,
+            style.border,
+            style.shadow,
+            cx.env().scale,
+            || {
+                self.provide(
+                    cx,
+                    color,
+                    style.content_color,
+                    style.tonal_elevation_dp,
+                    |cx, background| (build(cx, background), background),
+                )
+            },
+        )
     }
 }

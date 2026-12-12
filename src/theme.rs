@@ -6,13 +6,17 @@ use rune::{Cx, El, Provided, SelectionStyle};
 
 use crate::color::ContentColor;
 use crate::interaction::provide_default_indication;
-use crate::typography::{TextStyleOverride, TypographyStyle};
+use crate::typography::{TextLayoutError, TextLayoutOptions, TextStyleOverride, TypographyStyle};
 use crate::{ColorScheme, MotionScheme, Shapes, Typography};
 
 mod scope;
 
 pub use crate::interaction::TextSelectionColors;
-pub use scope::{SurfaceScope, TextStyleScope};
+pub use scope::SurfaceApplyError;
+pub use scope::SurfaceScope;
+pub use scope::SurfaceStyle;
+pub use scope::TextStyleScope;
+pub use scope::apply_surface;
 
 /// Shareable overrides for Material Expressive subtrees.
 ///
@@ -155,6 +159,15 @@ impl MaterialExpressiveTheme {
         Self::apply_text_style(cx, TextStyleOverride::default(), text)
     }
 
+    /// Applies the active body-large style with per-call Material layout options.
+    pub fn apply_body_large_with_layout<S: 'static>(
+        cx: &Cx<S>,
+        options: TextLayoutOptions,
+        text: El,
+    ) -> Option<Result<El, TextLayoutError>> {
+        Self::apply_text_style_with_layout(cx, TextStyleOverride::default(), options, text)
+    }
+
     /// Merges explicit text attributes over the active style, then applies system scaling.
     pub fn apply_text_style<S: 'static>(
         cx: &Cx<S>,
@@ -170,6 +183,43 @@ impl MaterialExpressiveTheme {
         ))
     }
 
+    /// Applies the active merged style and per-call Material layout options.
+    ///
+    /// Wrapping, overflow, line counts, and minimum line reservation belong to this call rather
+    /// than the inherited style. Returns `None` outside a Material theme.
+    pub fn apply_text_style_with_layout<S: 'static>(
+        cx: &Cx<S>,
+        style: TextStyleOverride,
+        options: TextLayoutOptions,
+        text: El,
+    ) -> Option<Result<El, TextLayoutError>> {
+        let typography = cx.provided::<Typography>()?;
+        Some(options.apply(
+            cx,
+            text,
+            TextStyleScope::current(cx).merge(style),
+            typography.body_large.font,
+            ContentColor::current(cx),
+        ))
+    }
+
+    /// Applies the active merged style and per-call layout options without system text scaling.
+    pub fn apply_text_style_unscaled_with_layout<S: 'static>(
+        cx: &Cx<S>,
+        style: TextStyleOverride,
+        options: TextLayoutOptions,
+        text: El,
+    ) -> Option<Result<El, TextLayoutError>> {
+        let typography = cx.provided::<Typography>()?;
+        Some(options.apply_unscaled(
+            cx,
+            text,
+            TextStyleScope::current(cx).merge(style),
+            typography.body_large.font,
+            ContentColor::current(cx),
+        ))
+    }
+
     /// Applies an explicit style, replacing the ambient style as Material's `Text(style)` does.
     /// Its unspecified color uses the current content color. System scaling is applied.
     pub fn apply_style<S: 'static>(cx: &Cx<S>, style: TypographyStyle, text: El) -> Option<El> {
@@ -179,6 +229,40 @@ impl MaterialExpressiveTheme {
                 .as_override()
                 .apply_to(cx, text, style.font, ContentColor::current(cx)),
         )
+    }
+
+    /// Applies an explicit replacement style and per-call Material layout options.
+    pub fn apply_style_with_layout<S: 'static>(
+        cx: &Cx<S>,
+        style: TypographyStyle,
+        options: TextLayoutOptions,
+        text: El,
+    ) -> Option<Result<El, TextLayoutError>> {
+        cx.provided::<Typography>()?;
+        Some(options.apply(
+            cx,
+            text,
+            style.as_override(),
+            style.font,
+            ContentColor::current(cx),
+        ))
+    }
+
+    /// Applies an explicit replacement style and per-call layout options without system scaling.
+    pub fn apply_style_unscaled_with_layout<S: 'static>(
+        cx: &Cx<S>,
+        style: TypographyStyle,
+        options: TextLayoutOptions,
+        text: El,
+    ) -> Option<Result<El, TextLayoutError>> {
+        cx.provided::<Typography>()?;
+        Some(options.apply_unscaled(
+            cx,
+            text,
+            style.as_override(),
+            style.font,
+            ContentColor::current(cx),
+        ))
     }
 
     /// Applies an explicit style, replacing the ambient style without system scaling.
