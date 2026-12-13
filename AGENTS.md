@@ -1,52 +1,41 @@
 # Rune Expressive
 
-The complete Material Design 3 Expressive design system and library for Rune. Fidelity to official Material behavior and Rune's public API contracts takes priority over shortcuts.
+## Library scope
 
-## Layout
+- Keep all changes within the `rune-expressive` crate. Dependencies and upstream reference material are read-only.
+- Implement Material behavior in `src/` through the public API of the framework version pinned in `Cargo.toml`. Document any limitations in the affected adapter.
+- `src/lib.rs` is the library entry point. Keep module declarations and re-exports sorted, one per line. Follow the Material versions in the crate and module headers and preserve attribution.
+- Keep Rune's Git dependency (`default-features = false`) and all nine `[patch.crates-io]` entries on the same revision. Unused platform patch notices are expected. Consumers need the same Rune source and revision for type identity and must repeat patches at their workspace root.
 
-- One library crate, entered through `src/lib.rs`; no workspace packages or crate feature flags. Scopes supply values; Rune primitives still need explicit styling through `MaterialExpressiveTheme::apply_*` and the shape/motion adapters.
-- `src/motion/spring.rs` evaluates the reference physics; `src/motion/runtime.rs` connects it to Rune clocks/live values; `src/motion/value.rs` implements Compose value conversion.
-- `src/shape.rs` handles semantic outlines and native adapters. `src/material_shapes.rs` retains catalog/morph cubics until conversion at the final drawing size: Rune flattens curves when constructing a `Path`.
+## Library checks
 
-## Commands
-
-Validated toolchain: Rust `1.99.1`; no repository toolchain pin or declared MSRV. From the repository root in Bash:
+Run from the root in Bash. Rust `1.99.1` is validated but not pinned. If the lockfile or dependency cache is missing, run `cargo +1.99.1 build --lib` first. Leave generated `Cargo.lock` and `target/` untracked; stage source paths explicitly.
 
 ```sh
 cargo +1.99.1 fmt -- --check
 cargo +1.99.1 build --lib --locked --offline
+cargo +1.99.1 test --lib --locked --offline
 cargo +1.99.1 clippy --lib --locked --offline -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo +1.99.1 doc --lib --no-deps --locked --offline
+git diff --check
 ```
 
-- `Cargo.lock` is untracked. On first setup, run `cargo +1.99.1 build --lib` to resolve dependencies before using `--locked --offline`.
-- There are no committed tests or CI workflows; `cargo test` currently establishes no conformance coverage. For token, geometry, or physics changes, verify behavior against the documented Material versions and distinguish numerical/headless checks from rendering parity.
-- Cargo's unused optional/platform patch notices are expected; keep the patches.
+- Single test: `cargo +1.99.1 test --lib --locked --offline interaction::ripple::tests::quick_release_completes_enter_then_fades_and_stops -- --exact`.
+- Check token, geometry, and physics changes against the pinned Material versions. Headless checks do not establish rendering parity.
 
-## Changes
+## Scopes and components
 
-- Use the Material3 revision and dependency versions documented in `src/lib.rs` and module comments, including animation-core and graphics-shapes.
-- Keep the direct Rune Git dependency, `default-features = false`, and all nine patches aligned to the revision in `Cargo.toml`. Consumers must use the same Rune source/revision for type identity and repeat the patches at their workspace root; Cargo does not inherit dependency patches.
-- Preserve finite `MotionSpec::Curve` overrides and cut/custom corner treatments. `native_binding` handles Rune curves; `to_rune_approx` uses Rune's sampling/completion policy and is not reference-equivalent.
-- Preserve Compose's packed-color rounding through the existing color/elevation helpers and motion converter. Rune stores linear sRGB; Material animation uses independent alpha/Oklab lanes.
-- Preserve source framing, control-point normalization, and cubic ordering in catalog/morph geometry. Element corners stay logical for Rune's RTL mirroring; standalone paint geometry resolves direction explicitly.
-- Read the renderer contract in `src/shape.rs` before changing shape integration: a fill does not supply child/ripple clipping, a matching shadow caster, or shape hit testing. Minimum interactive layout reservation also does not enlarge hit targets.
-- Keep `src/lib.rs` module and re-export lists sorted, one item per line.
+- Retain one `ThemeScope`, `TextStyleScope`, or `SurfaceScope` per boundary for Rune memo reuse. Share theme configuration only. The first Expressive theme defaults omitted slots; nested themes inherit. Raw Rune primitives still need explicit styling.
+- Theme owns body text, selection, and indication; surfaces own content color and accumulated tonal elevation. Keep ripple, minimum-size, and tonal-overlay policies independently scoped.
+- In partial text overrides, `None` means inherit; false, zero, and empty strings are explicit resets. `TypographyStyle::new` specifies even default font fields. Preserve system scaling and pixel-rounded line heights. `LayoutDefaults` is metadata; `TextLayoutOptions` controls layout.
+- `Button::view` activates without a press ripple. For ripple and corner motion, retain one `ButtonInteractions` per button, use `view_with_interactions`, and call `poll_button` or `poll_all` from the app poll hook. Only geometry changes require a view rebuild; ripple layers redraw directly.
+- Default button ripple geometry is estimated. For exact clipping, call `ButtonInteractions::sync` with the measured inner visual size on each build. Keep semantics and activation on the outer 48 dp minimum target; layout reservation alone does not expand hit testing.
+- Rune owns activation. `on_any_press` observes window-wide downs, not the winning target or cancellation. Account for release outside and scroll handoff; adding `on_drag` just to watch presses changes gesture arbitration.
 
-## State
+## Motion and rendering
 
-- Retain one `ThemeScope`, `TextStyleScope`, or `SurfaceScope` per corresponding boundary in application state. Theme configuration may be shared; derived scope state may not. Recreating providers or sharing one scope across sites defeats Rune memo reuse.
-- The first Expressive theme defaults omitted theme slots; nested themes inherit. Theme owns body text, selection, and indication; surfaces own content color and accumulated tonal elevation. Preserve independently scoped ripple, minimum-size, and tonal-overlay policies.
-- Partial text styles merge only specified fields; explicit full styles replace ambient styles. `TypographyStyle::new(font)` specifies even default-valued attributes, while token styles leave optional attributes inheritable. Keep `None` distinct from explicit false/zero/empty resets.
-- Typography applies system scaling and device-pixel line-height rounding. `LayoutDefaults` is descriptive metadata, not executable Android paragraph controls; do not claim full paragraph parity from it.
-- Validate sampled values and velocities before conversion/publication. `AnimatedValue::sample` can fail even for finite inputs; rejected requests and failed samples must preserve trajectory/live state.
-
-## Performance
-
-- Follow `src/motion/runtime.rs`: sync reduced-motion policy on each view build, start motion with `animate_to_tx`, and sample from the poll hook using Rune's scaled `Tx::t` clock. Bind `poll_live` output directly, without `.smooth()`; an otherwise unchanged poll returns `false`.
-- Completed motion stops requesting frames. Paused unfinished motion currently retains poll wakes because pinned Rune exposes no clock-resume subscription; preserve resume behavior when changing scheduling.
-
-## Repository hygiene
-
-- Builds create untracked `target/` and `Cargo.lock`; stage deliberate paths and preserve unrelated untracked files.
-- Keep local oracle/probe outputs, machine paths, and session reports outside tracked source. Preserve AndroidX attribution and source-version comments in ported files.
+- Follow `src/motion/runtime.rs`: sync reduced motion each build, start with `animate_to_tx`, poll on scaled `Tx::t`, and bind `poll_live` directly without `.smooth()`. Stop wakes on completion; paused unfinished motion needs wakes to resume.
+- Validate samples and velocities before publication. Even finite inputs can fail; preserve trajectory and live state on failure. Preserve finite `MotionSpec::Curve` overrides. `to_rune_approx` uses Rune's sampling and completion rules.
+- Use the existing packed-color rounding helpers. Rune stores linear sRGB; `src/motion/value.rs` animates separate alpha and Oklab lanes.
+- Read `src/shape.rs` before changing clipping. A fill supplies neither a child/ripple clip nor a shadow caster or shape hit test. Preserve cut/custom treatments and logical RTL corners; resolve direction explicitly for standalone paint.
+- Preserve catalog framing, control-point normalization, and cubic order in `src/material_shapes.rs`. Convert at final drawing size because Rune flattens curves when constructing a `Path`.
