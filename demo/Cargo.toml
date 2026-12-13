@@ -1,0 +1,26 @@
+[package]
+name = "rune-expressive-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rune-expressive = { path = ".." }
+rune = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767", default-features = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.130"
+
+[patch.crates-io]
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767" }
