@@ -59,10 +59,7 @@ impl SpringSpec {
         initial_velocity: f32,
         visibility_threshold: f32,
     ) -> Option<SpringAnimation> {
-        if !self.stiffness.is_finite()
-            || self.stiffness <= 0.0
-            || !self.damping_ratio.is_finite()
-            || self.damping_ratio < 0.0
+        if !self.is_valid()
             || !initial_value.is_finite()
             || !target_value.is_finite()
             || !initial_velocity.is_finite()

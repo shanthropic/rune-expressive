@@ -24,10 +24,12 @@
 //! motion; conversion to Rune's native springs is explicitly approximate.
 //! Reduced motion is a runtime accessibility policy, not another static spring slot.
 
-use rune::{Anim, Blend, Curve, Spring, Velocity};
+use rune::{Anim, Blend, Curve, Easing, Spring, Velocity};
 
 mod runtime;
 pub use runtime::*;
+mod scalar;
+pub(crate) use scalar::ScalarMotion;
 mod spring;
 pub use spring::{DEFAULT_VISIBILITY_THRESHOLD, SpringAnimation, SpringSample};
 mod tween;
@@ -57,6 +59,13 @@ pub struct SpringSpec {
 }
 
 impl SpringSpec {
+    fn is_valid(self) -> bool {
+        self.stiffness.is_finite()
+            && self.stiffness > 0.0
+            && self.damping_ratio.is_finite()
+            && self.damping_ratio >= 0.0
+    }
+
     /// Approximates these AndroidX parameters with Rune's duration/bounce spring.
     ///
     /// Rune derives duration as `2π / sqrt(stiffness)` and bounce from the
@@ -67,11 +76,7 @@ impl SpringSpec {
     /// This conversion does not promise matching sampled values or a matching
     /// completion time to AndroidX's finite animation spec.
     pub fn to_rune_approx(self) -> Option<Spring> {
-        if !self.stiffness.is_finite()
-            || self.stiffness <= 0.0
-            || !self.damping_ratio.is_finite()
-            || self.damping_ratio <= 0.0
-        {
+        if !self.is_valid() || self.damping_ratio == 0.0 {
             return None;
         }
 
@@ -81,16 +86,44 @@ impl SpringSpec {
         } else {
             1.0 / self.damping_ratio - 1.0
         };
-        if !duration.is_finite()
-            || duration <= 0.0
-            || duration >= 1e4
-            || bounce <= -1.0
-            || bounce >= 1.0
-        {
-            return None;
-        }
+        valid_rune_spring(duration, bounce).then(|| Spring::new(duration, bounce))
+    }
+}
 
-        Some(Spring::new(duration, bounce))
+fn valid_rune_spring(duration: f32, bounce: f32) -> bool {
+    duration > 0.0 && duration < 1e4 && bounce > -1.0 && bounce < 1.0
+}
+
+fn valid_native_curve(curve: Curve) -> bool {
+    match curve {
+        Curve::Instant => true,
+        Curve::Decay(_) => false,
+        Curve::Spring(spring) => valid_rune_spring(spring.duration, spring.bounce),
+        Curve::Tween { duration, easing } => {
+            duration.is_finite() && duration >= 0.0 && valid_easing(easing)
+        }
+        Curve::Hermite {
+            duration,
+            end_velocity,
+        } => duration.is_finite() && duration >= 0.0 && end_velocity.is_finite(),
+    }
+}
+
+fn valid_easing(easing: Easing) -> bool {
+    match easing {
+        Easing::Linear => true,
+        Easing::CubicBezier(c) => {
+            (0.0..=1.0).contains(&c.x1)
+                && (0.0..=1.0).contains(&c.x2)
+                && c.y1.is_finite()
+                && c.y2.is_finite()
+        }
+        Easing::Steps(count, _) => count > 0,
+        Easing::Piecewise(stops) => {
+            !stops.is_empty()
+                && stops.iter().flatten().all(|value| value.is_finite())
+                && stops.windows(2).all(|pair| pair[0][0] <= pair[1][0])
+        }
     }
 }
 
@@ -106,32 +139,27 @@ pub enum MotionSpec {
 }
 
 impl MotionSpec {
+    /// Checks the reference spring or the controls of a finite Rune override.
+    pub(crate) fn validate(self) -> Result<(), MotionError> {
+        match self {
+            Self::Spring(spring) if !spring.is_valid() => Err(MotionError::InvalidSpring),
+            Self::Curve(curve) if !valid_native_curve(curve) => Err(MotionError::NativeCurve),
+            _ => Ok(()),
+        }
+    }
+
     /// Converts a Material spring approximately and returns its Rune animation policy.
     ///
     /// Tweens use zero incoming velocity. Rune springs retain their native merged,
     /// interruptible velocity; both use Rune's sampling and completion policy.
-    /// Returns `None` for decay, non-finite or negative durations, invalid springs,
-    /// or non-finite Hermite end velocities. Zero-duration tweens/Hermites are instant.
+    /// Returns `None` for decay, invalid springs, durations or easing controls, and
+    /// non-finite Hermite end velocities. Zero-duration tweens/Hermites are instant.
+    /// Cubic and piecewise easings may overshoot. Piecewise stops must be finite,
+    /// nonempty and ordered by nondecreasing input position.
     pub fn to_rune_approx(self) -> Option<Anim> {
+        self.validate().ok()?;
         match self {
             Self::Spring(spec) => spec.to_rune_approx().map(|spring| Anim::new(spring.into())),
-            Self::Curve(Curve::Decay(_)) => None,
-            Self::Curve(Curve::Spring(spring))
-                if !spring.duration.is_finite()
-                    || spring.duration <= 0.0
-                    || spring.duration >= 1e4
-                    || !spring.bounce.is_finite()
-                    || spring.bounce <= -1.0
-                    || spring.bounce >= 1.0 =>
-            {
-                None
-            }
-            Self::Curve(Curve::Tween { duration, .. } | Curve::Hermite { duration, .. })
-                if !duration.is_finite() || duration < 0.0 =>
-            {
-                None
-            }
-            Self::Curve(Curve::Hermite { end_velocity, .. }) if !end_velocity.is_finite() => None,
             Self::Curve(curve @ Curve::Tween { .. }) => Some(Anim {
                 blend: Blend::Merge,
                 velocity: Velocity::Zero,
@@ -154,6 +182,17 @@ impl From<Curve> for MotionSpec {
     }
 }
 
+/// A semantic motion slot from AndroidX's `MotionSchemeKeyTokens`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MotionRole {
+    DefaultSpatial,
+    FastSpatial,
+    SlowSpatial,
+    DefaultEffects,
+    FastEffects,
+    SlowEffects,
+}
+
 /// The six AndroidX motion slots, with exact spring tokens or custom Rune curves.
 ///
 /// Rune curves allow finite custom motion without reimplementing Compose's generic
@@ -170,6 +209,18 @@ pub struct MotionScheme {
 }
 
 impl MotionScheme {
+    /// Resolves a role against the current scheme, including any curve override.
+    pub const fn get(&self, role: MotionRole) -> MotionSpec {
+        match role {
+            MotionRole::DefaultSpatial => self.default_spatial,
+            MotionRole::FastSpatial => self.fast_spatial,
+            MotionRole::SlowSpatial => self.slow_spatial,
+            MotionRole::DefaultEffects => self.default_effects,
+            MotionRole::FastEffects => self.fast_effects,
+            MotionRole::SlowEffects => self.slow_effects,
+        }
+    }
+
     /// Exact values from `ExpressiveMotionTokens.kt`, token version 41.1.19.
     pub const fn expressive() -> Self {
         Self {
@@ -241,7 +292,8 @@ pub mod duration {
     pub const EXTRA_LONG4: Duration = Duration::from_millis(1000);
 }
 
-/// Exact cubic Bézier tokens from `MotionTokens.kt`.
+/// Rune easings with the exact cubic Bézier control points from `MotionTokens.kt`.
+/// Use [`crate::motion::MaterialEasing`] for Compose-compatible sampling.
 pub mod easing {
     use rune::Easing;
 

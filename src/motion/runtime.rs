@@ -33,7 +33,7 @@ pub enum MotionError {
     InvalidTime,
     /// A sampled lane, velocity, or converted value cannot be represented finitely.
     UnrepresentableSample,
-    /// Use `MotionSpec::native_binding` for a native Rune curve slot.
+    /// The native Rune curve is invalid or unsupported by this animation path.
     NativeCurve,
 }
 
@@ -46,7 +46,7 @@ impl fmt::Display for MotionError {
             Self::InvalidSpring => "spring parameters or trajectory are not representable",
             Self::InvalidTime => "animation time must be finite, nonnegative and representable",
             Self::UnrepresentableSample => "sampled value or velocity is not finite",
-            Self::NativeCurve => "use MotionSpec::native_binding for native Rune curves",
+            Self::NativeCurve => "native Rune curve is invalid or unsupported by this animation",
         })
     }
 }
@@ -131,11 +131,19 @@ impl<T: MaterialValue<N>, const N: usize> AnimatedValue<T, N> {
     /// non-finite value or velocity, without changing the trajectory. Non-finite
     /// lanes never reach `MaterialValue::from_vector`.
     pub fn sample(&self, now: Duration) -> Result<ValueSample<T, N>, MotionError> {
+        Self::sample_phase(self.phase.get(), self.target.get(), now)
+    }
+
+    fn sample_phase(
+        phase: Phase<N>,
+        target: T,
+        now: Duration,
+    ) -> Result<ValueSample<T, N>, MotionError> {
         if let Phase::Running {
             start,
             duration,
             lanes,
-        } = self.phase.get()
+        } = phase
         {
             let elapsed = now.saturating_sub(start);
             if elapsed < duration {
@@ -155,7 +163,7 @@ impl<T: MaterialValue<N>, const N: usize> AnimatedValue<T, N> {
             }
         }
         Ok(ValueSample {
-            value: self.target.get(),
+            value: target,
             velocity: [0.0; N],
         })
     }
@@ -196,8 +204,9 @@ impl<T: MaterialValue<N>, const N: usize> AnimatedValue<T, N> {
         let MotionSpec::Spring(spec) = spec else {
             return Err(MotionError::NativeCurve);
         };
-        spec.animation(0.0, 0.0, 0.0, self.threshold[0])
-            .ok_or(MotionError::InvalidSpring)?;
+        if !spec.is_valid() {
+            return Err(MotionError::InvalidSpring);
+        }
         if velocity.is_some_and(|v| !v.into_iter().all(f32::is_finite)) {
             return Err(MotionError::InvalidVelocity);
         }
@@ -230,6 +239,7 @@ impl<T: MaterialValue<N>, const N: usize> AnimatedValue<T, N> {
                 lanes,
             }
         };
+        Self::sample_phase(phase, target, now)?;
         self.target.set(target);
         self.phase.set(phase);
         Ok(true)
