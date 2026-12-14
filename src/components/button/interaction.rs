@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{Anim, Cx, El, Pick, PointerButton, Tx, TxHandler};
+use rune::{Anim, Cx, El, Pick, PointerButton, Transition, Tx, TxHandler};
 
 use super::{
     ButtonDefaults, ButtonElevation, ButtonFace, ButtonShapes, ButtonSize, ButtonSizing,
@@ -416,10 +416,25 @@ impl ButtonInteractions {
         })
     }
 
+    // A change during a build can leave a button or group waiting for a poll.
+    // Each reversal needs a fresh mount even if the previous observer is still
+    // present. Keep the visual and its measured content on stable paths.
+    pub(in crate::components) fn poll_after_build() -> El {
+        let generation = rune::commit_generation();
+        rune::el()
+            .key(format!("material-button-wake-{generation}"))
+            .absolute(0.0, 0.0)
+            .size(0.0, 0.0)
+            .transition(Transition::none())
+            .inert()
+            .a11y_hidden()
+            .on_mount_handler(TxHandler::any(|tx| {
+                tx.live_only();
+                tx.request_poll();
+            }))
+    }
+
     pub(super) fn observe_size(&self, visual: El) -> El {
-        // Selection or enabled state can change after the last poll. An idle
-        // reversal needs its own mount even if the preceding observer is still
-        // present. Keep the visual and its measured content on stable paths.
         let visual = if self
             .0
             .motion
@@ -427,21 +442,7 @@ impl ButtonInteractions {
             .as_ref()
             .is_some_and(|motion| motion.needs_retarget(self.0.source.is_pressed()))
         {
-            visual.child(
-                rune::el()
-                    .key(format!(
-                        "material-button-shape-{}",
-                        rune::commit_generation()
-                    ))
-                    .absolute(0.0, 0.0)
-                    .size(0.0, 0.0)
-                    .inert()
-                    .a11y_hidden()
-                    .on_mount_handler(TxHandler::any(|tx| {
-                        tx.live_only();
-                        tx.request_poll();
-                    })),
-            )
+            visual.child(Self::poll_after_build())
         } else {
             visual
         };

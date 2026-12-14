@@ -300,6 +300,16 @@ impl ButtonGroup {
             }
             group = group.child(member.action.sized(action, width_dp));
         }
+        // Building a disabled action can cancel its press after layout. Even
+        // with reduced motion or identical corner shapes the row needs a poll
+        // to return the borrowed width to its neighbors.
+        if state.members.iter().any(|member| {
+            member.motion.track.target() == 1.0
+                && member.motion.release.is_none()
+                && !member.action.interactions.press_source().is_pressed()
+        }) {
+            group = group.child(ButtonInteractions::poll_after_build());
+        }
         Ok(group)
     }
 
