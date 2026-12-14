@@ -25,20 +25,21 @@
 //! [`PressInteractionReceiver`] created by [`PressInteractionSource::subscribe`] and
 //! call [`RippleState::sync`] on every view build with the resolved configuration and
 //! measured layout. Append [`RippleState::overlay`] after the content. From the app poll
-//! hook, call [`RippleState::poll_press_source`] to forward queued press events and
-//! publish one live frame. Feed hover, focus, and drag events through
-//! [`RippleState::handle_tx`]. Poll methods report live publication; return `false` from
+//! hook, call [`RippleState::poll_press_source`] to forward the ordered events and
+//! publish one live frame. Use [`RippleState::handle_tx`] for direct input.
+//! Poll methods report live publication. Return `false` from
 //! the app poll hook when no view rebuild is needed. Detaching must call [`RippleState::clear`].
 //!
 //! The overlay applies its own bounded opacity clip. It supports rectangles and
-//! Rune-representable rounded rectangles. Cut/custom path clips and focus rings
-//! return typed errors. [`RippleState::sample`] exposes circle samples for a
+//! Rune-representable rounded rectangles. Focus rings can independently follow
+//! fitted rounded or cut outlines. Unsupported clips and paths return typed errors.
+//! [`RippleState::sample`] exposes circle samples for a
 //! separate compositor using [`crate::shape::CompositorClip`]; painting an
 //! arbitrary outline by itself does not clip this overlay.
 
 use super::{
     PressId, PressInteraction, PressInteractionReceiver, ResolvedRipple, ResolvedRippleFocus,
-    RippleTokens,
+    RippleTokens, StateLayer,
 };
 use crate::color::material_copy_alpha;
 use crate::motion::{MotionError, MotionScheme};
@@ -68,7 +69,7 @@ pub enum RippleError {
     MissingLayout,
     /// Rune cannot clip a live overlay to an arbitrary path.
     UnsupportedBoundedClip,
-    /// Focus-ring insetting is implemented for rectangles and native rounded rectangles.
+    /// This outline has no supported inset geometry.
     UnsupportedFocusRingShape,
     /// Decay or invalid native motion is not a finite focus-ring animation.
     UnsupportedFocusMotion,
@@ -149,7 +150,8 @@ impl RippleLayout {
 /// Hover, focus, and drag IDs are caller-assigned, with a separate namespace per
 /// kind. A terminal event removes only its matching start; unrelated active
 /// interactions remain in their original order. A press source subscription can
-/// forward each event with `RippleInteraction::Press(event)`.
+/// forward each event with `RippleInteraction::Press(event)`. Presses pair by
+/// source and ID even when a terminal arrives via a different delivery path.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RippleInteraction {
     Press(PressInteraction),
@@ -160,6 +162,21 @@ pub enum RippleInteraction {
     DragStarted(u64),
     DragStopped(u64),
     DragCancelled(u64),
+}
+
+impl RippleInteraction {
+    fn mapped(self, [dx, dy]: [f32; 2]) -> Self {
+        match self {
+            Self::Press(PressInteraction::Pressed {
+                id,
+                position: [x, y],
+            }) => Self::Press(PressInteraction::Pressed {
+                id,
+                position: [x - dx, y - dy],
+            }),
+            _ => self,
+        }
+    }
 }
 
 impl From<PressInteraction> for RippleInteraction {
@@ -223,7 +240,7 @@ impl RippleState {
             configuration,
             layout,
             cx.provided::<MotionScheme>()
-                .map_or_else(MotionScheme::default, |scheme| *scheme),
+                .map_or_else(MotionScheme::standard, |scheme| *scheme),
             cx.is_reduced_motion(),
             cx.env().scale,
         )
@@ -252,6 +269,9 @@ impl RippleState {
         next.motion = motion;
         next.scale = pixel_scale;
         next.reduced = reduced_motion;
+        if let Some(config) = configuration {
+            next.update_layers(config, next.now)?;
+        }
         if reduced_motion {
             next.presses.retain(|press| press.finish.is_none());
             for press in &mut next.presses {
@@ -307,7 +327,7 @@ impl RippleState {
     ) -> Result<bool, RippleError> {
         let mut next = self.state.borrow().clone();
         next.check_time(now)?;
-        next.handle(event.into(), now)?;
+        next.handle(event.into(), now, Delivery::Direct)?;
         let shapes = next.shapes(now)?;
         next.advance(now);
         *self.state.borrow_mut() = next;
@@ -327,49 +347,42 @@ impl RippleState {
         Ok(changed)
     }
 
-    /// Drains one subscribed press source, applies its events in emission order,
-    /// and publishes one frame using the same transaction timestamp.
-    ///
-    /// Create and retain one receiver per indication using the source subscribe
-    /// method. Polling the receiver does not consume events for other indications.
+    /// Applies queued interactions in order. After overflow only the newest
+    /// press can sustain a ripple, even when several contacts remain down.
+    /// Failed publication leaves the receiver cursor available for retry.
     pub fn poll_press_source(
         &self,
         receiver: &mut PressInteractionReceiver,
         tx: &mut Tx,
     ) -> Result<bool, RippleError> {
+        self.poll_mapped_source(receiver, [0.0; 2], tx)
+    }
+
+    /// Subtracts the visual's origin in source coordinates from each new press.
+    /// Terminals retain the original identity even if the visual moves. Expanded
+    /// positions can lie outside the visual.
+    pub fn poll_mapped_source(
+        &self,
+        receiver: &mut PressInteractionReceiver,
+        offset: [f32; 2],
+        tx: &mut Tx,
+    ) -> Result<bool, RippleError> {
         let now = timestamp(tx)?;
         let mut next = self.state.borrow().clone();
         next.check_time(now)?;
-        let batch = receiver.poll();
+        let (batch, cursor) = receiver.peek_ripple();
         if batch.dropped > 0 {
-            next.reconcile_active_presses(&batch.active, now)?;
+            next.reconcile(receiver, &batch.active, offset, now)?;
         }
-        let active_ids: Vec<PressId> = batch
-            .active
-            .iter()
-            .filter_map(|interaction| match interaction {
-                PressInteraction::Pressed { id, .. } => Some(*id),
-                _ => None,
-            })
-            .collect();
         for event in batch.events {
-            if batch.dropped > 0 {
-                let id = match event {
-                    PressInteraction::Pressed { id, .. }
-                    | PressInteraction::Released { id, .. }
-                    | PressInteraction::Cancelled { id, .. } => id,
-                };
-                if active_ids.contains(&id) {
-                    continue;
-                }
-            }
-            next.handle(RippleInteraction::Press(event), now)?;
+            next.handle(event.mapped(offset), now, Delivery::Queued)?;
         }
         let shapes = next.shapes(now)?;
         next.advance(now);
         let animating = next.is_animating(now);
         *self.state.borrow_mut() = next;
         let changed = self.publish(shapes);
+        receiver.commit(cursor);
         if animating {
             tx.wake_after(Duration::ZERO);
         }
@@ -421,6 +434,14 @@ impl RippleState {
     }
 }
 
+// A visual may receive hover and focus directly while its presses are queued.
+// A receiver snapshot is authoritative only for starts from that queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Delivery {
+    Direct,
+    Queued,
+}
+
 #[derive(Clone, Debug)]
 struct RippleRuntime {
     configuration: Option<ResolvedRipple>,
@@ -429,9 +450,12 @@ struct RippleRuntime {
     scale: f32,
     reduced: bool,
     now: Duration,
+    // A host can forward a press directly while its source queue lags behind.
+    // Remember the newest forwarded start even after its fade has completed.
+    last_direct_press: Option<PressId>,
     presses: Vec<PressRipple>,
-    interactions: Vec<StateKey>,
-    current: Option<StateKey>,
+    interactions: Vec<(RippleInteraction, Delivery)>,
+    current: Option<(RippleInteraction, Delivery)>,
     layer: ScalarTween,
     focus_motion: FocusMotion,
 }
@@ -441,10 +465,11 @@ impl Default for RippleRuntime {
         Self {
             configuration: None,
             layout: None,
-            motion: MotionScheme::default(),
+            motion: MotionScheme::standard(),
             scale: 1.0,
             reduced: false,
             now: Duration::ZERO,
+            last_direct_press: None,
             presses: Vec::new(),
             interactions: Vec::new(),
             current: None,
@@ -455,42 +480,35 @@ impl Default for RippleRuntime {
 }
 
 impl RippleRuntime {
-    fn reconcile_active_presses(
+    fn reconcile(
         &mut self,
-        active: &[PressInteraction],
+        receiver: &PressInteractionReceiver,
+        active: &[RippleInteraction],
+        offset: [f32; 2],
         now: Duration,
     ) -> Result<(), RippleError> {
-        let active_ids: Vec<PressId> = active
-            .iter()
-            .filter_map(|interaction| match interaction {
-                PressInteraction::Pressed { id, .. } => Some(*id),
-                _ => None,
-            })
-            .collect();
+        let Some(config) = self.configuration else {
+            return Ok(());
+        };
         for press in &mut self.presses {
-            if active_ids.contains(&press.id) {
-                press.finish = None;
-            } else if press.finish.is_none() {
+            if press.finish.is_none() && receiver.finished_press(press.id) {
                 press.finish = Some(now);
             }
         }
-        for interaction in active {
-            if let PressInteraction::Pressed { id, position } = *interaction
-                && !self
-                    .presses
-                    .iter()
-                    .any(|press| press.id == id && press.finish.is_none())
-            {
-                self.handle(
-                    RippleInteraction::Press(PressInteraction::Pressed { id, position }),
-                    now,
-                )?;
+        self.interactions
+            .retain(|(event, delivery)| *delivery == Delivery::Direct || active.contains(event));
+        for &event in active {
+            if let RippleInteraction::Press(_) = event {
+                self.handle(event.mapped(offset), now, Delivery::Queued)?;
+            } else if !self.interactions.contains(&(event, Delivery::Queued)) {
+                self.interactions.push((event, Delivery::Queued));
             }
         }
-        Ok(())
+        self.update_layers(config, now)
     }
 
     fn clear(&mut self) {
+        self.last_direct_press = None;
         self.presses.clear();
         self.interactions.clear();
         self.current = None;
@@ -511,7 +529,12 @@ impl RippleRuntime {
         self.presses.retain(|press| !press.done(now));
     }
 
-    fn handle(&mut self, event: RippleInteraction, now: Duration) -> Result<(), RippleError> {
+    fn handle(
+        &mut self,
+        event: RippleInteraction,
+        now: Duration,
+        delivery: Delivery,
+    ) -> Result<(), RippleError> {
         if let RippleInteraction::Press(press) = event {
             let (id, position) = match press {
                 PressInteraction::Pressed { id, position }
@@ -526,6 +549,13 @@ impl RippleRuntime {
             };
             match press {
                 PressInteraction::Pressed { .. } => {
+                    if delivery == Delivery::Queued
+                        && self
+                            .last_direct_press
+                            .is_some_and(|latest| id.precedes_or_matches(latest))
+                    {
+                        return Ok(());
+                    }
                     if self.presses.iter().any(|press| press.id == id) {
                         return Err(RippleError::DuplicateInteraction);
                     }
@@ -536,13 +566,20 @@ impl RippleRuntime {
                         start: now,
                         finish: None,
                         landed: self.reduced,
-                        origin: if config.bounded { position } else { center },
+                        origin: if config.bounded && !id.center_on_measure() {
+                            position
+                        } else {
+                            center
+                        },
                         center,
                         start_radius: RippleTokens::start_radius_dp(size[0], size[1]),
                         end_radius: target_radius(config, size)?,
                     };
                     for press in &mut self.presses {
                         press.finish.get_or_insert(now);
+                    }
+                    if delivery == Delivery::Direct {
+                        self.last_direct_press = Some(id);
                     }
                     self.presses.push(new_press);
                 }
@@ -557,71 +594,63 @@ impl RippleRuntime {
         let Some(config) = self.configuration else {
             return Ok(());
         };
-        let was_focused = self
-            .interactions
-            .iter()
-            .any(|key| key.kind == StateKind::Focus);
-        let (key, starts) = match event {
-            RippleInteraction::HoverEntered(id) => (StateKey::new(StateKind::Hover, id), true),
-            RippleInteraction::HoverExited(id) => (StateKey::new(StateKind::Hover, id), false),
-            RippleInteraction::Focused(id) => (StateKey::new(StateKind::Focus, id), true),
-            RippleInteraction::Unfocused(id) => (StateKey::new(StateKind::Focus, id), false),
-            RippleInteraction::DragStarted(id) => (StateKey::new(StateKind::Drag, id), true),
-            RippleInteraction::DragStopped(id) | RippleInteraction::DragCancelled(id) => {
-                (StateKey::new(StateKind::Drag, id), false)
-            }
-            RippleInteraction::Press(_) => unreachable!(),
-        };
-        if starts {
-            if self.interactions.contains(&key) {
+        if matches!(
+            event,
+            RippleInteraction::HoverEntered(_)
+                | RippleInteraction::Focused(_)
+                | RippleInteraction::DragStarted(_)
+        ) {
+            if self.interactions.contains(&(event, delivery)) {
                 return Err(RippleError::DuplicateInteraction);
             }
-            self.interactions.push(key);
+            self.interactions.push((event, delivery));
         } else {
-            self.interactions.retain(|active| *active != key);
+            self.interactions.retain(|(active, origin)| {
+                *origin != delivery || active.identity() != event.identity()
+            });
         }
+        self.update_layers(config, now)
+    }
+
+    fn update_layers(&mut self, config: ResolvedRipple, now: Duration) -> Result<(), RippleError> {
         let selected = self
             .interactions
             .iter()
             .rev()
-            .find_map(|key| key.kind.alpha(config).map(|alpha| (*key, alpha)));
-        let current = selected.map(|(key, _)| key);
+            .find_map(|start| start.0.layer().alpha(config).map(|alpha| (*start, alpha)));
+        let current = selected.map(|(event, _)| event);
         if current != self.current {
-            let duration = current.map_or_else(
-                || {
-                    self.current
-                        .map_or(RippleTokens::STATE_LAYER_DURATION, |key| {
-                            key.kind.outgoing()
-                        })
-                },
-                |key| key.kind.incoming(),
-            );
+            let duration = match current {
+                Some((event, _)) => event.layer().incoming(),
+                None => self
+                    .current
+                    .map_or(RippleTokens::STATE_LAYER_DURATION, |(event, _)| {
+                        event.layer().outgoing()
+                    }),
+            };
             let target = selected.map_or(0.0, |(_, alpha)| alpha);
             self.layer =
                 ScalarTween::new(self.layer.value(now)?, target, now, duration, self.reduced)?;
             self.current = current;
         }
-        if key.kind == StateKind::Focus {
+        if matches!(config.focus, Some(ResolvedRippleFocus::InsetRing { .. })) {
             let focused = self
                 .interactions
                 .iter()
-                .any(|key| key.kind == StateKind::Focus);
-            if matches!(config.focus, Some(ResolvedRippleFocus::InsetRing { .. })) {
-                if was_focused != focused {
-                    self.focus_motion = self.focus_motion.retarget(
-                        if focused { 1.0 } else { 0.0 },
-                        if focused {
-                            self.motion.fast_spatial
-                        } else {
-                            self.motion.fast_effects
-                        },
-                        now,
-                        self.reduced,
-                    )?;
-                }
-            } else {
-                self.focus_motion = FocusMotion::Rest(0.0);
+                .any(|(event, _)| matches!(event, RippleInteraction::Focused(_)));
+            let target = if focused { 1.0 } else { 0.0 };
+            if self.focus_motion.target() != target {
+                let spec = if focused {
+                    self.motion.fast_spatial
+                } else {
+                    self.motion.fast_effects
+                };
+                self.focus_motion = self
+                    .focus_motion
+                    .retarget(target, spec, now, self.reduced)?;
             }
+        } else {
+            self.focus_motion = FocusMotion::Rest(0.0);
         }
         Ok(())
     }
@@ -707,49 +736,32 @@ impl RippleRuntime {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum StateKind {
-    Hover,
-    Focus,
-    Drag,
-}
-
 #[cfg(test)]
 #[path = "ripple_tests.rs"]
 mod tests;
 
-impl StateKind {
+impl StateLayer {
     fn alpha(self, config: ResolvedRipple) -> Option<f32> {
         match self {
-            Self::Hover => config.hovered_alpha,
-            Self::Focus => match config.focus {
+            Self::Hovered => config.hovered_alpha,
+            Self::Focused => match config.focus {
                 Some(ResolvedRippleFocus::Opacity(alpha)) => Some(alpha),
                 _ => None,
             },
-            Self::Drag => config.dragged_alpha,
+            Self::Dragged => config.dragged_alpha,
+            Self::Pressed => None,
         }
     }
     fn incoming(self) -> Duration {
         match self {
-            Self::Hover => RippleTokens::STATE_LAYER_DURATION,
+            Self::Hovered => RippleTokens::STATE_LAYER_DURATION,
             _ => RippleTokens::FOCUS_DRAG_IN_DURATION,
         }
     }
     fn outgoing(self) -> Duration {
         match self {
-            Self::Drag => RippleTokens::DRAG_OUT_DURATION,
+            Self::Dragged => RippleTokens::DRAG_OUT_DURATION,
             _ => RippleTokens::STATE_LAYER_DURATION,
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct StateKey {
-    kind: StateKind,
-    id: u64,
-}
-impl StateKey {
-    fn new(kind: StateKind, id: u64) -> Self {
-        Self { kind, id }
     }
 }

@@ -24,11 +24,14 @@ use crate::color::{ColorRole, ColorScheme, material_copy_alpha};
 use rune::{Color, Cx, Easing, Provided};
 use std::time::Duration;
 
+mod binding;
+pub use binding::IndicationBinding;
+
 mod press;
 pub use press::{
-    PressEventBatch, PressId, PressInput, PressInteraction, PressInteractionReceiver,
-    PressInteractionSource, TouchPressAdapter, TouchPressCandidate, TouchTarget,
-    arbitrate_touch_target,
+    InteractionBatch, PressEventBatch, PressId, PressInput, PressInteraction,
+    PressInteractionReceiver, PressInteractionSource, TouchPressAdapter, TouchPressCandidate,
+    TouchTarget, arbitrate_touch_target,
 };
 
 mod ripple;
@@ -407,6 +410,15 @@ pub struct ScrimTokens;
 impl ScrimTokens {
     pub const CONTAINER_COLOR: ColorRole = ColorRole::Scrim;
     pub const CONTAINER_OPACITY: f32 = 0.32;
+
+    /// Scrim paint at a clamped progress. A supplied color carries its own packed opacity.
+    pub fn color_at(color_scheme: &ColorScheme, color: Option<Color>, progress: f32) -> Color {
+        let color = color.map_or_else(
+            || Self::container_color(color_scheme),
+            |c| material_copy_alpha(c, c.a),
+        );
+        material_copy_alpha(color, color.a * progress.clamp(0.0, 1.0))
+    }
 
     pub fn container_color(color_scheme: &ColorScheme) -> Color {
         material_copy_alpha(

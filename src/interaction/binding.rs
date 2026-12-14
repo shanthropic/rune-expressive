@@ -1,0 +1,318 @@
+// Copyright 2026 The Android Open Source Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Retained Material indication attachment and Rune input observation.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use rune::{
+    BoolHandler, Cx, El, Key, KeyHandler, Mods, PhysicalInput, PhysicalInputHandler, Tx, TxHandler,
+};
+
+use super::{
+    Indication, PressId, PressInteractionReceiver, PressInteractionSource, RippleError,
+    RippleInteraction, RippleLayout, RippleParameters, RippleState,
+};
+use crate::color::ContentColor;
+use crate::theme::ThemeValues;
+
+/// One retained indication per visual. Call [`Self::sync`] on each build, append
+/// the returned live overlay after the content and call [`Self::poll`] in the app
+/// poll hook. Pass `None` for the layout until it is measured. The subscription
+/// buffers starts and terminals in the source's bounded queue until then.
+///
+/// Factory changes replace the visual and cancel held keys. Hover and focus
+/// follow the mounted target, including when changing sources. Disabling the
+/// indication or calling [`Self::detach`] on removal ends all input owned here.
+#[derive(Default)]
+pub struct IndicationBinding(RefCell<Option<Attachment>>);
+
+struct Attachment {
+    factory: RippleParameters,
+    receiver: PressInteractionReceiver,
+    input: Rc<Input>,
+    ripple: RippleState,
+    overlay_id: usize,
+}
+
+impl IndicationBinding {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pass an explicit factory or `Indication::current(cx).unwrap_or(Indication::None)`.
+    /// The local configuration can disable either. Updating paint on the same
+    /// source and factory preserves in-flight ripples and state-layer motion.
+    pub fn sync<S: 'static>(
+        &self,
+        cx: &Cx<S>,
+        source: &PressInteractionSource,
+        indication: Indication,
+        layout: Option<RippleLayout>,
+    ) -> Result<Option<El>, RippleError> {
+        let Indication::Ripple(params) = indication else {
+            self.detach();
+            return Ok(None);
+        };
+        let Some(config) = params.resolve_in(
+            cx,
+            ContentColor::current(cx),
+            &ThemeValues::current(cx).color_scheme,
+        ) else {
+            self.detach();
+            return Ok(None);
+        };
+        // Color is a draw-time value. Other factory changes create a new attachment.
+        let factory = RippleParameters {
+            color: None,
+            ..params
+        };
+        let center = layout.as_ref().map(|layout| layout.size.map(|v| v * 0.5));
+        let sync = |ripple: &RippleState| -> Result<_, RippleError> {
+            let Some(layout) = layout else {
+                return Ok(None);
+            };
+            ripple.sync(cx, Some(config), layout)?;
+            ripple.overlay().map(Some)
+        };
+        let mut slot = self.0.borrow_mut();
+        let (attachment, overlay) = if let Some(current) = slot.as_mut()
+            && current.input.source.same_source(source)
+            && current.factory == factory
+        {
+            let overlay = sync(&current.ripple)?;
+            (current, overlay)
+        } else {
+            // Validate the replacement before cancelling keys or switching sources.
+            let ripple = RippleState::new();
+            let overlay = sync(&ripple)?;
+            let new = Attachment::new(source, factory, ripple, slot.as_ref());
+            (slot.insert(new), overlay)
+        };
+        attachment.input.center.set(center);
+        Ok(overlay.map(|overlay| {
+            // Rune only fires on_mount for a new path. Remount just the overlay
+            // to flush inherited state and buffered input even on an idle target.
+            overlay
+                .key(format!("material-ripple-{}", attachment.overlay_id))
+                .on_mount_handler(TxHandler::any(|tx| {
+                    tx.live_only();
+                    tx.request_poll();
+                }))
+        }))
+    }
+
+    /// Observes hover, focus, Space and Enter on the outer target. Existing Rune
+    /// handlers are chained and Rune still owns activation. A consuming key-up or
+    /// physical-input handler can call [`Self::cancel_keyboard`] to cancel held keys. The gesture owner
+    /// supplies pointer presses, release outside, drag starts and scroll handoff.
+    /// Set `suppress_default_ring` when supplying Material focus visuals.
+    pub fn bind_input(&self, target: El, suppress_default_ring: bool) -> El {
+        let slot = self.0.borrow();
+        let Some(attachment) = slot.as_ref() else {
+            return target;
+        };
+        let input = || Rc::downgrade(&attachment.input);
+        let hover = input();
+        let focus = input();
+        let physical = input();
+        let down = input();
+        let up = input();
+        let target = target
+            .chain_on_hover_change_handler(BoolHandler::any(move |inside, tx| {
+                if let Some(input) = hover.upgrade() {
+                    if inside && input.hover.get().is_none() {
+                        input.hover.set(Some(input.source.hover_enter()));
+                    } else if !inside && let Some(id) = input.hover.take() {
+                        input.source.hover_exit(id);
+                    }
+                    tx.request_poll();
+                }
+            }))
+            .chain_on_focus_change_handler(BoolHandler::any(move |focused, tx| {
+                if let Some(input) = focus.upgrade() {
+                    if focused && input.focus.get().is_none() {
+                        input.focus.set(Some(input.source.focus()));
+                    } else if !focused {
+                        input.blur();
+                    }
+                    tx.request_poll();
+                }
+            }))
+            .chain_on_physical_input_handler(PhysicalInputHandler::any(move |event, tx| {
+                if matches!(event, PhysicalInput::FocusLost)
+                    && let Some(input) = physical.upgrade()
+                {
+                    input.cancel_keys();
+                    tx.request_poll();
+                }
+                false
+            }))
+            .chain_on_key_preview_handler(KeyHandler::any(move |event, tx| {
+                if tx.key_on_focused()
+                    && !tx.key_repeat()
+                    && event.mods == Mods::default()
+                    && let Some(input) = down.upgrade()
+                {
+                    input.key_event(&event.key, true, tx);
+                }
+                false
+            }))
+            .chain_on_key_up_handler(KeyHandler::any(move |event, tx| {
+                if let Some(input) = up.upgrade() {
+                    input.key_event(&event.key, false, tx);
+                }
+                false
+            }));
+        if suppress_default_ring {
+            target.no_focus_ring()
+        } else {
+            target
+        }
+    }
+
+    /// Publishes to the live overlay once measured. The overlay requests an initial poll on mount.
+    pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        let mut slot = self.0.borrow_mut();
+        let Some(attachment) = slot.as_mut().filter(|a| a.input.center.get().is_some()) else {
+            return Ok(false);
+        };
+        attachment
+            .ripple
+            .poll_press_source(&mut attachment.receiver, tx)
+    }
+
+    /// Use when an earlier Rune handler consumes key-up or focus loss.
+    pub fn cancel_keyboard(&self, tx: &mut Tx) {
+        if let Some(attachment) = self.0.borrow().as_ref() {
+            attachment.input.cancel_keys();
+            tx.request_poll();
+        }
+    }
+
+    pub fn detach(&self) {
+        self.0.borrow_mut().take();
+    }
+}
+
+impl Attachment {
+    fn new(
+        source: &PressInteractionSource,
+        factory: RippleParameters,
+        ripple: RippleState,
+        previous: Option<&Self>,
+    ) -> Self {
+        static NEXT_OVERLAY: AtomicUsize = AtomicUsize::new(0);
+        let (input, receiver) = if let Some(old) = previous
+            && old.input.source.same_source(source)
+        {
+            // Rune reports path changes only. Keep the same observers and start
+            // a fresh queue with just their live hover/focus, never old presses.
+            let input = Rc::clone(&old.input);
+            input.cancel_keys();
+            let receiver = source.subscribe_with_input(input.hover.get(), input.focus.get());
+            (input, receiver)
+        } else {
+            let receiver = source.subscribe();
+            let input = Rc::new(Input {
+                source: source.clone(),
+                center: Cell::new(None),
+                hover: Cell::new(None),
+                focus: Cell::new(None),
+                enter: Cell::new(None),
+                space: Cell::new(None),
+            });
+            if let Some(old) = previous {
+                input.enter_from(&old.input);
+            }
+            (input, receiver)
+        };
+        Self {
+            factory,
+            receiver,
+            input,
+            ripple,
+            overlay_id: NEXT_OVERLAY.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
+
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        self.ripple.clear();
+    }
+}
+
+// Weak callbacks survive a visual replacement but expire on detach or source change.
+struct Input {
+    source: PressInteractionSource,
+    center: Cell<Option<[f32; 2]>>,
+    hover: Cell<Option<u64>>,
+    focus: Cell<Option<u64>>,
+    enter: Cell<Option<PressId>>,
+    space: Cell<Option<PressId>>,
+}
+
+impl Input {
+    // IDs belong to the old source. Reissue only this target's starts on the
+    // new source in their original order so the newest eligible layer wins.
+    fn enter_from(&self, old: &Self) {
+        for start in old.source.active_interactions() {
+            match start {
+                RippleInteraction::HoverEntered(id) if old.hover.get() == Some(id) => {
+                    self.hover.set(Some(self.source.hover_enter()));
+                }
+                RippleInteraction::Focused(id) if old.focus.get() == Some(id) => {
+                    self.focus.set(Some(self.source.focus()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn key_event(&self, key: &Key, down: bool, tx: &mut Tx) {
+        let slot = match key {
+            Key::Enter => &self.enter,
+            Key::Text(text) if text == " " => &self.space,
+            _ => return,
+        };
+        if down {
+            if slot.get().is_some() {
+                return;
+            }
+            slot.set(match self.center.get() {
+                Some(center) => self.source.press(center),
+                None => Some(self.source.press_before_measurement()),
+            });
+        } else if let Some(id) = slot.take() {
+            self.source.release(id);
+        } else {
+            return;
+        }
+        tx.request_poll();
+    }
+
+    fn cancel_keys(&self) {
+        for id in [self.space.take(), self.enter.take()].into_iter().flatten() {
+            self.source.cancel(id);
+        }
+    }
+
+    fn blur(&self) {
+        self.cancel_keys();
+        if let Some(id) = self.focus.take() {
+            self.source.unfocus(id);
+        }
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        self.blur();
+        if let Some(id) = self.hover.take() {
+            self.source.hover_exit(id);
+        }
+    }
+}
