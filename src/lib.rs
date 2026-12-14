@@ -14,10 +14,45 @@
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
 //!
-//! Consumers that also use `rune` must use the Git source and revision in
-//! this crate's `Cargo.toml` so that public Rune types have the same identity.
-//! Copy its `[patch.crates-io]` entries to the consuming workspace root;
-//! Cargo does not inherit patches from a dependency.
+//! # Using the foundations
+//!
+//! Add `rune-expressive` as a path or Git dependency. Use the same direct
+//! `rune` dependency at revision `40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767`
+//! with the platform features and fonts your app needs. Copy all nine
+//! `[patch.crates-io]` entries to the workspace root. `cargo tree -i rune`
+//! should show a single source and revision.
+//!
+//! Retain a `Provided<MaterialExpressiveTheme>` and one [`ThemeScope`] per
+//! boundary. Build memoized content inside the providers. The first boundary
+//! supplies Expressive light, Expressive motion and the default type and shape
+//! scales. Nested boundaries inherit omitted slots. Use [`ColorScheme::dark`]
+//! for dark mode. [`ThemeValues::current`] reads all four resolved schemes.
+//!
+//! ```text
+//! MaterialExpressiveTheme::provide(&state.theme, &state.scope, cx, |cx| {
+//!     let colors = ThemeValues::current(cx).color_scheme;
+//!     MaterialExpressiveTheme::apply_body_large(cx, rune::text("Hello"))
+//!         .expect("inside the theme")
+//!         .color(colors.on_surface)
+//! })
+//! ```
+//!
+//! Theme text helpers return `None` outside a theme. Layout helpers also
+//! return `Err` for unsupported layout options or invalid font metrics.
+//! Retain [`TextStyleScope`] and [`SurfaceScope`] at their own boundaries.
+//! A surface supplies the content color and accumulated tonal elevation.
+//!
+//! Synchronize [`AnimatedValue::sync_live`] on every build after applying
+//! reduced motion. Call [`AnimatedValue::animate_to_tx`] in a handler and
+//! [`AnimatedValue::poll_live`] in the app poll hook. Bind the live value
+//! directly. Use [`MotionSpec::native_binding`] for Rune curve overrides.
+//! [`AnimatedShape::poll`] reports when to rebuild geometry. Resolve the same
+//! sample at the final size and direction for layout, fill and clipping.
+//!
+//! Retain an [`IndicationBinding`] for each visual. Use `Cx::layout_size` or
+//! `El::on_layout_tx` for its measured bounds. Append the overlay after content,
+//! bind input on the outer target and poll for live updates. Send pointer starts
+//! and terminals from the gesture owner to its [`PressInteractionSource`].
 
 pub mod color;
 pub mod components;
@@ -51,7 +86,9 @@ pub use elevation::Elevation;
 pub use elevation::TonalElevationEnabled;
 pub use interaction::FocusIndicator;
 pub use interaction::Indication;
+pub use interaction::IndicationBinding;
 pub use interaction::InsetFocusRing;
+pub use interaction::InteractionBatch;
 pub use interaction::LocalRippleConfiguration;
 pub use interaction::PressEventBatch;
 pub use interaction::PressId;
@@ -82,24 +119,35 @@ pub use interaction::TouchPressCandidate;
 pub use interaction::TouchTarget;
 pub use interaction::arbitrate_touch_target;
 pub use layout::InteractiveComponentLayout;
+pub use layout::InteractiveComponentLayoutState;
+pub use layout::InteractiveComponentPlacement;
 pub use layout::MeasurementToken;
 pub use layout::MinimumInteractiveComponentSize;
+pub use material_shapes::MaterialShapes;
+pub use material_shapes::Morph;
+pub use material_shapes::RoundedPolygon;
 pub use motion::AnimatedValue;
 pub use motion::MaterialEasing;
 pub use motion::MaterialValue;
 pub use motion::MotionError;
+pub use motion::MotionRole;
 pub use motion::MotionScheme;
+pub use motion::MotionSpec;
+pub use motion::SpringSpec;
 pub use motion::TweenAnimation;
 pub use motion::ValueSample;
+pub use shape::AnimatedShape;
 pub use shape::CompositorClip;
 pub use shape::CornerBasedShape;
 pub use shape::CornerSize;
 pub use shape::CornerTreatment;
 pub use shape::LayoutDirection;
+pub use shape::OpticalCentering;
 pub use shape::Shape;
 pub use shape::ShapeConversionError;
 pub use shape::ShapeMaskError;
 pub use shape::ShapeOutline;
+pub use shape::ShapeRole;
 pub use shape::Shapes;
 pub use theme::MaterialExpressiveTheme;
 pub use theme::SurfaceApplyError;
@@ -107,6 +155,7 @@ pub use theme::SurfaceScope;
 pub use theme::SurfaceStyle;
 pub use theme::TextStyleScope;
 pub use theme::ThemeScope;
+pub use theme::ThemeValues;
 pub use theme::apply_surface;
 pub use typography::LayoutDefaults;
 pub use typography::TextLayoutError;
@@ -115,4 +164,5 @@ pub use typography::TextOverflow;
 pub use typography::TextStyleOverride;
 pub use typography::TypefaceTokens;
 pub use typography::Typography;
+pub use typography::TypographyRole;
 pub use typography::TypographyStyle;
