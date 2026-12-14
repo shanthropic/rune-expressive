@@ -22,6 +22,8 @@
 use rune::color::{srgb_decode, srgb_encode};
 use rune::{Color, Cx};
 
+use crate::theme::ThemeValues;
+
 /// Preferred foreground for this subtree, provided with `Provided<ContentColor>`.
 /// Theme boundaries preserve this value; surfaces and containers supply it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,23 +44,48 @@ impl ContentColor {
 }
 
 /// Matches the current scheme's semantic foreground, falling back to inherited content color.
-/// Outside a theme, Material's baseline light scheme supplies the semantic roles.
+/// Outside a theme, an explicit scheme wins over Material's baseline light scheme.
 pub fn content_color_for<S: 'static>(cx: &Cx<S>, background_color: Color) -> Color {
-    cx.provided::<ColorScheme>()
-        .map_or_else(ColorScheme::light, |scheme| *scheme)
+    ThemeValues::current(cx)
+        .color_scheme
         .content_color_for(background_color)
         .unwrap_or_else(|| ContentColor::current(cx))
 }
 
+// Compose's sRGB Color constructor rounds each encoded channel, including straight alpha.
+fn packed_byte(channel: f32) -> u8 {
+    (channel.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+pub(crate) fn packed_channel(channel: f32) -> f32 {
+    f32::from(packed_byte(channel)) / 255.0
+}
+
+/// Rune loses the original color-space identity. Only quantize in-gamut sRGB values.
+pub(crate) fn same_material_color(color: Color, role: Color) -> bool {
+    let in_gamut = |color: Color| {
+        [color.r, color.g, color.b, color.a]
+            .into_iter()
+            .all(|channel| (0.0..=1.0).contains(&channel))
+    };
+    let rgb_matches = |x, y| packed_byte(srgb_encode(x)) == packed_byte(srgb_encode(y));
+    color == role
+        || (in_gamut(color)
+            && in_gamut(role)
+            && packed_byte(color.a) == packed_byte(role.a)
+            && rgb_matches(color.r, role.r)
+            && rgb_matches(color.g, role.g)
+            && rgb_matches(color.b, role.b))
+}
+
 /// Reproduces AndroidX `Color.copy(alpha)` for Rune's linear-sRGB color storage.
 pub(crate) fn material_copy_alpha(color: Color, alpha: f32) -> Color {
-    let packed = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    let unpacked = |channel: f32| srgb_decode(f32::from(packed(srgb_encode(channel))) / 255.0);
+    let unpacked = |channel: f32| srgb_decode(packed_channel(srgb_encode(channel)));
     Color {
         r: unpacked(color.r),
         g: unpacked(color.g),
         b: unpacked(color.b),
-        a: f32::from(packed(alpha)) / 255.0,
+        a: packed_channel(alpha),
     }
 }
 
@@ -202,57 +229,40 @@ impl ColorScheme {
 
     /// Returns the first matching foreground role for a background color.
     ///
-    /// Equality checks follow AndroidX `ColorScheme.contentColorFor` order, so
-    /// duplicate role colors resolve to the earliest role in that function.
+    /// Matches in AndroidX `ColorScheme.contentColorFor` order, using packed sRGB8
+    /// including alpha. Extended-range colors require exact Rune channel equality.
     pub fn content_color_for(&self, background_color: Color) -> Option<Color> {
-        if background_color == self.primary {
-            Some(self.on_primary)
-        } else if background_color == self.secondary {
-            Some(self.on_secondary)
-        } else if background_color == self.tertiary {
-            Some(self.on_tertiary)
-        } else if background_color == self.background {
-            Some(self.on_background)
-        } else if background_color == self.error {
-            Some(self.on_error)
-        } else if background_color == self.primary_container {
-            Some(self.on_primary_container)
-        } else if background_color == self.secondary_container {
-            Some(self.on_secondary_container)
-        } else if background_color == self.tertiary_container {
-            Some(self.on_tertiary_container)
-        } else if background_color == self.error_container {
-            Some(self.on_error_container)
-        } else if background_color == self.inverse_surface {
-            Some(self.inverse_on_surface)
-        } else if background_color == self.surface {
-            Some(self.on_surface)
-        } else if background_color == self.surface_variant {
-            Some(self.on_surface_variant)
-        } else if background_color == self.surface_bright
-            || background_color == self.surface_container
-            || background_color == self.surface_container_high
-            || background_color == self.surface_container_highest
-            || background_color == self.surface_container_low
-            || background_color == self.surface_container_lowest
-            || background_color == self.surface_dim
-        {
-            Some(self.on_surface)
-        } else if background_color == self.primary_fixed
-            || background_color == self.primary_fixed_dim
-        {
-            Some(self.on_primary_fixed)
-        } else if background_color == self.secondary_fixed
-            || background_color == self.secondary_fixed_dim
-        {
-            Some(self.on_secondary_fixed)
-        } else if background_color == self.tertiary_fixed
-            || background_color == self.tertiary_fixed_dim
-        {
-            Some(self.on_tertiary_fixed)
-        } else {
-            None
-        }
+        use ColorRole::*;
+        [
+            (Primary, OnPrimary),
+            (Secondary, OnSecondary),
+            (Tertiary, OnTertiary),
+            (Background, OnBackground),
+            (Error, OnError),
+            (PrimaryContainer, OnPrimaryContainer),
+            (SecondaryContainer, OnSecondaryContainer),
+            (TertiaryContainer, OnTertiaryContainer),
+            (ErrorContainer, OnErrorContainer),
+            (InverseSurface, InverseOnSurface),
+            (Surface, OnSurface),
+            (SurfaceVariant, OnSurfaceVariant),
+            (SurfaceBright, OnSurface),
+            (SurfaceContainer, OnSurface),
+            (SurfaceContainerHigh, OnSurface),
+            (SurfaceContainerHighest, OnSurface),
+            (SurfaceContainerLow, OnSurface),
+            (SurfaceContainerLowest, OnSurface),
+            (SurfaceDim, OnSurface),
+            (PrimaryFixed, OnPrimaryFixed),
+            (PrimaryFixedDim, OnPrimaryFixed),
+            (SecondaryFixed, OnSecondaryFixed),
+            (SecondaryFixedDim, OnSecondaryFixed),
+            (TertiaryFixed, OnTertiaryFixed),
+            (TertiaryFixedDim, OnTertiaryFixed),
+        ]
+        .into_iter()
+        .find(|&(role, _)| same_material_color(background_color, self.color(role)))
+        .map(|(_, foreground)| self.color(foreground))
     }
 
     /// Computes the surface tone at an accumulated tonal elevation.

@@ -23,7 +23,8 @@
 use rune::color::{srgb_decode, srgb_encode};
 use rune::{Color, Cx};
 
-use crate::ColorScheme;
+use crate::color::{packed_channel, same_material_color};
+use crate::theme::ThemeValues;
 
 mod interaction;
 pub use interaction::AnimatedElevation;
@@ -57,13 +58,12 @@ impl TonalElevationEnabled {
     }
 }
 
-/// Applies an overlay only when enabled and `color` exactly equals the current `surface` role.
+/// Applies an overlay only when enabled and `color` matches the current `surface` role.
+/// In-gamut colors compare as packed sRGB8 including alpha. Extended values compare exactly.
 /// The supplied elevation is the accumulated total, not the local surface elevation.
 pub fn apply_tonal_elevation<S: 'static>(cx: &Cx<S>, color: Color, elevation_dp: f32) -> Color {
-    let scheme = cx
-        .provided::<ColorScheme>()
-        .map_or_else(ColorScheme::light, |scheme| *scheme);
-    if TonalElevationEnabled::current(cx) && color == scheme.surface {
+    let scheme = ThemeValues::current(cx).color_scheme;
+    if TonalElevationEnabled::current(cx) && same_material_color(color, scheme.surface) {
         scheme.surface_color_at_elevation(elevation_dp)
     } else {
         color
@@ -121,7 +121,8 @@ pub fn tonal_overlay_opacity(elevation_dp: f32) -> f32 {
 
 /// Adds local tonal elevation to its parent's accumulated tonal elevation.
 /// This total controls color overlay only; shadow elevation is separate.
-/// Invalid inputs contribute zero; overflow saturates at the largest finite value.
+/// AndroidX adds signed dp directly. This adapter defensively treats each negative or
+/// non-finite input as zero and saturates overflow at the largest finite value.
 pub fn accumulated_tonal_elevation(parent_dp: f32, local_dp: f32) -> f32 {
     (valid_elevation(parent_dp) + valid_elevation(local_dp)).min(f32::MAX)
 }
@@ -147,29 +148,27 @@ pub fn surface_color_at_elevation(
         return surface;
     }
 
-    // Compose's sRGB Color constructor and component getters round-trip through an ARGB byte.
-    let packed = |value: f32| f32::from((value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8) / 255.0;
-    let foreground_alpha = packed(overlay_opacity);
-    let background_alpha = packed(surface.a);
+    let foreground_alpha = packed_channel(overlay_opacity);
+    let background_alpha = packed_channel(surface.a);
     let remaining = 1.0 - foreground_alpha;
     let result_alpha = foreground_alpha + background_alpha * remaining;
 
     let composite = |foreground: f32, background: f32| {
-        let foreground = packed(srgb_encode(foreground));
-        let background = packed(srgb_encode(background));
+        let foreground = packed_channel(srgb_encode(foreground));
+        let background = packed_channel(srgb_encode(background));
         let channel = if result_alpha == 0.0 {
             0.0
         } else {
             (foreground * foreground_alpha + (background * background_alpha) * remaining)
                 / result_alpha
         };
-        srgb_decode(packed(channel))
+        srgb_decode(packed_channel(channel))
     };
 
     rune::Color {
         r: composite(surface_tint.r, surface.r),
         g: composite(surface_tint.g, surface.g),
         b: composite(surface_tint.b, surface.b),
-        a: packed(result_alpha),
+        a: packed_channel(result_alpha),
     }
 }
