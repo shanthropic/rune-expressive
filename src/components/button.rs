@@ -367,6 +367,13 @@ impl ButtonColors {
     }
 }
 
+#[derive(Clone)]
+enum ButtonContent {
+    Label(String),
+    GroupLabel(String),
+    Custom(El),
+}
+
 /// A Material button with a single activation target. Rune owns input dispatch.
 #[derive(Clone)]
 pub struct Button {
@@ -377,10 +384,8 @@ pub struct Button {
     pub minimum_interactive_size: bool,
     shapes: Option<ButtonShapes>,
     width_dp: Option<f32>,
-    content: El,
+    content: ButtonContent,
     semantic_label: Option<String>,
-    label_chars: Option<usize>,
-    apply_label_style: bool,
 }
 
 impl Default for Button {
@@ -393,10 +398,8 @@ impl Default for Button {
             minimum_interactive_size: true,
             shapes: None,
             width_dp: None,
-            content: text(String::new()),
+            content: ButtonContent::Label(String::new()),
             semantic_label: None,
-            label_chars: None,
-            apply_label_style: true,
         }
     }
 }
@@ -405,8 +408,7 @@ impl Button {
     pub fn new(label: impl Into<String>) -> Self {
         let label = label.into();
         Self {
-            content: text(label.clone()),
-            label_chars: Some(label.chars().count()),
+            content: ButtonContent::Label(label.clone()),
             semantic_label: Some(label),
             ..Self::default()
         }
@@ -417,18 +419,14 @@ impl Button {
     /// content inside the retained button text scope.
     pub fn with_content(content: El, semantic_label: Option<String>) -> Self {
         Self {
-            content,
+            content: ButtonContent::Custom(content),
             semantic_label,
-            label_chars: None,
-            apply_label_style: false,
             ..Self::default()
         }
     }
 
     pub fn content(mut self, content: El) -> Self {
-        self.content = content;
-        self.label_chars = None;
-        self.apply_label_style = false;
+        self.content = ButtonContent::Custom(content);
         self
     }
 
@@ -475,6 +473,23 @@ impl Button {
     /// Overrides both shapes, for example for a connected group member.
     pub fn shapes(mut self, shapes: ButtonShapes) -> Self {
         self.shapes = Some(shapes);
+        self
+    }
+
+    pub(super) fn in_group(mut self, shapes: Option<ButtonShapes>) -> Self {
+        if let Some(shapes) = shapes {
+            self = self.shapes(shapes);
+        }
+        if let ButtonContent::Label(mut label) = self.content {
+            // Rune's max_lines(1) also ellipsizes horizontal overflow. Limit only
+            // hard breaks here and leave the full accessible label on the target.
+            if let Some(end) = label.find([
+                '\r', '\n', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+            ]) {
+                label.truncate(end);
+            }
+            self.content = ButtonContent::GroupLabel(label);
+        }
         self
     }
 
@@ -599,14 +614,26 @@ impl Button {
             let min_width = self.size.minimum_width_dp();
             target = target.w_fit().min_w(minimum.max(min_width));
             visual = visual.min_w(min_width).px(padding);
-            let estimated_text = self.label_chars.unwrap_or_default() as f32 * 10.0;
+            let estimated_text = match &self.content {
+                ButtonContent::Label(label) | ButtonContent::GroupLabel(label) => {
+                    label.chars().count() as f32 * 10.0
+                }
+                ButtonContent::Custom(_) => 0.0,
+            };
             (padding * 2.0 + estimated_text).max(min_width)
         };
-        let content = if self.apply_label_style {
-            let label = self.size.label_typography(&theme.typography);
-            button_label(cx, self.content.wrap_anywhere().shrink(), label, colors.1)
-        } else {
-            self.content
+        let label = |content| {
+            button_label(
+                cx,
+                content,
+                self.size.label_typography(&theme.typography),
+                colors.1,
+            )
+        };
+        let content = match self.content {
+            ButtonContent::Label(value) => label(text(value).wrap_anywhere().shrink()),
+            ButtonContent::GroupLabel(value) => label(text(value).nowrap()),
+            ButtonContent::Custom(content) => content,
         };
         ButtonFace {
             enabled: self.enabled,

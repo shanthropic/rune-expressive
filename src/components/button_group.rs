@@ -113,16 +113,16 @@ pub struct ButtonGroupSlot<'a> {
 
 impl ButtonGroupSlot<'_> {
     /// Applies the group's width and shapes to both the button and its indication.
+    /// Built-in labels show their first line without an ellipsis and can draw into
+    /// the padding up to the button's clip. The accessible label stays intact.
     pub fn button<S: 'static>(
         self,
         cx: &Cx<S>,
-        mut button: Button,
+        button: Button,
         on_press: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
-        if let Some(shapes) = self.shapes {
-            button = button.shapes(shapes);
-        }
         button
+            .in_group(self.shapes)
             .width(self.width_dp)
             .view_with_interactions(cx, self.interactions, on_press)
     }
