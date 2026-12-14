@@ -360,6 +360,16 @@ impl PressInteractionSource {
         self.is_active(StateLayer::Pressed)
     }
 
+    // Hosts can end a press through the shared source before its input
+    // observer sees the terminal event. Another contact may still be active.
+    pub(crate) fn has_press(&self, id: PressId) -> bool {
+        self.0
+            .borrow()
+            .active
+            .iter()
+            .any(|start| start.press().is_some_and(|press| press.id() == id))
+    }
+
     /// Snapshot of active presses, in their start order.
     pub fn active(&self) -> Vec<PressInteraction> {
         self.0

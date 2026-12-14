@@ -324,7 +324,7 @@ impl Input {
             _ => return,
         };
         if down {
-            if slot.get().is_some() {
+            if slot.get().is_some_and(|id| self.source.has_press(id)) {
                 return;
             }
             slot.set(match self.center.get() {

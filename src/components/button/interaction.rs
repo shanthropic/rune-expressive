@@ -6,10 +6,9 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-use rune::{
-    BoolHandler, Cx, El, PhysicalInput, PhysicalInputHandler, Pick, PointerButton, Tx, TxHandler,
-};
+use rune::{Anim, BoolHandler, Cx, El, Pick, PointerButton, Tx, TxHandler};
 
 use super::{
     ButtonDefaults, ButtonElevation, ButtonFace, ButtonShapes, ButtonSize, ButtonSizing,
@@ -31,11 +30,10 @@ use motion::ButtonMotion;
 ///
 /// Keep one per action and call [`Self::poll_button`] or [`Self::poll_all`] from the app
 /// poll hook. Call [`Self::clear`] when removing the action. Rune owns activation.
-/// The passive down observer checks the presented hit, then watches for activation,
-/// hover exit, focus loss and touch scroll movement. Rune does not expose the winning
-/// gesture or a passive cancellation event. A handoff without visible movement,
-/// or a horizontal pan during group width animation, can require the gesture
-/// owner to call [`Self::cancel_all`].
+/// Rune has no passive pointer-cancel event. While a pointer holds the target,
+/// the adapter checks its last presented press state every 50 ms. A long touch,
+/// scroll handoff or release outside can take an extra interval and a frame to
+/// reach the indication. Rune's element inspection visits the whole window.
 #[derive(Clone)]
 pub struct ButtonInteractions(Rc<State>);
 
@@ -45,16 +43,17 @@ struct State {
     elevation_receiver: RefCell<PressInteractionReceiver>,
     motion: RefCell<Option<ButtonMotion>>,
     layout: RefCell<Option<ButtonLayout>>,
-    bounds: Cell<Option<[f32; 4]>>,
+    measured: Cell<Option<[f32; 2]>>,
     radius: Cell<f32>,
-    pointer: Cell<Option<PointerPress>>,
+    pointer: RefCell<Option<PointerPress>>,
     hit: Arc<()>,
 }
 
-#[derive(Clone, Copy)]
 struct PointerPress {
     id: PressId,
     touch: bool,
+    path: String,
+    next_check: Option<Duration>,
 }
 
 // Private hit metadata keeps the caller's Rune key and semantics intact.
@@ -112,9 +111,64 @@ impl ButtonLayout {
 }
 
 impl State {
+    // Rune updates its press track after input and polling. Start on a later
+    // frame and use the unscaled clock, even if shape motion is paused. Reading
+    // ElementInfo visits the whole tree, so do it only for a held pointer.
+    fn check_capture(self: &Rc<Self>, tx: &mut Tx) {
+        const INTERVAL: Duration = Duration::from_millis(50);
+        let id = {
+            let mut held = self.pointer.borrow_mut();
+            let Some(pointer) = held.as_mut() else {
+                return;
+            };
+            if !self.source.has_press(pointer.id) {
+                *held = None;
+                return;
+            }
+            let Ok(now) = Duration::try_from_secs_f64(tx.clock()) else {
+                return;
+            };
+            let Some(due) = pointer.next_check else {
+                pointer.next_check = Some(now.saturating_add(INTERVAL));
+                tx.wake_after(INTERVAL);
+                return;
+            };
+            if now < due {
+                return;
+            }
+            pointer.next_check = Some(now.saturating_add(INTERVAL));
+            pointer.id
+        };
+        let state = Rc::downgrade(self);
+        tx.read_elements_erased(move |_, elements, tx| {
+            tx.live_only();
+            let Some(state) = state.upgrade() else { return };
+            // A release or a new down can precede this deferred read.
+            let held = {
+                let pointer = state.pointer.borrow();
+                let Some(press) = pointer.as_ref().filter(|p| p.id == id) else {
+                    return;
+                };
+                elements
+                    .iter()
+                    .any(|e| e.path == press.path && !e.inert && e.press > 0.0)
+            };
+            if held {
+                tx.wake_after(INTERVAL);
+            } else {
+                state.cancel_pointer(tx);
+            }
+        });
+    }
+
+    fn end_capture(&self) -> bool {
+        self.pointer
+            .take()
+            .is_some_and(|p| self.source.cancel(p.id))
+    }
+
     fn cancel_pointer(&self, tx: &mut Tx) {
-        if let Some(pointer) = self.pointer.take() {
-            self.source.cancel(pointer.id);
+        if self.end_capture() {
             tx.request_poll();
         }
     }
@@ -129,9 +183,7 @@ impl State {
 
 impl Drop for State {
     fn drop(&mut self) {
-        if let Some(pointer) = self.pointer.take() {
-            self.source.cancel(pointer.id);
-        }
+        self.end_capture();
     }
 }
 
@@ -150,9 +202,9 @@ impl ButtonInteractions {
             source,
             motion: RefCell::new(None),
             layout: RefCell::new(None),
-            bounds: Cell::new(None),
+            measured: Cell::new(None),
             radius: Cell::new(0.0),
-            pointer: Cell::new(None),
+            pointer: RefCell::new(None),
             hit: Arc::new(()),
         }))
     }
@@ -345,7 +397,7 @@ impl ButtonInteractions {
         }
         // Group widths are already resolved for this frame. Rune reports the
         // preceding layout and can skip a change of half a point or less.
-        self.0.bounds.get().map_or(fallback, |[_, _, w, h]| {
+        self.0.measured.get().map_or(fallback, |[w, h]| {
             [if exact_width { fallback[0] } else { w }, h]
         })
     }
@@ -380,7 +432,7 @@ impl ButtonInteractions {
             visual
         };
         let state = Rc::downgrade(&self.0);
-        visual.on_layout_any(move |rect @ [x, y, w, h], tx| {
+        visual.on_layout_any(move |[_, _, w, h], tx| {
             let Some(state) = state.upgrade() else {
                 return tx.live_only();
             };
@@ -388,19 +440,7 @@ impl ButtonInteractions {
                 state.cancel_pointer(tx);
                 return tx.live_only();
             }
-            let old = state.bounds.replace(Some(rect));
-            // A vertical pan moves both edges together, even as a group changes
-            // width. Resizing around the center or a fixed edge does not. The
-            // group's own horizontal shifts are ambiguous while width changes.
-            if state.pointer.get().is_some_and(|p| p.touch)
-                && old.is_some_and(|[ox, oy, ow, oh]| {
-                    (y < oy && y + h < oy + oh)
-                        || (y > oy && y + h > oy + oh)
-                        || (w == ow && x != ox)
-                })
-            {
-                state.cancel_pointer(tx);
-            }
+            state.measured.set(Some([w, h]));
             if state.layout.borrow().as_ref().is_none_or(|layout| {
                 layout.explicit.is_some()
                     || (layout.size[1] == h && (layout.exact_width || layout.size[0] == w))
@@ -430,11 +470,13 @@ impl ButtonInteractions {
     /// Drains the indication receiver and publishes one live frame. The result
     /// reports publication only. Rune redraws live layers directly.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        self.0.check_capture(tx);
         self.0.indication.poll(tx)
     }
 
     /// Polls shape and elevation. A true result requests a geometry rebuild.
     pub fn poll_button_motion(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        self.0.check_capture(tx);
         let mut motion = self.0.motion.borrow_mut();
         let Some(motion) = motion.as_mut() else {
             return Ok(false);
@@ -467,7 +509,7 @@ impl ButtonInteractions {
     /// Polls all button motion, returning only whether the view must rebuild.
     pub fn poll_button(&self, tx: &mut Tx) -> Result<bool, RippleError> {
         let rebuild = self.poll_button_motion(tx)?;
-        self.poll(tx)?;
+        self.0.indication.poll(tx)?;
         Ok(rebuild)
     }
 
@@ -502,7 +544,7 @@ impl ButtonInteractions {
         self.0.detach();
         self.0.motion.take();
         self.0.layout.take();
-        self.0.bounds.take();
+        self.0.measured.take();
         self.0.radius.set(0.0);
     }
 
@@ -518,12 +560,24 @@ impl ButtonInteractions {
         let focus_ring = layout.configuration.is_some_and(|c| c.focus.is_some());
         let target = self.0.indication.bind_input(target, focus_ring);
         let down = Rc::downgrade(&self.0);
+        let moved = down.clone();
         let up = down.clone();
         let hover = down.clone();
-        let focus = down.clone();
-        let physical = down.clone();
         target
             .data(ButtonHit(Arc::clone(&self.0.hit)))
+            // Rune can rebind a held keyed target when an ancestor moves.
+            .bind_path(move |path, _| {
+                if let Some(state) = moved.upgrade()
+                    && let Some(press) = state.pointer.borrow_mut().as_mut()
+                    && press.path != path
+                {
+                    path.clone_into(&mut press.path);
+                }
+            })
+            // A neutral press style exposes capture through ElementInfo::press
+            // without taking drags or context menus from the surrounding UI.
+            .press_brightness(1.0)
+            .press_motion(Anim::INSTANT, Anim::INSTANT)
             .on_any_press(move |_: &mut S, button, point, tx| {
                 tx.live_only();
                 if button != PointerButton::Primary {
@@ -542,10 +596,10 @@ impl ButtonInteractions {
                     Pick::new().interactive(true),
                     move |_: &mut S, picked, tx| {
                         tx.live_only();
+                        let Some(picked) = picked else { return };
                         if state.motion.borrow().as_ref().is_none_or(|m| !m.enabled)
                             || picked
-                                .as_ref()
-                                .and_then(|p| p.data::<ButtonHit>())
+                                .data::<ButtonHit>()
                                 .is_none_or(|target| !Arc::ptr_eq(&state.hit, &target.0))
                         {
                             return;
@@ -558,9 +612,11 @@ impl ButtonInteractions {
                             local(point.y, point.h, size[1]),
                         ];
                         if let Some(id) = state.source.press(position) {
-                            state.pointer.set(Some(PointerPress {
+                            state.pointer.replace(Some(PointerPress {
                                 id,
                                 touch: point.touch(),
+                                path: picked.path().to_owned(),
+                                next_check: None,
                             }));
                             tx.request_poll();
                         }
@@ -580,28 +636,15 @@ impl ButtonInteractions {
                     tx.request_poll();
                 }
             })
-            // Tx::pressing is populated for link-hover dispatch only at this
-            // Rune pin. Testing it in poll would cancel even a held button.
+            // A pointer down on a keyboard-focused control can itself cause
+            // FocusLost. Track pointer cancellation independently of focus.
             .chain_on_hover_change_handler(BoolHandler::any(move |inside, tx| {
                 if !inside
                     && let Some(state) = hover.upgrade()
-                    && state.pointer.get().is_some_and(|p| !p.touch)
+                    && state.pointer.borrow().as_ref().is_some_and(|p| !p.touch)
                 {
                     state.cancel_pointer(tx);
                 }
-            }))
-            .chain_on_focus_change_handler(BoolHandler::any(move |focused, tx| {
-                if !focused && let Some(state) = focus.upgrade() {
-                    state.cancel_pointer(tx);
-                }
-            }))
-            .chain_on_physical_input_handler(PhysicalInputHandler::any(move |event, tx| {
-                if matches!(event, PhysicalInput::FocusLost)
-                    && let Some(state) = physical.upgrade()
-                {
-                    state.cancel_pointer(tx);
-                }
-                false
             }))
     }
 }
