@@ -444,6 +444,13 @@ impl CornerBasedShape {
         for [top, bottom] in [[0, 3], [1, 2]] {
             let sum = radii[top] + radii[bottom];
             if sum > min_dimension {
+                // Scaling equal radii can round past Rune's half-edge limit.
+                // Halve the short edge directly even if the sum overflowed.
+                if radii[top] == radii[bottom] {
+                    radii[top] = min_dimension * 0.5;
+                    radii[bottom] = radii[top];
+                    continue;
+                }
                 let scale = min_dimension / sum;
                 radii[top] *= scale;
                 radii[bottom] *= scale;
