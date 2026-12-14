@@ -20,8 +20,10 @@ use rune::{Color, Vec2};
 ///
 /// Implementations must return finite lanes for valid values. `from_vector` receives
 /// finite lanes, which may overshoot the endpoints, and must return a valid value.
-/// Velocity always stays in vector space: converting color velocity to a clamped
-/// color would destroy information.
+/// [`crate::motion::AnimatedValue`] carries velocity directly between trajectories
+/// in vector space. For color these lanes are `[alpha, L, a, b]`. Compose's
+/// `Animatable<Color>` converts inherited velocity through `Color`, which can clamp
+/// and quantize it, so interrupted color animations can follow different paths.
 pub trait MaterialValue<const N: usize>: Copy + PartialEq {
     fn to_vector(self) -> [f32; N];
     fn from_vector(vector: [f32; N]) -> Self;

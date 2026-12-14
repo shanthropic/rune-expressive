@@ -2,17 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Focus-ring animation, geometry validation, and Rune drawing primitives for ripple.
+//!
+//! Focus paint supports rectangular, rounded and convex Material cut outlines.
+//! Rune flattens the cubic corners at drawing size. This does not extend the
+//! native clip available to the separate ripple and state layer.
 
 use super::{
     PressId, ResolvedRipple, ResolvedRippleFocus, RippleCircle, RippleError, RippleLayout,
     RippleTokens,
 };
 use crate::color::material_copy_alpha;
-use crate::motion::{
-    MaterialEasing, MotionError, MotionScheme, MotionSpec, SpringAnimation, TweenAnimation,
-};
+pub(super) use crate::motion::ScalarMotion as FocusMotion;
+use crate::motion::{MaterialEasing, MotionError, MotionScheme, MotionSpec, TweenAnimation};
 use crate::shape::{ShapeConversionError, ShapeOutline};
-use rune::{Color, Curve, Easing, FillRule, Path, Shape, Tx};
+use rune::{Area, Color, FillRule, Path, Shape, Tx};
 use std::time::Duration;
 
 #[derive(Clone, Debug)]
@@ -127,145 +130,6 @@ impl PressRipple {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) enum FocusMotion {
-    Rest(f32),
-    Spring {
-        start: Duration,
-        animation: SpringAnimation,
-        target: f32,
-    },
-    Native {
-        start: Duration,
-        duration: Duration,
-        curve: Curve,
-        from: f32,
-        target: f32,
-        velocity: f32,
-    },
-}
-
-impl FocusMotion {
-    pub(super) fn target(self) -> f32 {
-        match self {
-            Self::Rest(target) | Self::Spring { target, .. } | Self::Native { target, .. } => {
-                target
-            }
-        }
-    }
-    pub(super) fn running(self, now: Duration) -> bool {
-        match self {
-            Self::Rest(_) => false,
-            Self::Spring {
-                start, animation, ..
-            } => now.saturating_sub(start) < animation.duration(),
-            Self::Native {
-                start, duration, ..
-            } => now.saturating_sub(start) < duration,
-        }
-    }
-    pub(super) fn sample(self, now: Duration) -> Result<(f32, f32), RippleError> {
-        let value = match self {
-            Self::Rest(value) => (value, 0.0),
-            Self::Spring {
-                start, animation, ..
-            } => {
-                let sample = animation.sample(now.saturating_sub(start));
-                (sample.value, sample.velocity)
-            }
-            Self::Native {
-                start,
-                duration,
-                curve,
-                from,
-                target,
-                velocity,
-            } => {
-                let elapsed = now.saturating_sub(start);
-                if elapsed >= duration {
-                    (target, 0.0)
-                } else {
-                    let t = elapsed.as_secs_f32();
-                    let d = duration.as_secs_f32();
-                    match curve {
-                        Curve::Spring(spring) => spring.sample(from, velocity, target, t),
-                        Curve::Tween { easing, .. } => {
-                            let (progress, slope) = easing.eval_with_slope(t / d);
-                            (lerp(from, target, progress), (target - from) * slope / d)
-                        }
-                        Curve::Hermite { end_velocity, .. } => {
-                            let delta = from - target;
-                            let c = (-3.0 * delta - (2.0 * velocity + end_velocity) * d) / (d * d);
-                            let e = (2.0 * delta + (end_velocity + velocity) * d) / (d * d * d);
-                            (
-                                target + delta + t * (velocity + t * (c + t * e)),
-                                velocity + t * (2.0 * c + t * 3.0 * e),
-                            )
-                        }
-                        _ => return Err(RippleError::UnsupportedFocusMotion),
-                    }
-                }
-            }
-        };
-        if value.0.is_finite() && value.1.is_finite() {
-            Ok(value)
-        } else {
-            Err(RippleError::UnrepresentableSample)
-        }
-    }
-    pub(super) fn retarget(
-        self,
-        target: f32,
-        spec: MotionSpec,
-        now: Duration,
-        reduced: bool,
-    ) -> Result<Self, RippleError> {
-        validate_focus_motion(spec)?;
-        let (from, velocity) = self.sample(now)?;
-        if reduced {
-            return Ok(Self::Rest(target));
-        }
-        if self.target() == target {
-            return Ok(self);
-        }
-        let next = match spec {
-            MotionSpec::Spring(spring) => Self::Spring {
-                start: now,
-                target,
-                animation: spring
-                    .animation(from, target, velocity, 0.01)
-                    .ok_or(MotionError::InvalidSpring)?,
-            },
-            MotionSpec::Curve(Curve::Instant) => Self::Rest(target),
-            MotionSpec::Curve(curve) => {
-                let seconds = match curve {
-                    Curve::Spring(spring) => {
-                        spring.settling_duration_from(from, velocity, target, 0.001)
-                    }
-                    Curve::Tween { duration, .. } | Curve::Hermite { duration, .. } => duration,
-                    _ => return Err(RippleError::UnsupportedFocusMotion),
-                };
-                let duration = Duration::try_from_secs_f32(seconds)
-                    .map_err(|_| RippleError::UnsupportedFocusMotion)?;
-                if duration.is_zero() {
-                    Self::Rest(target)
-                } else {
-                    Self::Native {
-                        start: now,
-                        duration,
-                        curve,
-                        from,
-                        target,
-                        velocity,
-                    }
-                }
-            }
-        };
-        next.sample(now)?;
-        Ok(next)
-    }
-}
-
 pub(super) fn validate(
     configuration: Option<ResolvedRipple>,
     layout: &RippleLayout,
@@ -339,37 +203,10 @@ pub(super) fn validate(
 }
 
 fn validate_focus_motion(spec: MotionSpec) -> Result<(), RippleError> {
-    match spec {
-        MotionSpec::Spring(spring) => {
-            spring
-                .animation(0.0, 1.0, 0.0, 0.01)
-                .ok_or(MotionError::InvalidSpring)?;
-        }
-        MotionSpec::Curve(curve) => {
-            spec.to_rune_approx()
-                .ok_or(RippleError::UnsupportedFocusMotion)?;
-            if let Curve::Tween { easing, .. } = curve {
-                let valid = match easing {
-                    Easing::Linear => true,
-                    Easing::CubicBezier(c) => {
-                        [c.x1, c.y1, c.x2, c.y2].into_iter().all(f32::is_finite)
-                            && (0.0..=1.0).contains(&c.x1)
-                            && (0.0..=1.0).contains(&c.x2)
-                    }
-                    Easing::Steps(count, _) => count > 0,
-                    Easing::Piecewise(stops) => {
-                        !stops.is_empty()
-                            && stops.iter().flatten().all(|value| value.is_finite())
-                            && stops.windows(2).all(|pair| pair[0][0] <= pair[1][0])
-                    }
-                };
-                if !valid {
-                    return Err(RippleError::UnsupportedFocusMotion);
-                }
-            }
-        }
-    }
-    Ok(())
+    spec.validate().map_err(|error| match error {
+        MotionError::NativeCurve => RippleError::UnsupportedFocusMotion,
+        _ => RippleError::Motion(error),
+    })
 }
 
 fn validate_color(color: Color) -> Result<(), RippleError> {
@@ -399,44 +236,111 @@ pub(super) fn target_radius(config: ResolvedRipple, size: [f32; 2]) -> Result<f3
         Err(RippleError::InvalidRadius)
     }
 }
-fn outline_corners(
-    outline: &ShapeOutline,
-    size: [f32; 2],
-    unsupported: RippleError,
-) -> Result<[f32; 4], RippleError> {
-    let rect = match outline {
-        ShapeOutline::Rectangle { rect } | ShapeOutline::RoundedRectangle { rect, .. } => *rect,
-        ShapeOutline::Path(_) => return Err(unsupported),
-    };
-    if rect != [0.0, 0.0, size[0], size[1]] {
+fn check_bounds(outline: &ShapeOutline, [width, height]: [f32; 2]) -> Result<(), RippleError> {
+    if let ShapeOutline::Rectangle { rect } | ShapeOutline::RoundedRectangle { rect, .. } = outline
+        && *rect != [0.0, 0.0, width, height]
+    {
         return Err(RippleError::InvalidSize);
     }
+    Ok(())
+}
+
+pub(super) fn clip_corners(layout: &RippleLayout) -> Result<[f32; 4], RippleError> {
+    let Some(outline) = &layout.bounded_clip else {
+        return Ok([0.0; 4]);
+    };
+    check_bounds(outline, layout.size)?;
     outline.rune_paint_corners().map_err(|error| match error {
         ShapeConversionError::UnsupportedRadius
-        | ShapeConversionError::UnsupportedCornerTreatment => unsupported,
+        | ShapeConversionError::UnsupportedCornerTreatment => RippleError::UnsupportedBoundedClip,
         error => RippleError::Shape(error),
     })
 }
-pub(super) fn clip_corners(layout: &RippleLayout) -> Result<[f32; 4], RippleError> {
-    match &layout.bounded_clip {
-        Some(outline) => outline_corners(outline, layout.size, RippleError::UnsupportedBoundedClip),
-        None => Ok([0.0; 4]),
-    }
+
+/// Physical TL, TR, BR, BL lengths for the two painted borders, independent of clipping.
+#[derive(Clone, Copy)]
+pub(super) struct FocusCorners {
+    sizes: [f32; 4],
+    cut: bool,
 }
+
 pub(super) fn focus_corners(
     layout: &RippleLayout,
     config: ResolvedRipple,
-) -> Result<[f32; 4], RippleError> {
-    match &layout.focus_ring_shape {
-        Some(outline) => {
-            outline_corners(outline, layout.size, RippleError::UnsupportedFocusRingShape)
+) -> Result<FocusCorners, RippleError> {
+    let sizes = match &layout.focus_ring_shape {
+        Some(ShapeOutline::Path(path)) => {
+            return Ok(FocusCorners {
+                sizes: cut_corners(path, layout.size)?,
+                cut: true,
+            });
         }
-        None => Ok([config
-            .radius_dp
-            .unwrap_or(0.0)
-            .min(layout.size[0].min(layout.size[1]) * 0.5); 4]),
-    }
+        Some(outline) => {
+            check_bounds(outline, layout.size)?;
+            // The cubic path can paint validated radii beyond Rune's native clamp.
+            match (outline, outline.rune_paint_corners()) {
+                (
+                    ShapeOutline::RoundedRectangle { radii, .. },
+                    Err(ShapeConversionError::UnsupportedRadius),
+                ) => *radii,
+                (_, result) => result.map_err(RippleError::Shape)?,
+            }
+        }
+        None => {
+            [config
+                .radius_dp
+                .unwrap_or(0.0)
+                .min(layout.size[0].min(layout.size[1]) * 0.5); 4]
+        }
+    };
+    Ok(FocusCorners { sizes, cut: false })
 }
+
+// Only the closed, eight-vertex cut outline from CornerBasedShape is supported.
+// Rune retains duplicate vertices at square corners and where adjacent cuts meet.
+fn cut_corners(path: &Path, [width, height]: [f32; 2]) -> Result<[f32; 4], RippleError> {
+    let area = Area::new(path, FillRule::NonZero);
+    let [points] = area.contours() else {
+        return Err(RippleError::UnsupportedFocusRingShape);
+    };
+    if points.len() != 8
+        || area.is_empty()
+        || area.bounds() != Some([0.0, 0.0, width, height])
+        || points.iter().flatten().any(|v| !v.is_finite())
+    {
+        return Err(RippleError::UnsupportedFocusRingShape);
+    }
+    let (tl, tr, bl) = (points[0][1], points[3][1], points[6][0]);
+    let (x, y) = (points[5][0], points[4][1]);
+    // Only the bottom-right cut has both legs stored as differences. Recover
+    // it from the shorter dimension and allow for subtraction rounding.
+    let br = if width < height {
+        width - x
+    } else {
+        height - y
+    };
+    let expected = Path::new().polygon([
+        [0.0, tl],
+        [tl, 0.0],
+        [width - tr, 0.0],
+        [width, tr],
+        [width, y],
+        [x, height],
+        [bl, height],
+        [0.0, height - bl],
+    ]);
+    // Reject crossed edges. Allow for rounding in the original corner fit.
+    let fit = 1.0 + 2.0 * f32::EPSILON;
+    if path != &expected
+        || ((width - x) - (height - y)).abs() > f32::EPSILON * width.max(height)
+        || (tl + bl).max(tr + br) > width.min(height) * fit
+        || (tl + tr).max(bl + br) > width * fit
+    {
+        return Err(RippleError::UnsupportedFocusRingShape);
+    }
+    Ok([tl, tr, br, bl])
+}
+
 pub(super) fn checked_circle(
     center: [f32; 2],
     radius: f32,
@@ -465,7 +369,11 @@ pub(super) fn checked_circle(
     }
 }
 pub(super) fn fraction(elapsed: Duration, duration: Duration) -> f32 {
-    (elapsed.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0) as f32
+    if elapsed >= duration {
+        1.0
+    } else {
+        elapsed.as_nanos() as f32 / duration.as_nanos() as f32
+    }
 }
 pub(super) fn lerp(from: f32, to: f32, progress: f32) -> f32 {
     (1.0 - progress) * from + progress * to
@@ -478,7 +386,7 @@ pub(super) fn timestamp(tx: &Tx) -> Result<Duration, RippleError> {
 pub(super) fn focus_border(
     shape: Shape,
     size: [f32; 2],
-    radii: [f32; 4],
+    corners: FocusCorners,
     width: f32,
     inset: f32,
     scale: f32,
@@ -515,9 +423,14 @@ pub(super) fn focus_border(
     if inner <= outer || outer * 2.0 >= size[0].min(size[1]) {
         return Ok(shape);
     }
-    let path = inset_round_rect(Path::new(), size, radii, outer);
+    let contour = if corners.cut {
+        inset_cut_rect
+    } else {
+        inset_round_rect
+    };
+    let path = contour(Path::new(), size, corners.sizes, outer);
     let path = if inner * 2.0 < size[0].min(size[1]) {
-        inset_round_rect(path, size, radii, inner)
+        contour(path, size, corners.sizes, inner)
     } else {
         path
     };
@@ -528,9 +441,70 @@ pub(super) fn focus_border(
     ))
 }
 
+fn inset_cut_rect(path: Path, [width, height]: [f32; 2], cuts: [f32; 4], inset: f32) -> Path {
+    let (right, bottom) = (width - inset, height - inset);
+    let corners = [
+        [inset, inset],
+        [right, inset],
+        [right, bottom],
+        [inset, bottom],
+    ];
+    let mut points = Vec::with_capacity(8);
+    points.extend(corners);
+    let mut clipped = Vec::with_capacity(8);
+    // The diagonal x + y = cut moves by sqrt(2) * inset, while the new
+    // corner origin moves by 2 * inset. Clip each half-plane so touching
+    // cuts meet cleanly even when the edge between them disappears.
+    for ([x, y], cut) in corners.into_iter().zip(cuts) {
+        let leg = cut - (2.0 - std::f32::consts::SQRT_2) * inset;
+        if leg <= 0.0 {
+            continue;
+        }
+        let distance = |[px, py]: [f32; 2]| {
+            (f64::from(px) - f64::from(x)).abs() + (f64::from(py) - f64::from(y)).abs()
+                - f64::from(leg)
+        };
+        let Some(mut previous) = points.last().copied() else {
+            return path;
+        };
+        let mut a = distance(previous);
+        for &point in &points {
+            let b = distance(point);
+            if a * b < 0.0 {
+                let t = a / (a - b);
+                clipped.push(std::array::from_fn(|i| {
+                    let start = f64::from(previous[i]);
+                    (start + t * (f64::from(point[i]) - start)) as f32
+                }));
+            }
+            if b >= 0.0 {
+                clipped.push(point);
+            }
+            previous = point;
+            a = b;
+        }
+        std::mem::swap(&mut points, &mut clipped);
+        clipped.clear();
+    }
+    path.polygon(points)
+}
+
 fn inset_round_rect(path: Path, size: [f32; 2], radii: [f32; 4], inset: f32) -> Path {
-    let [tl, tr, br, bl] = radii.map(|r| (r - inset).max(0.0));
     let (left, top, right, bottom) = (inset, inset, size[0] - inset, size[1] - inset);
+    // RoundRect fits all four radii together if a shrinking edge becomes
+    // shorter than its corner pair after one radius has reached zero.
+    let radii = radii.map(|r| (r - inset).max(0.0));
+    let [tl, tr, br, bl] = radii;
+    let mut fit = 1.0_f32;
+    for (length, pair) in [
+        (right - left, (tl + tr).max(bl + br)),
+        (bottom - top, (tl + bl).max(tr + br)),
+    ] {
+        if pair > length {
+            fit = fit.min(length / pair);
+        }
+    }
+    let [tl, tr, br, bl] = radii.map(|r| r * fit);
     const K: f32 = 0.552_284_8;
     path.move_to([left + tl, top])
         .line_to([right - tr, top])

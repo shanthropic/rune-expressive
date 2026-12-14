@@ -5,45 +5,71 @@
 
 use std::time::Duration;
 
-use super::{MotionError, ValueSample};
+use rune::Easing;
 
-/// The easing functions used by Material's common ripple and elevation transitions.
+use super::{MotionError, ValueSample, easing};
+
+/// Material's `MotionTokens.kt` cubics and common ripple and elevation easings.
 ///
 /// These evaluate Compose's cubic root algorithm, including its intermediate Float rounding.
 /// Rune-native curve overrides continue to use Rune's own easing implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaterialEasing {
+    /// Compose's identity easing, with no cubic evaluation.
     Linear,
     FastOutSlowIn,
     FastOutLinearIn,
     LinearOutSlowIn,
     ElevationExit,
+    Emphasized,
+    EmphasizedAccelerate,
+    EmphasizedDecelerate,
+    Legacy,
+    LegacyAccelerate,
+    LegacyDecelerate,
+    /// The linear cubic token, including Compose's Float rounding.
+    LinearCubic,
+    Standard,
+    StandardAccelerate,
+    StandardDecelerate,
 }
 
 impl MaterialEasing {
     /// Maps progress to eased progress. Like Compose, values outside `(0, 1)` pass through.
     pub fn transform(self, fraction: f32) -> f32 {
-        if !(fraction > 0.0 && fraction < 1.0) || self == Self::Linear {
+        if !(fraction > 0.0 && fraction < 1.0) {
             return fraction;
         }
-        let (a, c) = match self {
+        let curve = match self {
             Self::Linear => return fraction,
-            Self::FastOutSlowIn => (0.4, 0.2),
-            Self::FastOutLinearIn => (0.4, 1.0),
-            Self::LinearOutSlowIn => (0.0, 0.2),
-            Self::ElevationExit => (0.4, 0.6),
+            Self::ElevationExit => Easing::cubic(0.4, 0.0, 0.6, 1.0),
+            Self::Emphasized => easing::EMPHASIZED,
+            Self::EmphasizedAccelerate => easing::EMPHASIZED_ACCELERATE,
+            Self::EmphasizedDecelerate => easing::EMPHASIZED_DECELERATE,
+            Self::Legacy | Self::FastOutSlowIn => easing::LEGACY,
+            Self::LegacyAccelerate | Self::FastOutLinearIn => easing::LEGACY_ACCELERATE,
+            Self::LegacyDecelerate | Self::LinearOutSlowIn => easing::LEGACY_DECELERATE,
+            Self::LinearCubic => easing::LINEAR,
+            Self::Standard => easing::STANDARD,
+            Self::StandardAccelerate => easing::STANDARD_ACCELERATE,
+            Self::StandardDecelerate => easing::STANDARD_DECELERATE,
+        };
+        let Easing::CubicBezier(curve) = curve else {
+            unreachable!("Material easing tokens are cubic Béziers");
         };
         let f = fraction.max(f32::EPSILON);
-        let t = first_cubic_root(-f, a - f, c - f, 1.0 - f);
-        // evaluateCubic(0, 1, t); all these cubics have vertical bounds [0, 1].
-        (3.0 * (((1.0_f32 / 3.0 - 1.0) * t + 1.0) * t) * t).clamp(0.0, 1.0)
+        let t = first_cubic_root(-f, curve.x1 - f, curve.x2 - f, 1.0 - f);
+        // Compose evaluateCubic(y1, y2, t). All these cubics have vertical bounds [0, 1].
+        let a = 1.0 / 3.0 + (curve.y1 - curve.y2);
+        let b = curve.y2 - 2.0 * curve.y1;
+        (3.0 * ((a * t + b) * t + curve.y1) * t).clamp(0.0, 1.0)
     }
 }
 
 /// A scalar tween following Compose's FloatTweenSpec value and velocity sampling.
 ///
-/// Elapsed time retains nanosecond precision. Velocity is the difference from one millisecond
-/// earlier, as in Compose, and the caller's initial velocity is returned at time zero.
+/// Elapsed time retains nanosecond precision. See [`Self::raw_sample`] for the
+/// spec's terminal velocity and [`Self::sample`] for the settled animation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TweenAnimation {
     initial: f32,
@@ -80,15 +106,16 @@ impl TweenAnimation {
         self.duration
     }
 
-    /// Samples the trajectory, snapping to the original target with zero velocity at completion.
-    pub fn sample(&self, elapsed: Duration) -> Result<ValueSample<f32, 1>, MotionError> {
-        if elapsed >= self.duration {
-            return Ok(ValueSample {
-                value: self.target,
-                velocity: [0.0],
-            });
-        }
-        let value = self.value(elapsed);
+    /// Samples zero-delay `FloatTweenSpec`, clamping play time to the duration before
+    /// differencing the last millisecond. At time zero the incoming velocity is retained.
+    /// A zero-duration tween always returns the target with that incoming velocity.
+    pub fn raw_sample(&self, elapsed: Duration) -> Result<ValueSample<f32, 1>, MotionError> {
+        let elapsed = elapsed.min(self.duration);
+        let value = if elapsed == self.duration {
+            self.target
+        } else {
+            self.value(elapsed)
+        };
         let velocity = if elapsed.is_zero() {
             self.initial_velocity
         } else {
@@ -101,6 +128,17 @@ impl TweenAnimation {
             value,
             velocity: [velocity],
         })
+    }
+
+    /// Returns the target at rest at and after completion, including zero duration.
+    pub fn sample(&self, elapsed: Duration) -> Result<ValueSample<f32, 1>, MotionError> {
+        if elapsed >= self.duration {
+            return Ok(ValueSample {
+                value: self.target,
+                velocity: [0.0],
+            });
+        }
+        self.raw_sample(elapsed)
     }
 
     fn value(&self, elapsed: Duration) -> f32 {

@@ -7,7 +7,7 @@ use std::{cell::Cell, time::Duration};
 
 use rune::{Cx, Live, Tx};
 
-use crate::interaction::StateLayer;
+use crate::interaction::{PressInteractionReceiver, RippleInteraction, StateLayer};
 use crate::motion::{MaterialEasing, MotionError, TweenAnimation, ValueSample};
 
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +32,7 @@ enum Phase {
 pub struct AnimatedElevation {
     target: Cell<f32>,
     phase: Cell<Phase>,
+    interaction: Cell<Option<RippleInteraction>>,
     reduced_motion: Cell<bool>,
 }
 
@@ -41,6 +42,7 @@ impl AnimatedElevation {
         Ok(Self {
             target: Cell::new(elevation_dp),
             phase: Cell::new(Phase::Rest),
+            interaction: Cell::new(None),
             reduced_motion: Cell::new(false),
         })
     }
@@ -116,6 +118,7 @@ impl AnimatedElevation {
     pub fn snap_to(&self, elevation_dp: f32) -> Result<(), MotionError> {
         validate(elevation_dp)?;
         self.target.set(elevation_dp);
+        self.interaction.set(None);
         self.phase.set(Phase::Rest);
         Ok(())
     }
@@ -140,6 +143,47 @@ impl AnimatedElevation {
             tx.wake_after(Duration::ZERO);
         }
         Ok(changed)
+    }
+
+    /// Follows the newest eligible active interaction on a dedicated receiver.
+    /// Return `None` from `elevation` to ignore a kind. `Some(disabled_dp)` snaps
+    /// immediately. Keep the identity even when two starts have equal targets,
+    /// so the matching exit uses the right easing and restores the previous kind.
+    pub fn poll_interactions(
+        &self,
+        receiver: &mut PressInteractionReceiver,
+        default_dp: f32,
+        disabled_dp: Option<f32>,
+        elevation: impl Fn(StateLayer) -> Option<f32>,
+        tx: &mut Tx,
+    ) -> Result<ValueSample<f32, 1>, MotionError> {
+        let now = timestamp(tx)?;
+        let (batch, cursor) = receiver.peek();
+        let next = self.clone();
+        if let Some(disabled) = disabled_dp {
+            next.snap_to(disabled)?;
+        } else {
+            let selected = batch
+                .active
+                .into_iter()
+                .rev()
+                .find_map(|start| elevation(start.layer()).map(|dp| (start, dp)));
+            let current = selected.map(|(start, _)| start);
+            let target = selected.map_or(default_dp, |(_, dp)| dp);
+            next.animate_to(
+                target,
+                self.interaction.get().map(RippleInteraction::layer),
+                current.map(RippleInteraction::layer),
+                now,
+            )?;
+            next.interaction.set(current);
+        }
+        let sample = next.poll(tx)?;
+        self.target.set(next.target.get());
+        self.phase.set(next.phase.get());
+        self.interaction.set(next.interaction.get());
+        receiver.commit(cursor);
+        Ok(sample)
     }
 
     /// Requests frames only while motion is unfinished; a paused trajectory retains its wake

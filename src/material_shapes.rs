@@ -33,9 +33,12 @@
 //!
 //! [`Morph`] ports AndroidX's measured-feature mapping, contour shifting, cubic splitting, and
 //! interpolation. Rune flattens only when the resulting path is converted at its drawing size.
+//! Use [`Morph::try_new`] and [`Morph::try_as_cubics`] to handle invalid input explicitly.
+//! Path and fill conveniences return empty geometry when conversion fails.
 
 mod mask;
-use rune::{Color, Path, Shape};
+use crate::shape::ShapeConversionError;
+use rune::{Area, Color, FillRule, Path, Shape};
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
@@ -452,7 +455,7 @@ impl RoundedPolygon {
 
     /// As [`Self::to_source_path`], with the source-compatible start-angle override.
     pub fn to_source_path_with_start_angle(&self, start_angle: i32) -> Path {
-        path_from_cubics(&self.cubics, start_angle, self.center)
+        path_from_cubics(&self.cubics, None, start_angle, self.center, false).unwrap_or_default()
     }
 
     /// Scales X and Y independently and centers the polygon's control-point bounds in `size`,
@@ -463,19 +466,23 @@ impl RoundedPolygon {
 
     /// As [`Self::to_path_at_size`], with the source-compatible start-angle override.
     pub fn to_path_at_size_with_start_angle(&self, size: Point, start_angle: i32) -> Path {
-        sized_path_from_cubics(&self.cubics, size, start_angle, self.center, true)
+        self.sized_path(size, start_angle).unwrap_or_default()
     }
 
+    fn sized_path(&self, size: Point, start_angle: i32) -> Result<Path, ShapeConversionError> {
+        validate_size(size)?;
+        path_from_cubics(&self.cubics, Some(size), start_angle, self.center, true)
+    }
+
+    /// Creates a nonzero-winding fill at the final drawing size.
     pub fn to_shape(&self, size: Point, color: Color) -> Shape {
-        Shape::new().fill_path(&self.to_path_at_size(size), color)
+        self.to_shape_with_start_angle(size, color, 0)
     }
 
     /// As [`Self::to_shape`], with the source-compatible start-angle override.
     pub fn to_shape_with_start_angle(&self, size: Point, color: Color, start_angle: i32) -> Shape {
-        Shape::new().fill_path(
-            &self.to_path_at_size_with_start_angle(size, start_angle),
-            color,
-        )
+        let path = self.to_path_at_size_with_start_angle(size, start_angle);
+        Shape::new().fill_area(&Area::new(&path, FillRule::NonZero), color)
     }
 }
 
@@ -505,15 +512,18 @@ impl MeasuredCubic {
         }
     }
 
-    fn cut_at(&self, progress: f32) -> (Self, Self) {
+    fn cut_at(&self, progress: f32) -> Option<(Self, Self)> {
+        if self.end <= self.start || !self.size.is_finite() {
+            return None;
+        }
         let cut = progress.clamp(self.start, self.end);
         let relative = (cut - self.start) / (self.end - self.start);
         let t = cubic_cut_point(&self.cubic, relative * self.size);
         let (first, second) = self.cubic.split(t);
-        (
+        Some((
             Self::new(first, self.start, cut),
             Self::new(second, cut, self.end),
-        )
+        ))
     }
 }
 
@@ -524,77 +534,78 @@ struct MeasuredPolygon {
 }
 
 impl MeasuredPolygon {
-    fn measure(polygon: &RoundedPolygon) -> Self {
+    fn measure(polygon: &RoundedPolygon) -> Option<Self> {
+        // The upstream polygon representation retains a point for an entirely
+        // collapsed contour. Sampling a constant cubic can still round away
+        // from that point, so check the retained geometry as well as its length.
+        if polygon.cubics.iter().all(Cubic::zero_length) {
+            return None;
+        }
         let mut cubics = Vec::new();
         let mut feature_cubics = Vec::new();
         let mut outline = vec![0.0];
-        for (feature_index, feature) in polygon.features.iter().enumerate() {
+        let mut total = 0.0;
+        for feature in &polygon.features {
             for (cubic_index, cubic) in feature.cubics.iter().enumerate() {
-                if feature.convex.is_some() && cubic_index == feature.cubics.len() / 2 {
-                    feature_cubics.push((feature_index, cubics.len()));
+                if let Some(convex) = feature.convex
+                    && cubic_index == feature.cubics.len() / 2
+                {
+                    let representative = mul(
+                        add(
+                            feature.cubics.first()?.anchor0,
+                            feature.cubics.last()?.anchor1,
+                        ),
+                        0.5,
+                    );
+                    if !finite(representative) {
+                        return None;
+                    }
+                    feature_cubics.push((cubics.len(), representative, convex));
                 }
-                let cubic = *cubic;
-                cubics.push(cubic);
-                outline.push(outline.last().copied().unwrap() + measure_cubic(cubic));
+                total += measure_cubic(*cubic);
+                cubics.push(*cubic);
+                outline.push(total);
             }
         }
-        let total = *outline.last().unwrap();
-        let outline: Vec<_> = outline
-            .into_iter()
-            .map(|distance| distance / total)
-            .collect();
+        if !total.is_finite() || total <= 0.0 {
+            return None;
+        }
+        for distance in &mut outline {
+            *distance /= total;
+        }
         let features = feature_cubics
             .into_iter()
-            .map(|(feature_index, cubic_index)| {
-                let feature = &polygon.features[feature_index];
-                ProgressableFeature {
+            .enumerate()
+            .map(
+                |(feature_index, (cubic_index, representative, convex))| ProgressableFeature {
                     progress: positive_modulo(
                         (outline[cubic_index] + outline[cubic_index + 1]) / 2.0,
                         1.0,
                     ),
                     feature_index,
-                    representative: mul(
-                        add(
-                            feature.cubics.first().unwrap().anchor0,
-                            feature.cubics.last().unwrap().anchor1,
-                        ),
-                        0.5,
-                    ),
-                    convex: feature.convex.unwrap(),
-                }
-            })
+                    representative,
+                    convex,
+                },
+            )
             .collect();
-        let mut measured = Vec::new();
-        let mut start = 0.0;
-        for (index, cubic) in cubics.into_iter().enumerate() {
-            if outline[index + 1] - outline[index] > DISTANCE_EPSILON {
-                measured.push(MeasuredCubic::new(cubic, start, outline[index + 1]));
-                start = outline[index + 1];
-            }
-        }
-        measured.last_mut().unwrap().end = 1.0;
-        Self {
-            features,
-            cubics: measured,
-        }
+        Self::with_outline(features, cubics, outline)
     }
 
-    fn cut_and_shift(&self, cutting_point: f32) -> Self {
+    fn cut_and_shift(&self, cutting_point: f32) -> Option<Self> {
         if cutting_point < DISTANCE_EPSILON {
-            return self.clone();
+            return Some(self.clone());
         }
         let target_index = self
             .cubics
             .iter()
-            .position(|cubic| (cubic.start..=cubic.end).contains(&cutting_point))
-            .expect("cut point must lie on the measured contour");
-        let (before, after) = self.cubics[target_index].cut_at(cutting_point);
+            .position(|cubic| (cubic.start..=cubic.end).contains(&cutting_point))?;
+        let (before, after) = self.cubics[target_index].cut_at(cutting_point)?;
         let mut cubics = Vec::with_capacity(self.cubics.len() + 1);
-        cubics.push(after);
+        cubics.push(after.cubic);
         for index in 1..self.cubics.len() {
-            cubics.push(self.cubics[(index + target_index) % self.cubics.len()]);
+            cubics.push(self.cubics[(index + target_index) % self.cubics.len()].cubic);
         }
-        cubics.push(before);
+        cubics.push(before.cubic);
         let mut outline = Vec::with_capacity(self.cubics.len() + 2);
         for index in 0..self.cubics.len() + 2 {
             outline.push(match index {
@@ -619,22 +630,23 @@ impl MeasuredPolygon {
 
     fn with_outline(
         features: Vec<ProgressableFeature>,
-        cubics: Vec<MeasuredCubic>,
+        cubics: Vec<Cubic>,
         outline: Vec<f32>,
-    ) -> Self {
+    ) -> Option<Self> {
         let mut measured = Vec::new();
         let mut start = 0.0;
         for (index, cubic) in cubics.into_iter().enumerate() {
             if outline[index + 1] - outline[index] > DISTANCE_EPSILON {
-                measured.push(MeasuredCubic::new(cubic.cubic, start, outline[index + 1]));
+                measured.push(MeasuredCubic::new(cubic, start, outline[index + 1]));
                 start = outline[index + 1];
             }
         }
-        measured.last_mut().unwrap().end = 1.0;
-        Self {
+        // Every interval can fall below the matcher's progress resolution.
+        measured.last_mut()?.end = 1.0;
+        Some(Self {
             features,
             cubics: measured,
-        }
+        })
     }
 }
 
@@ -650,6 +662,9 @@ fn measure_cubic(cubic: Cubic) -> f32 {
 }
 
 fn cubic_cut_point(cubic: &Cubic, threshold: f32) -> f32 {
+    if threshold <= 0.0 {
+        return 0.0;
+    }
     let mut remainder = threshold;
     let mut previous = cubic.anchor0;
     for i in 1..=3 {
@@ -672,14 +687,21 @@ struct FeatureMatch {
     end: ProgressableFeature,
 }
 
-fn feature_mapping(start: &[ProgressableFeature], end: &[ProgressableFeature]) -> DoubleMapper {
+fn feature_mapping(
+    start: &[ProgressableFeature],
+    end: &[ProgressableFeature],
+) -> Option<DoubleMapper> {
     let mut candidates = Vec::new();
     for first in start {
         for second in end {
             if first.convex == second.convex {
                 let delta = sub(first.representative, second.representative);
+                let distance = dot(delta, delta);
+                if !distance.is_finite() {
+                    return None;
+                }
                 candidates.push(FeatureMatch {
-                    distance: dot(delta, delta),
+                    distance,
                     start: *first,
                     end: *second,
                 });
@@ -687,40 +709,28 @@ fn feature_mapping(start: &[ProgressableFeature], end: &[ProgressableFeature]) -
         }
     }
     candidates.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    if candidates.is_empty() {
-        return DoubleMapper::identity();
-    }
-    if candidates.len() == 1 {
-        let candidate = candidates[0];
-        return DoubleMapper::new(vec![
-            (candidate.start.progress, candidate.end.progress),
-            (
-                positive_modulo(candidate.start.progress + 0.5, 1.0),
-                positive_modulo(candidate.end.progress + 0.5, 1.0),
-            ),
-        ]);
-    }
     let mut matches: Vec<(f32, f32)> = Vec::new();
-    let mut used_start = vec![false; start.iter().map(|f| f.feature_index).max().unwrap() + 1];
-    let mut used_end = vec![false; end.iter().map(|f| f.feature_index).max().unwrap() + 1];
+    let mut used_start = vec![false; start.len()];
+    let mut used_end = vec![false; end.len()];
     for candidate in candidates {
         let a = candidate.start;
         let b = candidate.end;
         if used_start[a.feature_index] || used_end[b.feature_index] {
             continue;
         }
-        let insertion = match matches.binary_search_by(|pair| pair.0.total_cmp(&a.progress)) {
-            Ok(_) => panic!("there can't be two features with the same progress"),
-            Err(index) => index,
+        // Coincident vertices can give several corners the same progress.
+        // Keep the closest match, just as for nearly coincident corners.
+        let Err(insertion) = matches.binary_search_by(|pair| pair.0.total_cmp(&a.progress)) else {
+            continue;
         };
         let count = matches.len();
         if count >= 1 {
             let before = matches[(insertion + count - 1) % count];
             let after = matches[insertion % count];
-            if progress_distance(a.progress, before.0) < DISTANCE_EPSILON
-                || progress_distance(a.progress, after.0) < DISTANCE_EPSILON
-                || progress_distance(b.progress, before.1) < DISTANCE_EPSILON
-                || progress_distance(b.progress, after.1) < DISTANCE_EPSILON
+            if progress_distance(a.progress, before.0) <= DISTANCE_EPSILON
+                || progress_distance(a.progress, after.0) <= DISTANCE_EPSILON
+                || progress_distance(b.progress, before.1) <= DISTANCE_EPSILON
+                || progress_distance(b.progress, after.1) <= DISTANCE_EPSILON
             {
                 continue;
             }
@@ -732,7 +742,16 @@ fn feature_mapping(start: &[ProgressableFeature], end: &[ProgressableFeature]) -
         used_start[a.feature_index] = true;
         used_end[b.feature_index] = true;
     }
-    DoubleMapper::new(matches)
+    // An unmatched contour uses identity. A single distinct correspondence
+    // also fixes its antipode, even if several candidates collapsed to it.
+    if matches.is_empty() {
+        matches.push((0.0, 0.0));
+    }
+    if let [(a, b)] = matches.as_slice() {
+        matches.push((positive_modulo(a + 0.5, 1.0), positive_modulo(b + 0.5, 1.0)));
+    }
+    let (source, target) = matches.into_iter().unzip();
+    Some(DoubleMapper { source, target })
 }
 
 #[derive(Clone)]
@@ -742,32 +761,18 @@ struct DoubleMapper {
 }
 
 impl DoubleMapper {
-    fn identity() -> Self {
-        Self::new(vec![(0.0, 0.0), (0.5, 0.5)])
-    }
-
-    fn new(mapping: Vec<(f32, f32)>) -> Self {
-        let source: Vec<_> = mapping.iter().map(|pair| pair.0).collect();
-        let target: Vec<_> = mapping.iter().map(|pair| pair.1).collect();
-        validate_progress(&source);
-        validate_progress(&target);
-        Self { source, target }
-    }
-
-    fn map(&self, progress: f32) -> f32 {
+    fn map(&self, progress: f32) -> Option<f32> {
         linear_map(&self.source, &self.target, progress)
     }
 
-    fn map_back(&self, progress: f32) -> f32 {
+    fn map_back(&self, progress: f32) -> Option<f32> {
         linear_map(&self.target, &self.source, progress)
     }
 }
 
-fn linear_map(source: &[f32], target: &[f32], progress: f32) -> f32 {
-    assert!((0.0..=1.0).contains(&progress), "invalid morph progress");
+fn linear_map(source: &[f32], target: &[f32], progress: f32) -> Option<f32> {
     let index = (0..source.len())
-        .find(|&i| progress_in_range(progress, source[i], source[(i + 1) % source.len()]))
-        .expect("mapping must span the full contour");
+        .find(|&i| progress_in_range(progress, source[i], source[(i + 1) % source.len()]))?;
     let next = (index + 1) % source.len();
     let source_size = positive_modulo(source[next] - source[index], 1.0);
     let target_size = positive_modulo(target[next] - target[index], 1.0);
@@ -776,28 +781,7 @@ fn linear_map(source: &[f32], target: &[f32], progress: f32) -> f32 {
     } else {
         positive_modulo(progress - source[index], 1.0) / source_size
     };
-    positive_modulo(target[index] + target_size * position, 1.0)
-}
-
-fn validate_progress(values: &[f32]) {
-    assert!(!values.is_empty(), "a mapping requires progress points");
-    let mut previous = *values.last().unwrap();
-    let mut wraps = 0;
-    for &value in values {
-        assert!(
-            (0.0..1.0).contains(&value),
-            "mapping progress must be in [0, 1)"
-        );
-        assert!(
-            progress_distance(value, previous) > DISTANCE_EPSILON,
-            "mapping progress repeats a value"
-        );
-        if value < previous {
-            wraps += 1;
-            assert!(wraps <= 1, "mapping progress wraps more than once");
-        }
-        previous = value;
-    }
+    Some(positive_modulo(target[index] + target_size * position, 1.0))
 }
 
 fn progress_in_range(progress: f32, from: f32, to: f32) -> bool {
@@ -826,7 +810,20 @@ pub struct Morph {
 
 impl Morph {
     /// Matches corners by convexity and proximity, then aligns and splits their measured cubics.
+    ///
+    /// # Panics
+    /// Panics if either contour is degenerate or the match cannot be represented.
+    /// Use [`Self::try_new`] for input from outside the catalog.
     pub fn new(start: &RoundedPolygon, end: &RoundedPolygon) -> Self {
+        Self::try_new(start, end).expect("morph requires two measurable, finite contours")
+    }
+
+    /// Matches two contours, rejecting collapsed geometry, unrepresentable
+    /// distances and contours with no intervals at the matcher's resolution.
+    pub fn try_new(
+        start: &RoundedPolygon,
+        end: &RoundedPolygon,
+    ) -> Result<Self, ShapeConversionError> {
         let bounds = [true, false].map(|approximate| {
             union_bounds(
                 start.calculate_bounds(approximate),
@@ -834,11 +831,28 @@ impl Morph {
             )
         });
         let max_bounds = union_bounds(start.calculate_max_bounds(), end.calculate_max_bounds());
-        let start = MeasuredPolygon::measure(start);
-        let end = MeasuredPolygon::measure(end);
-        let feature_map = feature_mapping(&start.features, &end.features);
-        let end_cut = feature_map.map(0.0);
-        let end = end.cut_and_shift(end_cut);
+        if !bounds
+            .into_iter()
+            .flatten()
+            .chain(max_bounds)
+            .all(f32::is_finite)
+        {
+            return Err(ShapeConversionError::InvalidPath);
+        }
+        let matched = Self::match_cubics(start, end).ok_or(ShapeConversionError::InvalidPath)?;
+        Ok(Self {
+            matched,
+            bounds,
+            max_bounds,
+        })
+    }
+
+    fn match_cubics(start: &RoundedPolygon, end: &RoundedPolygon) -> Option<Vec<(Cubic, Cubic)>> {
+        let start = MeasuredPolygon::measure(start)?;
+        let end = MeasuredPolygon::measure(end)?;
+        let feature_map = feature_mapping(&start.features, &end.features)?;
+        let end_cut = feature_map.map(0.0)?;
+        let end = end.cut_and_shift(end_cut)?;
         let mut start_index = 0;
         let mut end_index = 0;
         let mut start_cubic = start.cubics.get(start_index).copied();
@@ -855,11 +869,11 @@ impl Morph {
             let b_end = if end_index == end.cubics.len() {
                 1.0
             } else {
-                feature_map.map_back(positive_modulo(b.end + end_cut, 1.0))
+                feature_map.map_back(positive_modulo(b.end + end_cut, 1.0))?
             };
             let next_progress = a_end.min(b_end);
             let (a_segment, next_a) = if a_end > next_progress + ANGLE_EPSILON {
-                let (first, second) = a.cut_at(next_progress);
+                let (first, second) = a.cut_at(next_progress)?;
                 (first, Some(second))
             } else {
                 let next = start.cubics.get(start_index).copied();
@@ -867,47 +881,60 @@ impl Morph {
                 (a, next)
             };
             let (b_segment, next_b) = if b_end > next_progress + ANGLE_EPSILON {
-                let cut = positive_modulo(feature_map.map(next_progress) - end_cut, 1.0);
-                let (first, second) = b.cut_at(cut);
+                let cut = positive_modulo(feature_map.map(next_progress)? - end_cut, 1.0);
+                let (first, second) = b.cut_at(cut)?;
                 (first, Some(second))
             } else {
                 let next = end.cubics.get(end_index).copied();
                 end_index += 1;
                 (b, next)
             };
+            if !a_segment
+                .cubic
+                .points()
+                .into_iter()
+                .chain(b_segment.cubic.points())
+                .all(finite)
+            {
+                return None;
+            }
             matched.push((a_segment.cubic, b_segment.cubic));
             start_cubic = next_a;
             end_cubic = next_b;
         }
-        assert!(
-            start_cubic.is_none() && end_cubic.is_none(),
-            "expected both polygons' cubics to be fully matched"
-        );
-        Self {
-            matched,
-            bounds,
-            max_bounds,
-        }
+        (start_cubic.is_none() && end_cubic.is_none() && !matched.is_empty()).then_some(matched)
     }
 
     /// The upstream linear cubic interpolation, including an exactly closed final anchor.
     /// Progress is not clamped, so values outside `0..=1` can be used for overshoot.
+    /// Returns an empty contour for invalid samples. See [`Self::try_as_cubics`].
     pub fn as_cubics(&self, progress: f32) -> Vec<Cubic> {
-        let mut cubics: Vec<_> = self
-            .matched
-            .iter()
-            .map(|(a, b)| {
-                Cubic::new(
-                    interpolate(a.anchor0, b.anchor0, progress),
-                    interpolate(a.control0, b.control0, progress),
-                    interpolate(a.control1, b.control1, progress),
-                    interpolate(a.anchor1, b.anchor1, progress),
-                )
-            })
-            .collect();
-        let first = cubics[0].anchor0;
-        cubics.last_mut().unwrap().anchor1 = first;
-        cubics
+        self.try_as_cubics(progress).unwrap_or_default()
+    }
+
+    /// Accepts finite overshoot provided every interpolated coordinate is finite.
+    pub fn try_as_cubics(&self, progress: f32) -> Result<Vec<Cubic>, ShapeConversionError> {
+        if !progress.is_finite() {
+            return Err(ShapeConversionError::InvalidProgress);
+        }
+        let mut cubics = Vec::with_capacity(self.matched.len());
+        for (a, b) in &self.matched {
+            let cubic = Cubic::new(
+                interpolate(a.anchor0, b.anchor0, progress),
+                interpolate(a.control0, b.control0, progress),
+                interpolate(a.control1, b.control1, progress),
+                interpolate(a.anchor1, b.anchor1, progress),
+            );
+            if !cubic.points().into_iter().all(finite) {
+                return Err(ShapeConversionError::InvalidPath);
+            }
+            cubics.push(cubic);
+        }
+        let (last, rest) = cubics
+            .split_last_mut()
+            .ok_or(ShapeConversionError::InvalidPath)?;
+        last.anchor1 = rest.first().map_or(last.anchor0, |first| first.anchor0);
+        Ok(cubics)
     }
 
     pub fn matched_cubics(&self) -> &[(Cubic, Cubic)] {
@@ -936,7 +963,14 @@ impl Morph {
 
     /// As [`Self::to_source_path`], with the source-compatible start-angle override.
     pub fn to_source_path_with_start_angle(&self, progress: f32, start_angle: i32) -> Path {
-        path_from_cubics(&self.as_cubics(progress), start_angle, [0.0, 0.0])
+        path_from_cubics(
+            &self.as_cubics(progress),
+            None,
+            start_angle,
+            [0.0, 0.0],
+            false,
+        )
+        .unwrap_or_default()
     }
 
     /// Scales the interpolated source coordinates before Rune flattens them, preserving their
@@ -952,13 +986,19 @@ impl Morph {
         size: Point,
         start_angle: i32,
     ) -> Path {
-        sized_path_from_cubics(
-            &self.as_cubics(progress),
-            size,
-            start_angle,
-            [0.0, 0.0],
-            false,
-        )
+        self.sized_path(progress, size, start_angle)
+            .unwrap_or_default()
+    }
+
+    fn sized_path(
+        &self,
+        progress: f32,
+        size: Point,
+        start_angle: i32,
+    ) -> Result<Path, ShapeConversionError> {
+        validate_size(size)?;
+        let cubics = self.try_as_cubics(progress)?;
+        path_from_cubics(&cubics, Some(size), start_angle, [0.0, 0.0], false)
     }
 }
 
@@ -1239,37 +1279,31 @@ impl RoundedCorner {
     }
 }
 
-fn path_from_cubics(cubics: &[Cubic], start_angle: i32, pivot: Point) -> Path {
-    transformed_path_from_cubics(cubics, None, start_angle, pivot, false)
-}
-
-fn sized_path_from_cubics(
-    cubics: &[Cubic],
-    size: Point,
-    start_angle: i32,
-    pivot: Point,
-    center_bounds: bool,
-) -> Path {
-    if !finite(size) || size[0] <= 0.0 || size[1] <= 0.0 || cubics.is_empty() {
-        return Path::new();
+fn validate_size(size: Point) -> Result<(), ShapeConversionError> {
+    if !finite(size) || size[0] <= 0.0 || size[1] <= 0.0 {
+        return Err(ShapeConversionError::InvalidBounds);
     }
-    transformed_path_from_cubics(cubics, Some(size), start_angle, pivot, center_bounds)
+    Ok(())
 }
 
-fn transformed_path_from_cubics(
+fn path_from_cubics(
     cubics: &[Cubic],
     size: Option<Point>,
     start_angle: i32,
     pivot: Point,
     center_bounds: bool,
-) -> Path {
-    if cubics.is_empty() {
-        return Path::new();
-    }
+) -> Result<Path, ShapeConversionError> {
+    let anchor = cubics
+        .first()
+        .ok_or(ShapeConversionError::InvalidPath)?
+        .anchor0;
     let rotation = if start_angle == 0 {
         None
     } else {
-        let first = sub(cubics[0].anchor0, pivot);
+        let first = sub(anchor, pivot);
+        if !finite(first) {
+            return Err(ShapeConversionError::InvalidPath);
+        }
         let angle = (f64::from(first[1].atan2(first[0])) * 180.0 / std::f64::consts::PI) as f32;
         Some(-angle + start_angle as f32)
     };
@@ -1277,12 +1311,12 @@ fn transformed_path_from_cubics(
         let point = rotation.map_or(point, |degrees| rotate_matrix(point, degrees));
         size.map_or(point, |size| [point[0] * size[0], point[1] * size[1]])
     };
-    let first = transform(cubics[0].anchor0);
+    let first = transform(anchor);
     let mut bounds = [first[0], first[1], first[0], first[1]];
     for cubic in cubics {
         for point in cubic.transformed(&transform).points() {
             if !finite(point) {
-                return Path::new();
+                return Err(ShapeConversionError::InvalidPath);
             }
             include_point(&mut bounds, point);
         }
@@ -1293,6 +1327,14 @@ fn transformed_path_from_cubics(
             size[1] / 2.0 - (bounds[1] + bounds[3]) / 2.0,
         ]
     });
+    // Translation can still overflow or collapse the control bounds. Rune
+    // uses squared f32 distances when choosing the cubic flattening steps.
+    let min = add([bounds[0], bounds[1]], offset);
+    let max = add([bounds[2], bounds[3]], offset);
+    let extent = sub(max, min);
+    if extent[0] <= 0.0 || extent[1] <= 0.0 || !dot(extent, extent).is_finite() {
+        return Err(ShapeConversionError::InvalidPath);
+    }
     let mut path = Path::new().move_to(add(first, offset));
     for cubic in cubics {
         let cubic = cubic.transformed(&transform);
@@ -1302,7 +1344,7 @@ fn transformed_path_from_cubics(
             add(cubic.anchor1, offset),
         );
     }
-    path.close()
+    Ok(path.close())
 }
 
 #[derive(Clone, Copy)]

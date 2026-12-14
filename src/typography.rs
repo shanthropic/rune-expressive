@@ -6,11 +6,17 @@
 //! Font sizes, line heights and tracking are in sp. At the default font scale,
 //! one sp maps to one Rune logical point. Brand and plain both use sans serif;
 //! the unused variable-typeface tokens do not select Roboto Flex.
+//! Rune's host text scale is linear. Android's nonlinear sp conversion and
+//! proportional line-height adjustment require platform-specific scale data.
 //!
 //! Inherited style attributes live in [`TextStyleOverride`]. Per-call wrapping,
 //! overflow and line counts are applied separately through [`TextLayoutOptions`].
+//! Both adapters use the theme's selection highlight when available. An explicit
+//! [`rune::SelectionStyle`] takes precedence, and selectability stays with the caller.
 
 use rune::{Color, Cx, El, Family, LineHeightMode, OpticalSize, TextStyle};
+
+use crate::theme::MaterialExpressiveTheme;
 
 mod text_layout;
 
@@ -202,11 +208,59 @@ impl TextStyleOverride {
         }
     }
 
+    /// Resolves the font for both Rune measurement and drawing. Use [`Cx::system_text_scale`]
+    /// for `scale`, or `1.0` for unscaled content. Positive line heights round up to whole
+    /// device pixels. Zero keeps Rune's automatic line height.
+    ///
+    /// Returns [`TextLayoutError::InvalidMetrics`] for nonpositive scales, negative sizes or
+    /// line heights, or nonfinite metrics. Negative tracking is supported.
+    pub fn resolve_scaled_font(
+        self,
+        fallback: TextStyle,
+        scale: f32,
+        device_scale: f32,
+    ) -> Result<TextStyle, TextLayoutError> {
+        let mut font = self.resolve_font(fallback);
+        if !scale.is_finite()
+            || scale <= 0.0
+            || !device_scale.is_finite()
+            || device_scale <= 0.0
+            || font.size < 0.0
+            || !font.line_height.is_finite()
+            || font.line_height < 0.0
+            || !font.weight.is_finite()
+            || matches!(font.optical_size, OpticalSize::Fixed(size) if !size.is_finite())
+        {
+            return Err(TextLayoutError::InvalidMetrics);
+        }
+
+        font.size *= scale;
+        font.tracking *= scale;
+        if font.line_height > 0.0 {
+            let pixels = (font.line_height * scale * device_scale).ceil().max(1.0);
+            font.line_height = pixels / device_scale;
+            // Avoid a one-pixel baseline shift when Parley floors half-leading after scaling back.
+            if font.line_height * device_scale < pixels {
+                font.line_height = font.line_height.next_up();
+            }
+        }
+        // Include Rune's automatic height and the final conversion to device pixels.
+        if !(font.size * device_scale).is_finite()
+            || !(font.line_px() * device_scale).is_finite()
+            || !(font.tracking * device_scale).is_finite()
+        {
+            return Err(TextLayoutError::InvalidMetrics);
+        }
+        Ok(font)
+    }
+
     /// Applies the final merged font style with system scaling and its resolved color.
     ///
     /// Explicit color should be merged last; a specified style color wins over
     /// `fallback_color`. Font fallback is used only for fields still unspecified.
     /// Positive requested line heights round up to whole device pixels after scaling.
+    /// Invalid metrics leave `text` unchanged. Use [`Self::resolve_scaled_font`] or
+    /// [`TextLayoutOptions::apply`] to receive the error.
     pub fn apply_to<S: 'static>(
         self,
         cx: &Cx<S>,
@@ -215,16 +269,17 @@ impl TextStyleOverride {
         fallback_color: Color,
     ) -> El {
         self.apply_with_scale(
+            cx,
             text,
             fallback_font,
             fallback_color,
             cx.system_text_scale(),
-            cx.env().scale,
         )
     }
 
     /// Applies the final merged font style without system scaling, for host-zoomed
     /// content. Positive requested line heights still round up to whole device pixels.
+    /// Invalid metrics leave `text` unchanged, as in [`Self::apply_to`].
     pub fn apply_unscaled<S: 'static>(
         self,
         cx: &Cx<S>,
@@ -232,28 +287,37 @@ impl TextStyleOverride {
         fallback_font: TextStyle,
         fallback_color: Color,
     ) -> El {
-        self.apply_with_scale(text, fallback_font, fallback_color, 1.0, cx.env().scale)
+        self.apply_with_scale(cx, text, fallback_font, fallback_color, 1.0)
     }
 
-    fn apply_with_scale(
+    fn apply_with_scale<S: 'static>(
         self,
+        cx: &Cx<S>,
         text: El,
         fallback_font: TextStyle,
         fallback_color: Color,
         scale: f32,
-        device_scale: f32,
     ) -> El {
-        self.apply_resolved(
-            text,
-            scaled_font(self.resolve_font(fallback_font), scale, device_scale),
-            fallback_color,
-        )
+        let Ok(font) = self.resolve_scaled_font(fallback_font, scale, cx.env().scale) else {
+            return text;
+        };
+        self.apply_resolved(cx, text, font, fallback_color, LineHeightMode::Absolute)
     }
 
-    fn apply_resolved(self, text: El, font: TextStyle, fallback_color: Color) -> El {
+    fn apply_resolved<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        mut text: El,
+        font: TextStyle,
+        fallback_color: Color,
+        line_height_mode: LineHeightMode,
+    ) -> El {
+        if let Some(colors) = MaterialExpressiveTheme::selection_colors(cx) {
+            text = text.selection_color(colors.background);
+        }
         text.font(font)
             .color(self.color.unwrap_or(fallback_color))
-            .line_height_mode(LineHeightMode::Absolute)
+            .line_height_mode(line_height_mode)
     }
 }
 
@@ -263,103 +327,80 @@ impl From<TypographyStyle> for TextStyleOverride {
     }
 }
 
-fn scaled_font(font: TextStyle, scale: f32, device_scale: f32) -> TextStyle {
-    let mut line_height = font.line_height * scale;
-    if line_height > 0.0 {
-        let pixels = (line_height * device_scale).ceil();
-        line_height = pixels / device_scale;
-        // Avoid a one-pixel baseline shift when Parley floors half-leading after scaling back.
-        if line_height * device_scale < pixels {
-            line_height = line_height.next_up();
+macro_rules! typography_roles {
+    ($($field:ident: $role:ident = $style:expr),+ $(,)?) => {
+        /// A baseline or emphasized Material typography key.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum TypographyRole {
+            $($role),+
         }
-    }
-    TextStyle {
-        size: font.size * scale,
-        line_height,
-        tracking: font.tracking * scale,
-        ..font
-    }
+
+        impl TypographyRole {
+            /// All 30 roles in AndroidX `Typography` constructor order.
+            pub const ALL: [Self; 30] = [$(Self::$role),+];
+        }
+
+        /// All 15 baseline and 15 emphasized styles, independently customizable by field.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct Typography {
+            $(pub $field: TypographyStyle),+
+        }
+
+        impl Typography {
+            /// Builds the token defaults with a shared family. Replacing a field with
+            /// [`TypographyStyle::new`] specifies its own family, including [`Family::Sans`].
+            /// For sparse overrides, merge a [`TextStyleOverride`] over the role's
+            /// [`TypographyStyle::as_override`] so an omitted family inherits this default.
+            pub const fn with_font_family(family: Family) -> Self {
+                Self { $($field: $style.with_font_family(family)),+ }
+            }
+
+            /// Resolves a role against the current fields, including any overrides.
+            pub const fn get(&self, role: TypographyRole) -> TypographyStyle {
+                match role {
+                    $(TypographyRole::$role => self.$field),+
+                }
+            }
+        }
+    };
 }
 
-/// The 15 baseline and 15 emphasized styles of this Material alpha.
-///
-/// Every emphasized default is independent of its baseline. Updating a baseline
-/// field does not change the corresponding emphasized field.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Typography {
-    pub display_large: TypographyStyle,
-    pub display_medium: TypographyStyle,
-    pub display_small: TypographyStyle,
-    pub headline_large: TypographyStyle,
-    pub headline_medium: TypographyStyle,
-    pub headline_small: TypographyStyle,
-    pub title_large: TypographyStyle,
-    pub title_medium: TypographyStyle,
-    pub title_small: TypographyStyle,
-    pub body_large: TypographyStyle,
-    pub body_medium: TypographyStyle,
-    pub body_small: TypographyStyle,
-    pub label_large: TypographyStyle,
-    pub label_medium: TypographyStyle,
-    pub label_small: TypographyStyle,
-    pub display_large_emphasized: TypographyStyle,
-    pub display_medium_emphasized: TypographyStyle,
-    pub display_small_emphasized: TypographyStyle,
-    pub headline_large_emphasized: TypographyStyle,
-    pub headline_medium_emphasized: TypographyStyle,
-    pub headline_small_emphasized: TypographyStyle,
-    pub title_large_emphasized: TypographyStyle,
-    pub title_medium_emphasized: TypographyStyle,
-    pub title_small_emphasized: TypographyStyle,
-    pub body_large_emphasized: TypographyStyle,
-    pub body_medium_emphasized: TypographyStyle,
-    pub body_small_emphasized: TypographyStyle,
-    pub label_large_emphasized: TypographyStyle,
-    pub label_medium_emphasized: TypographyStyle,
-    pub label_small_emphasized: TypographyStyle,
+typography_roles! {
+    display_large: DisplayLarge = style(57.0, 400.0, 64.0, -0.25),
+    display_medium: DisplayMedium = style(45.0, 400.0, 52.0, 0.0),
+    display_small: DisplaySmall = style(36.0, 400.0, 44.0, 0.0),
+    headline_large: HeadlineLarge = style(32.0, 400.0, 40.0, 0.0),
+    headline_medium: HeadlineMedium = style(28.0, 400.0, 36.0, 0.0),
+    headline_small: HeadlineSmall = style(24.0, 400.0, 32.0, 0.0),
+    title_large: TitleLarge = style(22.0, 400.0, 28.0, 0.0),
+    title_medium: TitleMedium = style(16.0, 500.0, 24.0, 0.15),
+    title_small: TitleSmall = style(14.0, 500.0, 20.0, 0.1),
+    body_large: BodyLarge = style(16.0, 400.0, 24.0, 0.5),
+    body_medium: BodyMedium = style(14.0, 400.0, 20.0, 0.25),
+    body_small: BodySmall = style(12.0, 400.0, 16.0, 0.4),
+    label_large: LabelLarge = style(14.0, 500.0, 20.0, 0.1),
+    label_medium: LabelMedium = style(12.0, 500.0, 16.0, 0.5),
+    label_small: LabelSmall = style(11.0, 500.0, 16.0, 0.5),
+    display_large_emphasized: DisplayLargeEmphasized = style(57.0, 500.0, 64.0, -0.25),
+    display_medium_emphasized: DisplayMediumEmphasized = style(45.0, 500.0, 52.0, 0.0),
+    display_small_emphasized: DisplaySmallEmphasized = style(36.0, 500.0, 44.0, 0.0),
+    headline_large_emphasized: HeadlineLargeEmphasized = style(32.0, 500.0, 40.0, 0.0),
+    headline_medium_emphasized: HeadlineMediumEmphasized = style(28.0, 500.0, 36.0, 0.0),
+    headline_small_emphasized: HeadlineSmallEmphasized = style(24.0, 500.0, 32.0, 0.0),
+    title_large_emphasized: TitleLargeEmphasized = style(22.0, 500.0, 28.0, 0.0),
+    title_medium_emphasized: TitleMediumEmphasized = style(16.0, 700.0, 24.0, 0.15),
+    title_small_emphasized: TitleSmallEmphasized = style(14.0, 700.0, 20.0, 0.1),
+    body_large_emphasized: BodyLargeEmphasized = style(16.0, 500.0, 24.0, 0.5),
+    body_medium_emphasized: BodyMediumEmphasized = style(14.0, 500.0, 20.0, 0.25),
+    body_small_emphasized: BodySmallEmphasized = style(12.0, 500.0, 16.0, 0.4),
+    label_large_emphasized: LabelLargeEmphasized = style(14.0, 700.0, 20.0, 0.1),
+    label_medium_emphasized: LabelMediumEmphasized = style(12.0, 700.0, 16.0, 0.5),
+    label_small_emphasized: LabelSmallEmphasized = style(11.0, 700.0, 16.0, 0.5),
 }
 
 impl Default for Typography {
     fn default() -> Self {
         Self::with_font_family(Family::Sans)
-    }
-}
-
-impl Typography {
-    /// Builds all 30 token defaults with the supplied family resolved into each style.
-    pub const fn with_font_family(family: Family) -> Self {
-        Self {
-            display_large: style(57.0, 400.0, 64.0, -0.25).with_font_family(family),
-            display_medium: style(45.0, 400.0, 52.0, 0.0).with_font_family(family),
-            display_small: style(36.0, 400.0, 44.0, 0.0).with_font_family(family),
-            headline_large: style(32.0, 400.0, 40.0, 0.0).with_font_family(family),
-            headline_medium: style(28.0, 400.0, 36.0, 0.0).with_font_family(family),
-            headline_small: style(24.0, 400.0, 32.0, 0.0).with_font_family(family),
-            title_large: style(22.0, 400.0, 28.0, 0.0).with_font_family(family),
-            title_medium: style(16.0, 500.0, 24.0, 0.15).with_font_family(family),
-            title_small: style(14.0, 500.0, 20.0, 0.1).with_font_family(family),
-            body_large: style(16.0, 400.0, 24.0, 0.5).with_font_family(family),
-            body_medium: style(14.0, 400.0, 20.0, 0.25).with_font_family(family),
-            body_small: style(12.0, 400.0, 16.0, 0.4).with_font_family(family),
-            label_large: style(14.0, 500.0, 20.0, 0.1).with_font_family(family),
-            label_medium: style(12.0, 500.0, 16.0, 0.5).with_font_family(family),
-            label_small: style(11.0, 500.0, 16.0, 0.5).with_font_family(family),
-            display_large_emphasized: style(57.0, 500.0, 64.0, -0.25).with_font_family(family),
-            display_medium_emphasized: style(45.0, 500.0, 52.0, 0.0).with_font_family(family),
-            display_small_emphasized: style(36.0, 500.0, 44.0, 0.0).with_font_family(family),
-            headline_large_emphasized: style(32.0, 500.0, 40.0, 0.0).with_font_family(family),
-            headline_medium_emphasized: style(28.0, 500.0, 36.0, 0.0).with_font_family(family),
-            headline_small_emphasized: style(24.0, 500.0, 32.0, 0.0).with_font_family(family),
-            title_large_emphasized: style(22.0, 500.0, 28.0, 0.0).with_font_family(family),
-            title_medium_emphasized: style(16.0, 700.0, 24.0, 0.15).with_font_family(family),
-            title_small_emphasized: style(14.0, 700.0, 20.0, 0.1).with_font_family(family),
-            body_large_emphasized: style(16.0, 500.0, 24.0, 0.5).with_font_family(family),
-            body_medium_emphasized: style(14.0, 500.0, 20.0, 0.25).with_font_family(family),
-            body_small_emphasized: style(12.0, 500.0, 16.0, 0.4).with_font_family(family),
-            label_large_emphasized: style(14.0, 700.0, 20.0, 0.1).with_font_family(family),
-            label_medium_emphasized: style(12.0, 700.0, 16.0, 0.5).with_font_family(family),
-            label_small_emphasized: style(11.0, 700.0, 16.0, 0.5).with_font_family(family),
-        }
     }
 }
 

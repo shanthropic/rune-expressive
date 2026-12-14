@@ -9,7 +9,6 @@ use std::cell::RefCell;
 
 use rune::{Color, Cx, El, Provided, Shadow};
 
-use crate::ColorScheme;
 use crate::color::{ContentColor, content_color_for};
 use crate::elevation::{
     AbsoluteTonalElevation, accumulated_tonal_elevation, apply_tonal_elevation,
@@ -17,7 +16,7 @@ use crate::elevation::{
 use crate::shape::{Shape, ShapeConversionError};
 use crate::typography::{DEFAULT_LAYOUT_DEFAULTS, TextStyleOverride};
 
-use super::retained_value;
+use super::{ThemeValues, retained_value};
 
 /// Why a native surface decoration could not be applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,7 +289,7 @@ impl SurfaceScope {
 
     /// Adds the local elevation and supplies the semantic or explicit content color.
     /// `build` receives the background after applying the inherited overlay policy.
-    /// Invalid elevation contributes zero; overflow saturates to a finite total.
+    /// Negative or non-finite elevation contributes zero. Overflow saturates to a finite total.
     pub fn provide<S: 'static, R>(
         &self,
         cx: &mut Cx<S>,
@@ -325,10 +324,9 @@ impl SurfaceScope {
         size: [f32; 2],
         build: impl FnOnce(&mut Cx<S>, Color) -> El,
     ) -> Result<El, SurfaceApplyError> {
-        let color = style.color.unwrap_or_else(|| {
-            cx.provided::<ColorScheme>()
-                .map_or_else(|| ColorScheme::light().surface, |scheme| scheme.surface)
-        });
+        let color = style
+            .color
+            .unwrap_or_else(|| ThemeValues::current(cx).color_scheme.surface);
         native_surface(
             &style.shape,
             size,

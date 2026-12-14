@@ -7,7 +7,7 @@
 //! GPU-only effects in that CPU snapshot.
 
 use super::{LayoutDirection, Shape, ShapeConversionError, ShapeOutline, validate_rect};
-use rune::{Color, Cx, El, Env, Pixels, Runtime, Shape as RuneShape, canvas};
+use rune::{Area, Color, Cx, El, Env, FillRule, Pixels, Runtime, Shape as RuneShape, canvas};
 
 /// A shape-mask operation failed before producing masked pixels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub enum ShapeMaskError {
     ImageTooLarge,
     /// Current pixel-mask adapters require local outline bounds starting at the origin.
     UnsupportedOrigin,
-    /// Pixel dimensions do not match the outline at the inferred scale.
+    /// Pixel dimensions do not match the outline at the raster scale.
     IncompatiblePixelSize,
     /// Rune could not produce a subtree or mask snapshot.
     CpuRender(String),
@@ -57,27 +57,36 @@ impl std::error::Error for ShapeMaskError {}
 pub struct CompositorClip {
     bounds: [f32; 4],
     outline: ShapeOutline,
+    path_area: Option<Area>,
 }
 
 impl CompositorClip {
-    /// Creates mask geometry. Rectangle bounds must exactly match the descriptor bounds.
-    /// Creates mask geometry. Rune paths are opaque; custom path producers must
-    /// provide finite coordinates. Empty/unrasterizable fills are rejected.
+    /// Rectangle bounds must match the descriptor bounds. Custom path producers
+    /// must supply finite coordinates. Empty nonzero-winding fills are rejected.
     pub fn new(bounds: [f32; 4], outline: ShapeOutline) -> Result<Self, ShapeConversionError> {
         validate_rect(bounds)?;
-        if matches!(outline, ShapeOutline::Path(_)) && outline.try_to_rune(Color::WHITE)?.is_empty()
-        {
-            return Err(ShapeConversionError::InvalidPath);
-        }
-        match &outline {
-            ShapeOutline::Rectangle { rect } | ShapeOutline::RoundedRectangle { rect, .. }
-                if *rect != bounds =>
-            {
-                return Err(ShapeConversionError::InvalidBounds);
+        let path_area = match &outline {
+            ShapeOutline::Path(path) => {
+                // A fill command can exist even for a collinear contour. Keep
+                // the same triangulation for validation and every mask pass.
+                let area = Area::new(path, FillRule::NonZero);
+                if area.is_empty() {
+                    return Err(ShapeConversionError::InvalidPath);
+                }
+                Some(area)
             }
-            _ => {}
-        }
-        Ok(Self { bounds, outline })
+            ShapeOutline::Rectangle { rect } | ShapeOutline::RoundedRectangle { rect, .. } => {
+                if *rect != bounds {
+                    return Err(ShapeConversionError::InvalidBounds);
+                }
+                None
+            }
+        };
+        Ok(Self {
+            bounds,
+            outline,
+            path_area,
+        })
     }
 
     /// Target subtree bounds in logical points.
@@ -90,6 +99,9 @@ impl CompositorClip {
     }
     /// Returns a Rune white fill shape for a compositor-owned mask pass.
     pub fn mask_shape(&self) -> Result<RuneShape, ShapeConversionError> {
+        if let Some(area) = &self.path_area {
+            return Ok(RuneShape::new().fill_area(area, Color::WHITE));
+        }
         let shape = self.outline.try_to_rune(Color::WHITE)?;
         if shape.is_empty() {
             return Err(ShapeConversionError::InvalidPath);
@@ -97,23 +109,42 @@ impl CompositorClip {
         Ok(shape)
     }
 
-    /// Applies this shape to straight-alpha sRGB RGBA pixels. Bounds must start
-    /// at the origin; source dimensions define the mask's device-pixel scale.
+    /// Masks an image without scale metadata. Estimate a common scale from
+    /// both rounded dimensions. For exact coverage at a known scale, use
+    /// [`Self::apply_to_pixels_at_scale`]. Bounds must start at the origin.
     pub fn apply_to_pixels(&self, source: &Pixels) -> Result<Pixels, ShapeMaskError> {
+        let (width, height) = source.size();
+        let [_, _, w, h] = self.bounds;
+        // Each dimension constrains the scale to [(pixels - 0.5) / points,
+        // (pixels + 0.5) / points). Use the midpoint of their intersection.
+        let low = ((width as f32 - 0.5) / w).max((height as f32 - 0.5) / h);
+        let high = ((width as f32 + 0.5) / w).min((height as f32 + 0.5) / h);
+        self.apply_to_pixels_at_scale(source, low.midpoint(high))
+    }
+
+    /// Masks straight-alpha sRGB RGBA pixels at `scale` device pixels per
+    /// logical point. Both dimensions must round to the source image size.
+    pub fn apply_to_pixels_at_scale(
+        &self,
+        source: &Pixels,
+        scale: f32,
+    ) -> Result<Pixels, ShapeMaskError> {
         if self.bounds[0] != 0.0 || self.bounds[1] != 0.0 {
             return Err(ShapeMaskError::UnsupportedOrigin);
         }
         let (source_width, source_height) = source.size();
         checked_len(source_width, source_height)?;
+        let expected = expected_size(self.bounds, scale)?;
+        if expected != (source_width, source_height) {
+            return Err(ShapeMaskError::IncompatiblePixelSize);
+        }
         let Some((width, height, mut rgba)) = source.to_rgba() else {
             return Err(ShapeMaskError::MissingPixels);
         };
-        checked_len(width, height)?;
-        let scale = width as f32 / self.bounds[2];
-        if !scale.is_finite() || scale <= 0.0 || (self.bounds[3] * scale).round() != height as f32 {
+        if expected != (width, height) {
             return Err(ShapeMaskError::IncompatiblePixelSize);
         }
-        let mask = self.rasterize(width, height)?;
+        let mask = self.rasterize(scale)?;
         let Some(mask_result) = mask.with_rgba(|mw, mh, coverage| {
             if (mw, mh) != (width, height) {
                 return Err(ShapeMaskError::IncompatiblePixelSize);
@@ -132,7 +163,9 @@ impl CompositorClip {
     /// The returned Pixels are a raster snapshot, not a replacement for the live
     /// subtree. Rune may degrade or omit GPU-only effects in CPU captures; this
     /// method guarantees the mask only on the pixels the capture returned. The
-    /// caller must display and refresh the image itself.
+    /// caller must display and refresh the image itself. The runtime's physical
+    /// scale is used for the mask. Captures with different snapped dimensions
+    /// (for example, a transformed subtree) are rejected.
     pub fn capture_subtree<S: 'static>(
         &self,
         runtime: &mut Runtime<S>,
@@ -141,17 +174,15 @@ impl CompositorClip {
         if self.bounds[0] != 0.0 || self.bounds[1] != 0.0 {
             return Err(ShapeMaskError::UnsupportedOrigin);
         }
+        let scale = runtime.env.scale;
+        expected_size(self.bounds, scale)?;
         let captured = runtime
             .capture_subtree_pixels(key)
             .map_err(ShapeMaskError::CpuRender)?;
-        self.apply_to_pixels(&captured)
+        self.apply_to_pixels_at_scale(&captured, scale)
     }
 
-    fn rasterize(&self, width: u32, height: u32) -> Result<Pixels, ShapeMaskError> {
-        let scale = width as f32 / self.bounds[2];
-        if !scale.is_finite() || scale <= 0.0 || (self.bounds[3] * scale).round() != height as f32 {
-            return Err(ShapeMaskError::IncompatiblePixelSize);
-        }
+    fn rasterize(&self, scale: f32) -> Result<Pixels, ShapeMaskError> {
         let mut runtime = Runtime::new(
             MaskState {
                 shape: self.mask_shape().map_err(ShapeMaskError::Shape)?,
@@ -162,13 +193,9 @@ impl CompositorClip {
             Env::new(true, scale),
         );
         runtime.frame(0.0);
-        let pixels = runtime
+        runtime
             .capture_subtree_pixels("material-shape-mask")
-            .map_err(ShapeMaskError::CpuRender)?;
-        if pixels.size() != expected_size(self.bounds, scale)? {
-            return Err(ShapeMaskError::IncompatiblePixelSize);
-        }
-        Ok(pixels)
+            .map_err(ShapeMaskError::CpuRender)
     }
 }
 

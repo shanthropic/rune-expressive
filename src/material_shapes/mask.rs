@@ -7,9 +7,8 @@ use rune::Pixels;
 impl RoundedPolygon {
     /// Resolves this polygon as mask geometry at the requested size.
     pub fn to_compositor_clip(&self, size: Point) -> Result<CompositorClip, ShapeConversionError> {
-        validate_mask_size(size)?;
         let rect = [0.0, 0.0, size[0], size[1]];
-        CompositorClip::new(rect, ShapeOutline::Path(self.to_path_at_size(size)))
+        CompositorClip::new(rect, ShapeOutline::Path(self.sized_path(size, 0)?))
     }
 
     /// Applies this polygon's alpha coverage to an existing image.
@@ -21,21 +20,16 @@ impl RoundedPolygon {
 }
 
 impl Morph {
-    /// Resolves an interpolated polygon as mask geometry at the requested size.
+    /// Resolves an interpolated polygon at the requested size. Finite overshoot
+    /// is supported when the resulting path has a rasterizable fill.
     pub fn to_compositor_clip(
         &self,
         progress: f32,
         size: Point,
     ) -> Result<CompositorClip, ShapeConversionError> {
-        validate_mask_size(size)?;
-        if !progress.is_finite() {
-            return Err(ShapeConversionError::InvalidProgress);
-        }
         let rect = [0.0, 0.0, size[0], size[1]];
-        CompositorClip::new(
-            rect,
-            ShapeOutline::Path(self.to_path_at_size(progress, size)),
-        )
+        let path = self.sized_path(progress, size, 0)?;
+        CompositorClip::new(rect, ShapeOutline::Path(path))
     }
 
     /// Applies interpolated polygon coverage to an existing image.
@@ -48,13 +42,5 @@ impl Morph {
         self.to_compositor_clip(progress, size)
             .map_err(ShapeMaskError::Shape)?
             .apply_to_pixels(source)
-    }
-}
-
-fn validate_mask_size(size: Point) -> Result<(), ShapeConversionError> {
-    if size.iter().any(|value| !value.is_finite() || *value <= 0.0) {
-        Err(ShapeConversionError::InvalidBounds)
-    } else {
-        Ok(())
     }
 }

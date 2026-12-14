@@ -34,9 +34,11 @@ git diff --check
 ## Scopes and components
 
 - Retain one `ThemeScope`, `TextStyleScope`, or `SurfaceScope` per boundary for Rune memo reuse. Share theme configuration only. The first Expressive theme defaults omitted slots; nested themes inherit. Raw Rune primitives still need explicit styling.
+- Use `ThemeValues::current(cx)` for resolved slots. Install overrides through `MaterialExpressiveTheme::provide` so selection and body text follow the scheme. Deferred rows can read `rune::provided::<ThemeValues>()`.
 - Theme owns body text, selection, and indication; surfaces own content color and accumulated tonal elevation. Keep ripple, minimum-size, and tonal-overlay policies independently scoped.
 - In partial text overrides, `None` means inherit; false, zero, and empty strings are explicit resets. `TypographyStyle::new` specifies even default font fields. Preserve system scaling and pixel-rounded line heights. `LayoutDefaults` is metadata; `TextLayoutOptions` controls layout.
 - `Button::view` activates without a press ripple. For ripple and corner motion, retain one `ButtonInteractions` per button, use `view_with_interactions`, and call `poll_button` or `poll_all` from the app poll hook. Only geometry changes require a view rebuild; ripple layers redraw directly.
+- For shared indication use one retained `IndicationBinding` per visual. Attach on build, pass the measured layout when available, poll for live updates and detach on removal. Supply a separate receiver to `AnimatedElevation::poll_interactions`.
 - Default button ripple geometry is estimated. For exact clipping, call `ButtonInteractions::sync` with the measured inner visual size on each build. Keep semantics and activation on the outer 48 dp minimum target; layout reservation alone does not expand hit testing.
 - Rune owns activation. `on_any_press` observes window-wide downs, not the winning target or cancellation. Account for release outside and scroll handoff; adding `on_drag` just to watch presses changes gesture arbitration.
 

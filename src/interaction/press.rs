@@ -1,17 +1,36 @@
 //! Press lifecycles and independent touch-target arbitration for Material indications.
 
+use super::{RippleInteraction, StateLayer};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
+
+use rune::Provided;
 
 const PRESS_EVENT_CAPACITY: usize = 16;
 
 /// Identity of one press emitted by a [`PressInteractionSource`].
 ///
-/// IDs are local to their source. Pair each [`PressInteraction::Released`] or
+/// IDs include their source. Pair each [`PressInteraction::Released`] or
 /// [`PressInteraction::Cancelled`] with the ID of its [`PressInteraction::Pressed`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PressId(u64);
+pub struct PressId {
+    source: u64,
+    serial: u64,
+    center_on_measure: bool,
+}
+
+impl PressId {
+    pub(super) fn precedes_or_matches(self, other: Self) -> bool {
+        self.source == other.source && self.serial <= other.serial
+    }
+
+    /// A keyboard press that began before measurement. Its position is the
+    /// center of the first measured visual. The queued coordinates are zero.
+    pub fn center_on_measure(self) -> bool {
+        self.center_on_measure
+    }
+}
 
 /// One press lifecycle event, matching Compose's `PressInteraction` pairing contract.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,8 +55,8 @@ pub enum PressInput {
 
 /// Bounded events and a recovery snapshot from one receiver poll.
 ///
-/// When `dropped` is nonzero, `events` starts after lost entries; reconcile the indication with
-/// `active` before applying those events.
+/// `active` includes every physical contact, even if a newer press has already
+/// finished its ripple. Use [`super::RippleState::poll_press_source`] for visual recovery.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PressEventBatch {
     pub events: Vec<PressInteraction>,
@@ -45,29 +64,77 @@ pub struct PressEventBatch {
     pub active: Vec<PressInteraction>,
 }
 
-struct QueuedPress {
-    sequence: u64,
-    interaction: PressInteraction,
+impl PressInteraction {
+    pub fn id(self) -> PressId {
+        match self {
+            Self::Pressed { id, .. } | Self::Released { id, .. } | Self::Cancelled { id, .. } => id,
+        }
+    }
+}
+
+impl RippleInteraction {
+    /// The interaction kind, independent of whether it contributes a visible layer.
+    pub fn layer(self) -> StateLayer {
+        self.identity().0
+    }
+
+    pub(super) fn identity(self) -> (StateLayer, u64) {
+        match self {
+            Self::Press(press) => (StateLayer::Pressed, press.id().serial),
+            Self::HoverEntered(id) | Self::HoverExited(id) => (StateLayer::Hovered, id),
+            Self::Focused(id) | Self::Unfocused(id) => (StateLayer::Focused, id),
+            Self::DragStarted(id) | Self::DragStopped(id) | Self::DragCancelled(id) => {
+                (StateLayer::Dragged, id)
+            }
+        }
+    }
+
+    fn press(self) -> Option<PressInteraction> {
+        if let Self::Press(press) = self {
+            Some(press)
+        } else {
+            None
+        }
+    }
+}
+
+/// Ordered events and final active starts for one independent subscriber.
+/// The snapshot is in original start order and includes all held contacts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InteractionBatch {
+    pub events: Vec<RippleInteraction>,
+    pub dropped: u64,
+    pub active: Vec<RippleInteraction>,
 }
 
 #[derive(Default)]
 struct PressInteractionState {
-    next_id: u64,
-    active: Vec<(PressId, [f32; 2])>,
+    // Only the most recent press can sustain a ripple. Releasing it never
+    // promotes an older contact that is still in `active`.
+    ripple_press: Option<PressId>,
+    active: Vec<RippleInteraction>,
     next_sequence: u64,
-    events: VecDeque<QueuedPress>,
-    next_receiver_id: u64,
-    receivers: Vec<(u64, Weak<Cell<u64>>)>,
+    events: VecDeque<RippleInteraction>,
+    receivers: Vec<Weak<Cell<u64>>>,
     drag_active: Option<PressId>,
 }
 
-/// Cloneable per-component press state and ordered interaction event source.
+/// Shared ordered source for press, hover, focus and drag interactions.
+/// Pair each terminal with its start ID on the same source.
 ///
 /// Emit events from component input handlers and share this source with the indication. The
 /// standard button adapter uses Rune's passive press observer plus activation callback; custom
 /// gesture hosts can use `handle_drag` or the explicit input methods.
-#[derive(Clone, Default)]
-pub struct PressInteractionSource(Rc<RefCell<PressInteractionState>>);
+// Rune's retained handle gives each source a stable ID even after its storage
+// is reused. A delayed terminal must never match the next source's first press.
+#[derive(Clone)]
+pub struct PressInteractionSource(Provided<RefCell<PressInteractionState>>);
+
+impl Default for PressInteractionSource {
+    fn default() -> Self {
+        Self(Provided::new(RefCell::default()))
+    }
+}
 
 /// Independent event cursor for a [`PressInteractionSource`].
 ///
@@ -77,7 +144,9 @@ pub struct PressInteractionSource(Rc<RefCell<PressInteractionState>>);
 pub struct PressInteractionReceiver {
     source: PressInteractionSource,
     next_sequence: Rc<Cell<u64>>,
-    receiver_id: u64,
+    first_id: u64,
+    inherited: [Option<u64>; 2],
+    seed_pending: bool,
 }
 
 impl PressInteractionSource {
@@ -87,21 +156,93 @@ impl PressInteractionSource {
 
     /// Creates an independent event cursor for an indication or other observer.
     pub fn subscribe(&self) -> PressInteractionReceiver {
+        self.subscribe_with_input(None, None)
+    }
+
+    // A new visual on the same target inherits its live hover and focus in
+    // original start order. Other observers must not see a second start.
+    pub(super) fn subscribe_with_input(
+        &self,
+        hover: Option<u64>,
+        focus: Option<u64>,
+    ) -> PressInteractionReceiver {
         let mut state = self.0.borrow_mut();
         let next_sequence = Rc::new(Cell::new(state.next_sequence));
-        let receiver_id = state.next_receiver_id;
-        state.next_receiver_id = state
-            .next_receiver_id
-            .checked_add(1)
-            .expect("press receiver identity exhausted");
-        state
-            .receivers
-            .push((receiver_id, Rc::downgrade(&next_sequence)));
+        state.receivers.push(Rc::downgrade(&next_sequence));
         PressInteractionReceiver {
             source: self.clone(),
             next_sequence,
-            receiver_id,
+            first_id: state.next_sequence,
+            inherited: [hover, focus],
+            seed_pending: hover.is_some() || focus.is_some(),
         }
+    }
+
+    pub(super) fn same_source(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+
+    /// Tracks all active starts, including kinds suppressed by the current indication.
+    pub fn is_active(&self, kind: StateLayer) -> bool {
+        self.0
+            .borrow()
+            .active
+            .iter()
+            .any(|start| start.layer() == kind)
+    }
+
+    /// Active starts in emission order. Choose the newest eligible start for elevation.
+    pub fn active_interactions(&self) -> Vec<RippleInteraction> {
+        self.0.borrow().active.clone()
+    }
+
+    pub fn hover_enter(&self) -> u64 {
+        self.begin(RippleInteraction::HoverEntered)
+    }
+    pub fn hover_exit(&self, id: u64) -> bool {
+        self.end(RippleInteraction::HoverExited(id))
+    }
+    pub fn focus(&self) -> u64 {
+        self.begin(RippleInteraction::Focused)
+    }
+    pub fn unfocus(&self, id: u64) -> bool {
+        self.end(RippleInteraction::Unfocused(id))
+    }
+    pub fn drag_start(&self) -> u64 {
+        self.begin(RippleInteraction::DragStarted)
+    }
+    pub fn drag_stop(&self, id: u64) -> bool {
+        self.end(RippleInteraction::DragStopped(id))
+    }
+    pub fn drag_cancel(&self, id: u64) -> bool {
+        self.end(RippleInteraction::DragCancelled(id))
+    }
+
+    fn begin(&self, start: impl FnOnce(u64) -> RippleInteraction) -> u64 {
+        let mut state = self.0.borrow_mut();
+        // The start's sequence number also locates it relative to a receiver's lost prefix.
+        let id = state.next_sequence;
+        let event = start(id);
+        if let RippleInteraction::Press(press) = event {
+            state.ripple_press = Some(press.id());
+        }
+        state.active.push(event);
+        Self::emit(&mut state, event);
+        id
+    }
+
+    fn end(&self, event: RippleInteraction) -> bool {
+        let mut state = self.0.borrow_mut();
+        let Some(index) = state
+            .active
+            .iter()
+            .position(|start| start.identity() == event.identity())
+        else {
+            return false;
+        };
+        state.active.remove(index);
+        Self::emit(&mut state, event);
+        true
     }
 
     /// Applies an explicit host/component input event.
@@ -123,15 +264,28 @@ impl PressInteractionSource {
         if !position.iter().all(|value| value.is_finite()) {
             return None;
         }
-        let mut state = self.0.borrow_mut();
-        let id = PressId(state.next_id);
-        state.next_id = state
-            .next_id
-            .checked_add(1)
-            .expect("press identity exhausted");
-        state.active.push((id, position));
-        Self::emit(&mut state, PressInteraction::Pressed { id, position });
-        Some(id)
+        Some(self.start_press(position, false))
+    }
+
+    // Keyboard activation can precede the first measurement. Keep its position
+    // deferred in the same ordered queue as pointer, hover and focus events.
+    pub(super) fn press_before_measurement(&self) -> PressId {
+        self.start_press([0.0; 2], true)
+    }
+
+    fn start_press(&self, position: [f32; 2], center_on_measure: bool) -> PressId {
+        let id = |serial| PressId {
+            source: self.0.id(),
+            serial,
+            center_on_measure,
+        };
+        id(self.begin(|serial| {
+            PressInteraction::Pressed {
+                id: id(serial),
+                position,
+            }
+            .into()
+        }))
     }
 
     /// Ends exactly `id` as a release. Returns `false` if it is not active.
@@ -185,17 +339,25 @@ impl PressInteractionSource {
     pub fn cancel_all(&self) -> usize {
         let mut state = self.0.borrow_mut();
         state.drag_active = None;
+        state.ripple_press = None;
+        let mut count = 0;
         let active = std::mem::take(&mut state.active);
-        let count = active.len();
-        for (id, position) in active {
-            Self::emit(&mut state, PressInteraction::Cancelled { id, position });
+        for start in active {
+            if let RippleInteraction::Press(PressInteraction::Pressed { id, position }) = start {
+                Self::emit(
+                    &mut state,
+                    PressInteraction::Cancelled { id, position }.into(),
+                );
+                count += 1;
+            } else {
+                state.active.push(start);
+            }
         }
         count
     }
 
-    /// Whether this source currently has at least one active press.
     pub fn is_pressed(&self) -> bool {
-        !self.0.borrow().active.is_empty()
+        self.is_active(StateLayer::Pressed)
     }
 
     /// Snapshot of active presses, in their start order.
@@ -204,40 +366,46 @@ impl PressInteractionSource {
             .borrow()
             .active
             .iter()
-            .map(|&(id, position)| PressInteraction::Pressed { id, position })
+            .copied()
+            .filter_map(RippleInteraction::press)
             .collect()
     }
 
     fn finish(&self, id: PressId, cancelled: bool) -> bool {
         let mut state = self.0.borrow_mut();
-        let Some(index) = state.active.iter().position(|(active, _)| *active == id) else {
+        let Some(index) = state
+            .active
+            .iter()
+            .position(|start| start.press().is_some_and(|press| press.id() == id))
+        else {
             return false;
         };
         if state.drag_active == Some(id) {
             state.drag_active = None;
         }
-        let (_, position) = state.active.remove(index);
-        Self::emit(
-            &mut state,
-            if cancelled {
-                PressInteraction::Cancelled { id, position }
-            } else {
-                PressInteraction::Released { id, position }
-            },
-        );
+        if state.ripple_press == Some(id) {
+            state.ripple_press = None;
+        }
+        let RippleInteraction::Press(PressInteraction::Pressed { position, .. }) =
+            state.active.remove(index)
+        else {
+            unreachable!("only active starts are stored")
+        };
+        let event = if cancelled {
+            PressInteraction::Cancelled { id, position }
+        } else {
+            PressInteraction::Released { id, position }
+        };
+        Self::emit(&mut state, event.into());
         true
     }
 
-    fn emit(state: &mut PressInteractionState, interaction: PressInteraction) {
-        let sequence = state.next_sequence;
+    fn emit(state: &mut PressInteractionState, event: RippleInteraction) {
         state.next_sequence = state
             .next_sequence
             .checked_add(1)
-            .expect("press event sequence exhausted");
-        state.events.push_back(QueuedPress {
-            sequence,
-            interaction,
-        });
+            .expect("interaction sequence exhausted");
+        state.events.push_back(event);
         if state.events.len() > PRESS_EVENT_CAPACITY {
             state.events.pop_front();
         }
@@ -245,65 +413,121 @@ impl PressInteractionSource {
     }
 
     fn prune(state: &mut PressInteractionState) {
-        state
-            .receivers
-            .retain(|(_, receiver)| receiver.strong_count() != 0);
-        let Some(minimum) = state
-            .receivers
-            .iter()
-            .filter_map(|(_, receiver)| receiver.upgrade())
-            .map(|cursor| cursor.get())
-            .min()
-        else {
-            state.events.clear();
-            return;
-        };
-        while state
-            .events
-            .front()
-            .is_some_and(|event| event.sequence < minimum)
-        {
-            state.events.pop_front();
-        }
+        let mut minimum = state.next_sequence;
+        state.receivers.retain(|cursor| {
+            let Some(cursor) = cursor.upgrade() else {
+                return false;
+            };
+            minimum = minimum.min(cursor.get());
+            true
+        });
+        let first = state.next_sequence - state.events.len() as u64;
+        state.events.drain(..minimum.saturating_sub(first) as usize);
     }
 }
 
 impl PressInteractionReceiver {
-    /// Polls all events emitted since this receiver's previous poll.
+    /// Polls only press events. All interaction kinds share the bounded queue.
     pub fn poll(&mut self) -> PressEventBatch {
-        let mut state = self.source.0.borrow_mut();
+        let (batch, cursor) = self.snapshot(0);
+        self.commit(cursor);
+        PressEventBatch {
+            dropped: batch.dropped,
+            events: batch
+                .events
+                .into_iter()
+                .filter_map(RippleInteraction::press)
+                .collect(),
+            active: batch
+                .active
+                .into_iter()
+                .filter_map(RippleInteraction::press)
+                .collect(),
+        }
+    }
+
+    /// Polls all kinds, advancing the same cursor as [`Self::poll`].
+    pub fn poll_interactions(&mut self) -> InteractionBatch {
+        let (batch, next_sequence) = self.peek();
+        self.commit(next_sequence);
+        batch
+    }
+
+    /// Snapshot without consuming. A failed frame can retry the same batch.
+    pub(crate) fn peek(&self) -> (InteractionBatch, u64) {
+        self.snapshot(self.first_id)
+    }
+
+    /// Recover any missing starts before replaying the retained queue. A press
+    /// whose start was already delivered can never be restarted by overflow.
+    pub(super) fn peek_ripple(&self) -> (InteractionBatch, u64) {
+        let (mut batch, cursor) = self.peek();
+        if batch.dropped > 0 {
+            let start = self.next_sequence.get();
+            let missed = start..start + batch.dropped;
+            let ripple_press = self.source.0.borrow().ripple_press;
+            batch.active.retain(|start| match start {
+                RippleInteraction::Press(press) => {
+                    Some(press.id()) == ripple_press && missed.contains(&press.id().serial)
+                }
+                _ => start.identity().1 < missed.end,
+            });
+        } else if self.seed_pending {
+            let inherited = batch
+                .active
+                .iter()
+                .copied()
+                .take_while(|start| start.identity().1 < self.first_id);
+            batch.events.splice(..0, inherited);
+        }
+        (batch, cursor)
+    }
+
+    // The start may have reached the visual directly, before the receiver
+    // advanced at all. The source still knows whether it was superseded or ended.
+    pub(super) fn finished_press(&self, id: PressId) -> bool {
+        self.source.0.id() == id.source && self.source.0.borrow().ripple_press != Some(id)
+    }
+
+    // Press-only callers historically receive all active contacts. Fresh visuals
+    // only observe starts since subscription and their own inherited input.
+    fn snapshot(&self, first_id: u64) -> (InteractionBatch, u64) {
+        let state = self.source.0.borrow();
         let cursor = self.next_sequence.get();
-        let first = state
-            .events
-            .front()
-            .map_or(state.next_sequence, |event| event.sequence);
-        let dropped = first.saturating_sub(cursor);
+        let first = state.next_sequence - state.events.len() as u64;
         let events = state
             .events
             .iter()
-            .filter(|event| event.sequence >= cursor)
-            .map(|event| event.interaction)
+            .skip(cursor.saturating_sub(first) as usize)
+            .copied()
             .collect();
-        let active = state
-            .active
-            .iter()
-            .map(|&(id, position)| PressInteraction::Pressed { id, position })
-            .collect();
-        self.next_sequence.set(state.next_sequence);
-        PressInteractionSource::prune(&mut state);
-        PressEventBatch {
+        let batch = InteractionBatch {
             events,
-            dropped,
-            active,
-        }
+            dropped: first.saturating_sub(cursor),
+            active: state
+                .active
+                .iter()
+                .copied()
+                .filter(|event| {
+                    let id = event.identity().1;
+                    id >= first_id || self.inherited.contains(&Some(id))
+                })
+                .collect(),
+        };
+        (batch, state.next_sequence)
+    }
+
+    pub(crate) fn commit(&mut self, next_sequence: u64) {
+        self.seed_pending = false;
+        self.next_sequence.set(next_sequence);
+        PressInteractionSource::prune(&mut self.source.0.borrow_mut());
     }
 }
 
 impl Drop for PressInteractionReceiver {
     fn drop(&mut self) {
-        let mut state = self.source.0.borrow_mut();
-        state.receivers.retain(|(id, _)| *id != self.receiver_id);
-        PressInteractionSource::prune(&mut state);
+        self.next_sequence.set(self.source.0.borrow().next_sequence);
+        PressInteractionSource::prune(&mut self.source.0.borrow_mut());
     }
 }
 
@@ -353,28 +577,17 @@ impl TouchPressAdapter {
 
     /// Selects a source by target arbitration and records a pending press.
     ///
-    /// Candidate indices are front-to-back. The return only identifies which indication source to
-    /// update; the host still forwards the original input to Rune's normal gesture pipeline.
+    /// Candidates are front-to-back, as in [`arbitrate_touch_target`]. Expanded hits keep the
+    /// unclamped local press position, which can lie outside the target. The host still forwards
+    /// the original input to Rune's normal gesture pipeline.
     pub fn begin(&mut self, point: [f32; 2], candidates: &[TouchPressCandidate]) -> Option<usize> {
         if !point.iter().all(|value| value.is_finite()) {
             return None;
         }
         self.cancel();
-        let mut best = None;
-        let mut best_distance = f32::INFINITY;
-        for (index, candidate) in candidates.iter().enumerate() {
-            if let Some(distance) = candidate.target.hit_distance_squared(point)
-                && distance < best_distance
-            {
-                best = Some(index);
-                best_distance = distance;
-            }
-        }
-        let index = best?;
-        let target = &candidates[index];
-        let position = target.target.local_point(point)?;
+        let (index, position) = best_touch_hit(point, candidates.iter().map(|c| c.target))?;
         self.pending = Some(PendingTouch {
-            source: target.interactions.clone(),
+            source: candidates[index].interactions.clone(),
             position,
             candidate: index,
         });
@@ -434,14 +647,13 @@ impl Drop for TouchPressAdapter {
 
 /// Rectangular touch-target geometry, independent of the element's painted shape.
 ///
-/// Construction bounds and pointer coordinates use the same logical window units; the target
-/// stores a local `[0, 0, width, height]` box and maps input points into it. Small targets expand
+/// Both constructors take `[left, top, right, bottom]` bounds. Convert Rune rectangles from
+/// `[x, y, width, height]` to `[x, y, x + width, y + height]` first. Each target maps window
+/// points into a normalized local `[0, 0, width, height]` box. Small targets expand
 /// evenly to `minimum_size` in local logical units. Pass candidates front-to-back to
-/// [`arbitrate_touch_target`]. This host-fed helper prefers direct hits over expanded hits, then
-/// chooses the nearest expanded rectangle. It is not a full Compose/Rune tree hit test: callers
-/// must supply targets already filtered for hierarchy, clips, transforms, visibility, z-order,
-/// modal/inert/disabled state. Material's `minimumInteractiveComponentSize` is a separate layout
-/// reservation, not this input expansion.
+/// [`arbitrate_touch_target`]. Callers must filter targets for hierarchy, clips, transforms,
+/// visibility, z-order and modal/inert/disabled state. Material's `minimumInteractiveComponentSize`
+/// reserves layout space independently of this input expansion.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchTarget {
     bounds: [f32; 4],
@@ -453,7 +665,7 @@ pub struct TouchTarget {
 impl TouchTarget {
     /// Creates a translated target from input-space `[left, top, right, bottom]` bounds and a
     /// minimum local `[width, height]`.
-    /// Returns `None` for non-finite, inverted, or negative geometry.
+    /// Returns `None` for non-finite geometry, inverted bounds or a negative minimum size.
     pub fn new(bounds: [f32; 4], minimum_size: [f32; 2]) -> Option<Self> {
         (bounds.iter().all(|value| value.is_finite())
             && bounds[2] >= bounds[0]
@@ -470,15 +682,19 @@ impl TouchTarget {
         })
     }
 
-    /// Creates a transformed target from local bounds and an input-to-local affine map.
+    /// Uses `[left, top, right, bottom]` only for the local width and height. The supplied
+    /// [window-to-local map](Self::with_window_to_local) replaces the translation in [`Self::new`].
+    /// For example, `new([10, 20, 30, 40], min)` is equivalent to
+    /// `transformed([0, 0, 20, 20], min, [1, 0, -10, 0, 1, -20])`.
     pub fn transformed(
-        local_bounds: [f32; 4],
+        bounds: [f32; 4],
         minimum_size: [f32; 2],
         window_to_local: [f32; 6],
     ) -> Option<Self> {
-        Self::new(local_bounds, minimum_size)?.with_window_to_local(window_to_local)
+        Self::new(bounds, minimum_size)?.with_window_to_local(window_to_local)
     }
 
+    /// The normalized local box `[0, 0, width, height]` before expansion.
     pub const fn bounds(self) -> [f32; 4] {
         self.bounds
     }
@@ -487,8 +703,9 @@ impl TouchTarget {
         self.minimum_size
     }
 
-    /// Replaces the default translation with an affine input-to-local transform.
-    /// Bounds remain in the transformed component-local coordinate space.
+    /// Replaces the entire transform. The matrix `[a, b, tx, c, d, ty]` maps window `(x, y)`
+    /// directly to `(a*x + b*y + tx, c*x + d*y + ty)` in the normalized local box.
+    /// Its entries and determinant must be finite, with a nonzero determinant.
     pub fn with_window_to_local(mut self, matrix: [f32; 6]) -> Option<Self> {
         let determinant = matrix[0] * matrix[4] - matrix[1] * matrix[3];
         (matrix.iter().all(|value| value.is_finite())
@@ -512,8 +729,7 @@ impl TouchTarget {
         local.iter().all(|value| value.is_finite()).then_some(local)
     }
 
-    fn hit_distance_squared(self, point: [f32; 2]) -> Option<f32> {
-        let [x, y] = self.local_point(point)?;
+    fn hit_distance_squared(self, [x, y]: [f32; 2]) -> Option<f32> {
         let [left, top, right, bottom] = self.bounds;
         if x >= left && x < right && y >= top && y < bottom {
             return Some(-1.0);
@@ -537,12 +753,12 @@ impl TouchTarget {
         } else {
             0.0
         };
-        let pad_x = ((self.minimum_size[0] - (right - left)) * 0.5).max(0.0);
-        let pad_y = ((self.minimum_size[1] - (bottom - top)) * 0.5).max(0.0);
+        let pad_x = ((self.minimum_size[0] - width) * 0.5).max(0.0);
+        let pad_y = ((self.minimum_size[1] - height) * 0.5).max(0.0);
         if pad_x == 0.0 && pad_y == 0.0 {
             return None;
         }
-        (dx <= pad_x && dy <= pad_y).then(|| dx.hypot(dy))
+        (dx <= pad_x && dy <= pad_y).then_some(dx * dx + dy * dy)
     }
 }
 
@@ -552,17 +768,32 @@ mod tests;
 
 /// Returns the frontmost direct hit, or the nearest expanded hit if none is direct.
 ///
+/// Direct hits exclude the right and bottom edges. Expansion includes its outer edges and
+/// ranks candidates by squared distance to the unexpanded box in each target's local units.
 /// Candidates must already be filtered and ordered by the caller using the live UI hierarchy,
 /// clipping, transforms, visibility, z-order, modal and enabled state. Equal-distance ties keep
 /// the earlier candidate. Returns its index in `candidates`, or `None` when the point misses.
 pub fn arbitrate_touch_target(point: [f32; 2], candidates: &[TouchTarget]) -> Option<usize> {
+    best_touch_hit(point, candidates.iter().copied()).map(|(index, _)| index)
+}
+
+fn best_touch_hit(
+    point: [f32; 2],
+    targets: impl Iterator<Item = TouchTarget>,
+) -> Option<(usize, [f32; 2])> {
     let mut best = None;
     let mut best_distance = f32::INFINITY;
-    for (index, &target) in candidates.iter().enumerate() {
-        if let Some(distance) = target.hit_distance_squared(point)
+    for (index, target) in targets.enumerate() {
+        let Some(position) = target.local_point(point) else {
+            continue;
+        };
+        if let Some(distance) = target.hit_distance_squared(position)
             && distance < best_distance
         {
-            best = Some(index);
+            best = Some((index, position));
+            if distance < 0.0 {
+                break;
+            }
             best_distance = distance;
         }
     }

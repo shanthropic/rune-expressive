@@ -5,9 +5,9 @@
 //! MinLinesConstrainer.kt at AndroidX revision eb1a68925b0b9759246783c594a7533e600dbc8c.
 
 use rune::text::{RichLayoutOptions, measure_with};
-use rune::{Align, Color, Cx, El, LineHeightMode, OpticalSize, TextStyle};
+use rune::{Align, Color, Cx, El, LineHeightMode, TextStyle};
 
-use super::{TextStyleOverride, scaled_font};
+use super::TextStyleOverride;
 
 /// Overflow policy for one static text call. See [`TextLayoutOptions`] for supported combinations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub enum TextLayoutError {
     EllipsisRequiresLineLimit,
     /// Android only supports start/middle ellipsis for a single displayed line.
     MultilineEllipsisUnsupported,
-    /// Font metrics, scaling or the computed minimum height cannot be represented finitely.
+    /// Font metrics, scaling or the computed minimum height are invalid or unrepresentable.
     InvalidMetrics,
 }
 
@@ -63,6 +63,8 @@ impl std::error::Error for TextLayoutError {}
 /// Layout options for one Material `Text` call, independent of inherited text styles.
 ///
 /// Defaults match Material: soft wrapping, clip overflow, one minimum line, unlimited maximum.
+/// [`El::wrap_anywhere`] prefers normal word breaks and splits overlong words when needed,
+/// including before a line limit. Unlike Compose, it also lowers the minimum content width.
 /// `Clip` and `Visible` require an unlimited maximum: Rune's native line limit always elides.
 /// Wrapped ellipsis requires a finite maximum. Start/middle ellipsis require one displayed line;
 /// disabling soft wrap with any ellipsis forces one displayed line, as Compose's `finalMaxLines`
@@ -123,12 +125,12 @@ impl TextLayoutOptions {
         fallback_color: Color,
     ) -> Result<El, TextLayoutError> {
         self.apply_with_scale(
+            cx,
             text,
             style,
             fallback_font,
             fallback_color,
             cx.system_text_scale(),
-            cx.env().scale,
         )
     }
 
@@ -141,40 +143,21 @@ impl TextLayoutOptions {
         fallback_font: TextStyle,
         fallback_color: Color,
     ) -> Result<El, TextLayoutError> {
-        self.apply_with_scale(
-            text,
-            style,
-            fallback_font,
-            fallback_color,
-            1.0,
-            cx.env().scale,
-        )
+        self.apply_with_scale(cx, text, style, fallback_font, fallback_color, 1.0)
     }
 
-    fn apply_with_scale(
+    fn apply_with_scale<S: 'static>(
         self,
+        cx: &Cx<S>,
         text: El,
         style: TextStyleOverride,
         fallback_font: TextStyle,
         fallback_color: Color,
         scale: f32,
-        device_scale: f32,
     ) -> Result<El, TextLayoutError> {
         let lines = self.validate()?;
-        let ellipsis = !matches!(self.overflow, TextOverflow::Clip | TextOverflow::Visible);
-        if !scale.is_finite() || scale <= 0.0 || !device_scale.is_finite() || device_scale <= 0.0 {
-            return Err(TextLayoutError::InvalidMetrics);
-        }
-        let font = scaled_font(style.resolve_font(fallback_font), scale, device_scale);
-        if !font.size.is_finite()
-            || font.size < 0.0
-            || !font.line_height.is_finite()
-            || !font.weight.is_finite()
-            || !font.tracking.is_finite()
-            || matches!(font.optical_size, OpticalSize::Fixed(size) if !size.is_finite())
-        {
-            return Err(TextLayoutError::InvalidMetrics);
-        }
+        let device_scale = cx.env().scale;
+        let font = style.resolve_scaled_font(fallback_font, scale, device_scale)?;
         let min_height = if self.min_lines > 1 {
             Some(minimum_height(
                 font,
@@ -185,26 +168,21 @@ impl TextLayoutOptions {
         } else {
             None
         };
-        let mut text = style
-            .apply_resolved(text, font, fallback_color)
-            .line_height_mode(self.line_height_mode);
-        text = match self.overflow {
-            TextOverflow::Clip | TextOverflow::Visible => {
-                let text = text.max_lines(0).nowrap();
-                let text = if self.soft_wrap { text.wrap() } else { text };
-                if self.overflow == TextOverflow::Clip {
-                    text.clip_corners([0.0; 4])
-                } else {
-                    text
-                }
-            }
-            TextOverflow::Ellipsis => text.truncate().max_lines(lines.unwrap_or(1)),
-            TextOverflow::MiddleEllipsis => text.elide_middle().max_lines(1),
-            TextOverflow::StartEllipsis => text.elide_head().max_lines(1),
-        };
-        if ellipsis && !self.soft_wrap {
-            text = text.nowrap();
+        let text = style.apply_resolved(cx, text, font, fallback_color, self.line_height_mode);
+        let text = match self.overflow {
+            TextOverflow::Clip => text.clip_corners([0.0; 4]),
+            TextOverflow::Visible => text,
+            TextOverflow::Ellipsis => text.truncate(),
+            TextOverflow::MiddleEllipsis => text.elide_middle(),
+            TextOverflow::StartEllipsis => text.elide_head(),
         }
+        .max_lines(lines.unwrap_or(0));
+        // Rune's truncate clears emergency breaks and max_lines enables wrapping, even for 0.
+        let mut text = if self.soft_wrap {
+            text.wrap_anywhere()
+        } else {
+            text.nowrap()
+        };
         if let Some(align) = self.text_align {
             text = text.align(align);
         }
@@ -213,9 +191,7 @@ impl TextLayoutOptions {
         }
         Ok(text)
     }
-}
 
-impl TextLayoutOptions {
     fn validate(self) -> Result<Option<usize>, TextLayoutError> {
         if self.min_lines == 0
             || self.min_lines > u32::MAX as usize
@@ -269,7 +245,7 @@ fn minimum_height(
     }
     let height = f64::from(one) + (f64::from(two) - f64::from(one)) * (lines - 1) as f64;
     let height = ((height * f64::from(device_scale)).round() / f64::from(device_scale)) as f32;
-    if !height.is_finite() {
+    if !(height * device_scale).is_finite() {
         return Err(TextLayoutError::InvalidMetrics);
     }
     Ok(height)
