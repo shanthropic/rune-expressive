@@ -65,7 +65,10 @@
 //! accessible size (normally at least 48 dp), outside the smaller clipped visual.
 //! Disabling Material minimum layout reservation does not enlarge Rune hit targets.
 
+mod animation;
 mod mask;
+
+pub use animation::AnimatedShape;
 
 pub use mask::{CompositorClip, ShapeMaskError};
 
@@ -82,18 +85,40 @@ pub enum CornerSize {
 }
 
 impl CornerSize {
+    // Raw CornerValue tokens, independent of theme overrides.
+    pub const NONE: Self = Self::Dp(0.0);
+    pub const EXTRA_SMALL: Self = Self::Dp(4.0);
+    pub const SMALL: Self = Self::Dp(8.0);
+    pub const MEDIUM: Self = Self::Dp(12.0);
+    pub const LARGE: Self = Self::Dp(16.0);
+    pub const LARGE_INCREASED: Self = Self::Dp(20.0);
+    pub const EXTRA_LARGE: Self = Self::Dp(28.0);
+    pub const EXTRA_LARGE_INCREASED: Self = Self::Dp(32.0);
+    pub const EXTRA_EXTRA_LARGE: Self = Self::Dp(48.0);
+    /// ShapeDefaults.CornerFull. The circle shape itself uses 50%.
+    pub const FULL: Self = Self::Percent(100.0);
+
     /// Builds a custom corner size from the final logical-point bounds.
     pub fn custom(resolve: impl Fn([f32; 2]) -> f32 + 'static) -> Self {
         Self::Custom(Rc::new(resolve))
     }
 
+    fn validate_static(&self) -> Result<(), ShapeConversionError> {
+        let valid = match self {
+            Self::Dp(value) => value.is_finite() && *value >= 0.0,
+            Self::Percent(value) => (0.0..=100.0).contains(value),
+            Self::Custom(_) => true,
+        };
+        valid
+            .then_some(())
+            .ok_or(ShapeConversionError::InvalidCorner)
+    }
+
     fn resolve(&self, size: [f32; 2]) -> Result<f32, ShapeConversionError> {
-        let min_dimension = size[0].min(size[1]);
+        self.validate_static()?;
         match self {
-            Self::Dp(value) if value.is_finite() && *value >= 0.0 => Ok(*value),
-            Self::Percent(value) if value.is_finite() && (0.0..=100.0).contains(value) => {
-                Ok(min_dimension * (*value / 100.0))
-            }
+            Self::Dp(value) => Ok(*value),
+            Self::Percent(value) => Ok(size[0].min(size[1]) * (*value / 100.0)),
             Self::Custom(resolve) => {
                 let value = resolve(size);
                 if value.is_finite() && value >= 0.0 {
@@ -102,7 +127,6 @@ impl CornerSize {
                     Err(ShapeConversionError::InvalidCorner)
                 }
             }
-            _ => Err(ShapeConversionError::InvalidCorner),
         }
     }
 }
@@ -132,6 +156,58 @@ impl PartialEq for CornerSize {
 pub enum LayoutDirection {
     Ltr,
     Rtl,
+}
+
+/// Horizontal limits in dp for Material's optical centering correction.
+/// Both default to zero. Supply the actual available start and end padding.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OpticalCentering {
+    pub max_start_dp: f32,
+    pub max_end_dp: f32,
+}
+
+impl OpticalCentering {
+    /// Physical pixel offset for relative placement at the measured logical size.
+    /// Apply it once, without a second offset animation. With an animated shape,
+    /// use the same sample as paint and clamp raw corners at half the height.
+    pub fn offset_px(
+        self,
+        shape: &Shape,
+        size: [f32; 2],
+        density: f32,
+        direction: LayoutDirection,
+        animated: bool,
+    ) -> Result<i32, ShapeConversionError> {
+        validate_rect([0.0, 0.0, size[0], size[1]])?;
+        let limits = [self.max_start_dp, self.max_end_dp].map(|dp| dp * density);
+        if !density.is_finite()
+            || density <= 0.0
+            || !limits.iter().all(|v| v.is_finite() && *v >= 0.0)
+        {
+            return Err(ShapeConversionError::InvalidBounds);
+        }
+        let Shape::CornerBased(shape) = shape else {
+            return Ok(0);
+        };
+        let mut corners = shape.raw_corners(size)?;
+        for corner in &mut corners {
+            if animated {
+                *corner = corner.min(size[1] * 0.5);
+            }
+            *corner *= density;
+        }
+        let [ts, te, be, bs] = corners;
+        let offset = 0.11 * ((ts + bs) / 2.0 - (te + be) / 2.0);
+        if !offset.is_finite() {
+            return Err(ShapeConversionError::InvalidCorner);
+        }
+        let px = offset.clamp(-limits[0], limits[1]);
+        let rounded = (f64::from(px) + 0.5).floor() as i32;
+        Ok(match direction {
+            LayoutDirection::Ltr => rounded,
+            LayoutDirection::Rtl => rounded.saturating_neg(),
+        })
+    }
 }
 
 /// Geometry shared by all four corners, matching the standard AndroidX shapes.
@@ -303,6 +379,13 @@ pub struct CornerBasedShape {
 }
 
 impl CornerBasedShape {
+    fn uniform_rounded(corner: CornerSize) -> Self {
+        Self {
+            corners: std::array::from_fn(|_| corner.clone()),
+            treatment: CornerTreatment::Rounded,
+        }
+    }
+
     pub const fn rounded(radius_dp: f32) -> Self {
         Self {
             corners: [
@@ -333,6 +416,14 @@ impl CornerBasedShape {
         treatment: CornerTreatment::Rounded,
     };
 
+    fn raw_corners(&self, size: [f32; 2]) -> Result<[f32; 4], ShapeConversionError> {
+        let mut radii = [0.0; 4];
+        for (radius, corner) in radii.iter_mut().zip(&self.corners) {
+            *radius = corner.resolve(size)?;
+        }
+        Ok(radii)
+    }
+
     /// Resolves corner sizes into physical TL, TR, BR, BL order.
     ///
     /// AndroidX `CornerBasedShape.createOutline` first shrinks start and end
@@ -349,10 +440,7 @@ impl CornerBasedShape {
             return Err(ShapeConversionError::InvalidBounds);
         }
         let min_dimension = size[0].min(size[1]);
-        let mut radii = [0.0; 4];
-        for (radius, corner) in radii.iter_mut().zip(&self.corners) {
-            *radius = corner.resolve(size)?;
-        }
+        let mut radii = self.raw_corners(size)?;
         for [top, bottom] in [[0, 3], [1, 2]] {
             let sum = radii[top] + radii[bottom];
             if sum > min_dimension {
@@ -402,6 +490,9 @@ impl CornerBasedShape {
         direction: LayoutDirection,
     ) -> Result<[f32; 4], ShapeConversionError> {
         let radii = self.resolved_corners(size, direction)?;
+        if matches!(self.treatment, CornerTreatment::Cut) && radii == [0.0; 4] {
+            return Ok(radii);
+        }
         if !matches!(self.treatment, CornerTreatment::Rounded) {
             return Err(ShapeConversionError::UnsupportedCornerTreatment);
         }
@@ -439,6 +530,9 @@ impl CornerBasedShape {
     ) -> Result<ShapeOutline, ShapeConversionError> {
         validate_rect(rect)?;
         let radii = self.resolved_corners([rect[2], rect[3]], direction)?;
+        if radii == [0.0; 4] && !matches!(self.treatment, CornerTreatment::Custom(_)) {
+            return Ok(ShapeOutline::Rectangle { rect });
+        }
         match &self.treatment {
             CornerTreatment::Rounded => Ok(ShapeOutline::RoundedRectangle { rect, radii }),
             CornerTreatment::Cut => {
@@ -462,42 +556,42 @@ impl CornerBasedShape {
     }
 
     pub fn top(&self) -> Self {
-        let [top_start, top_end, _, _] = &self.corners;
-        Self {
-            corners: [
-                top_start.clone(),
-                top_end.clone(),
-                CornerSize::Dp(0.0),
-                CornerSize::Dp(0.0),
-            ],
-            treatment: self.treatment.clone(),
-        }
+        self.top_with(CornerSize::NONE)
+    }
+
+    pub fn top_with(&self, bottom: CornerSize) -> Self {
+        self.opposite([2, 3], bottom)
+    }
+
+    pub fn bottom(&self) -> Self {
+        self.bottom_with(CornerSize::NONE)
+    }
+
+    pub fn bottom_with(&self, top: CornerSize) -> Self {
+        self.opposite([0, 1], top)
     }
 
     pub fn start(&self) -> Self {
-        let [top_start, _, _, bottom_start] = &self.corners;
-        Self {
-            corners: [
-                top_start.clone(),
-                CornerSize::Dp(0.0),
-                CornerSize::Dp(0.0),
-                bottom_start.clone(),
-            ],
-            treatment: self.treatment.clone(),
-        }
+        self.start_with(CornerSize::NONE)
+    }
+
+    pub fn start_with(&self, end: CornerSize) -> Self {
+        self.opposite([1, 2], end)
     }
 
     pub fn end(&self) -> Self {
-        let [_, top_end, bottom_end, _] = &self.corners;
-        Self {
-            corners: [
-                CornerSize::Dp(0.0),
-                top_end.clone(),
-                bottom_end.clone(),
-                CornerSize::Dp(0.0),
-            ],
-            treatment: self.treatment.clone(),
-        }
+        self.end_with(CornerSize::NONE)
+    }
+
+    pub fn end_with(&self, start: CornerSize) -> Self {
+        self.opposite([0, 3], start)
+    }
+
+    fn opposite(&self, [a, b]: [usize; 2], corner: CornerSize) -> Self {
+        let mut shape = self.clone();
+        shape.corners[a] = corner.clone();
+        shape.corners[b] = corner;
+        shape
     }
 
     pub fn as_shape(&self) -> Shape {
@@ -641,6 +735,26 @@ impl Shape {
     }
 }
 
+/// Semantic shape keys. Directional variants use the active base shapes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShapeRole {
+    None,
+    ExtraSmall,
+    ExtraSmallTop,
+    Small,
+    Medium,
+    Large,
+    LargeStart,
+    LargeEnd,
+    LargeTop,
+    LargeIncreased,
+    ExtraLarge,
+    ExtraLargeTop,
+    ExtraLargeIncreased,
+    ExtraExtraLarge,
+    Full,
+}
+
 /// The ten semantic shape roles; directional roles derive from their base role.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shapes {
@@ -660,20 +774,43 @@ impl Default for Shapes {
     fn default() -> Self {
         Self {
             none: Shape::Rectangle,
-            extra_small: CornerBasedShape::rounded(4.0),
-            small: CornerBasedShape::rounded(8.0),
-            medium: CornerBasedShape::rounded(12.0),
-            large: CornerBasedShape::rounded(16.0),
-            large_increased: CornerBasedShape::rounded(20.0),
-            extra_large: CornerBasedShape::rounded(28.0),
-            extra_large_increased: CornerBasedShape::rounded(32.0),
-            extra_extra_large: CornerBasedShape::rounded(48.0),
+            extra_small: CornerBasedShape::uniform_rounded(CornerSize::EXTRA_SMALL),
+            small: CornerBasedShape::uniform_rounded(CornerSize::SMALL),
+            medium: CornerBasedShape::uniform_rounded(CornerSize::MEDIUM),
+            large: CornerBasedShape::uniform_rounded(CornerSize::LARGE),
+            large_increased: CornerBasedShape::uniform_rounded(CornerSize::LARGE_INCREASED),
+            extra_large: CornerBasedShape::uniform_rounded(CornerSize::EXTRA_LARGE),
+            extra_large_increased: CornerBasedShape::uniform_rounded(
+                CornerSize::EXTRA_LARGE_INCREASED,
+            ),
+            extra_extra_large: CornerBasedShape::uniform_rounded(CornerSize::EXTRA_EXTRA_LARGE),
             full: CornerBasedShape::FULL,
         }
     }
 }
 
 impl Shapes {
+    /// Resolves a semantic role at use time, including custom treatments and overrides.
+    pub fn get(&self, role: ShapeRole) -> Shape {
+        Shape::CornerBased(match role {
+            ShapeRole::None => return self.none.clone(),
+            ShapeRole::ExtraSmall => self.extra_small.clone(),
+            ShapeRole::ExtraSmallTop => self.extra_small_top(),
+            ShapeRole::Small => self.small.clone(),
+            ShapeRole::Medium => self.medium.clone(),
+            ShapeRole::Large => self.large.clone(),
+            ShapeRole::LargeStart => self.large_start(),
+            ShapeRole::LargeEnd => self.large_end(),
+            ShapeRole::LargeTop => self.large_top(),
+            ShapeRole::LargeIncreased => self.large_increased.clone(),
+            ShapeRole::ExtraLarge => self.extra_large.clone(),
+            ShapeRole::ExtraLargeTop => self.extra_large_top(),
+            ShapeRole::ExtraLargeIncreased => self.extra_large_increased.clone(),
+            ShapeRole::ExtraExtraLarge => self.extra_extra_large.clone(),
+            ShapeRole::Full => self.full.clone(),
+        })
+    }
+
     /// Default logical corners: `[28, 28, 0, 0]` dp.
     pub fn extra_large_top(&self) -> CornerBasedShape {
         self.extra_large.top()
