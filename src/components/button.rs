@@ -386,6 +386,7 @@ pub struct Button {
     width_dp: Option<f32>,
     content: ButtonContent,
     semantic_label: Option<String>,
+    group_checked: Option<bool>,
 }
 
 impl Default for Button {
@@ -400,6 +401,7 @@ impl Default for Button {
             width_dp: None,
             content: ButtonContent::Label(String::new()),
             semantic_label: None,
+            group_checked: None,
         }
     }
 }
@@ -476,9 +478,10 @@ impl Button {
         self
     }
 
-    pub(super) fn in_group(mut self, shapes: Option<ButtonShapes>) -> Self {
+    pub(super) fn in_group(mut self, shapes: Option<ButtonShapes>, checked: Option<bool>) -> Self {
         if let Some(shapes) = shapes {
             self = self.shapes(shapes);
+            self.group_checked = checked;
         }
         if let ButtonContent::Label(mut label) = self.content {
             // Rune's max_lines(1) also ellipsizes horizontal overflow. Limit only
@@ -646,7 +649,7 @@ impl Button {
             size: [width, self.size.height_dp()],
             direction: button_direction(cx),
             optical: None,
-            checked: None,
+            checked: self.group_checked,
             sizing: if self.width_dp.is_some() {
                 ButtonSizing::ExactWidth
             } else {

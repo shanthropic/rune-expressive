@@ -179,7 +179,7 @@ impl ButtonFace {
         } else if let Some(border) = border {
             outer = outer.child(border);
         }
-        if self.checked == Some(true) {
+        if self.sizing == ButtonSizing::Split && self.checked == Some(true) {
             // SplitButtonDefaults.TrailingButton draws the state layer last.
             let tint =
                 material_copy_alpha(foreground, foreground.a * StateLayer::Pressed.opacity());

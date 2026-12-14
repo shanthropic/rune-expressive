@@ -295,6 +295,8 @@ impl SplitButtonLayout {
     }
 
     /// Makes the trailing action a toggle. Its press callback updates caller-owned state.
+    /// With [`Self::view_with_interactions`], selection changes morph the trailing
+    /// corners using the theme's default effects motion. A held press takes precedence.
     pub fn trailing_checked(mut self, checked: bool) -> Self {
         self.trailing_checked = Some(checked);
         self

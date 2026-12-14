@@ -18,6 +18,8 @@ pub(super) struct ButtonMotion {
     pub(super) levels: ButtonElevation,
     pub(super) elevation_dp: f32,
     shapes: ButtonShapes,
+    checked: Option<bool>,
+    released_in: Option<u64>,
     shape: AnimatedShape,
     elevation: AnimatedElevation,
 }
@@ -40,12 +42,18 @@ impl ButtonMotion {
         shapes: &ButtonShapes,
         levels: ButtonElevation,
         enabled: bool,
+        checked: Option<bool>,
     ) -> Result<Self, RippleError> {
-        // AndroidX keys rememberAnimatedShape by the shape pair. A changed pair
-        // starts at its current endpoint, without replaying the previous press.
-        let previous = previous.filter(|old| old.enabled && enabled);
+        // SplitButton and ToggleButton select a third endpoint from one retained
+        // shape set. The adapter has already selected the resting endpoint, so
+        // changing only the checked state must preserve the current trajectory.
         let reduced = cx.is_reduced_motion();
-        let shape = if let Some(old) = previous.filter(|old| old.shapes == *shapes && !reduced) {
+        let shape = if let Some(old) = previous.filter(|old| {
+            let toggled = old.checked.zip(checked).is_some_and(|(a, b)| a != b);
+            !reduced
+                && old.shapes.pressed_shape == shapes.pressed_shape
+                && (old.shapes.shape == shapes.shape || toggled)
+        }) {
             old.shape.clone()
         } else {
             AnimatedShape::new(if enabled && source.is_pressed() {
@@ -55,28 +63,31 @@ impl ButtonMotion {
             })
         };
         shape.sync(cx);
-        let (elevation, elevation_dp) =
-            if let Some(old) = previous.filter(|old| old.levels == levels && !reduced) {
-                (old.elevation.clone(), old.elevation_dp)
+        let (elevation, elevation_dp) = if let Some(old) =
+            previous.filter(|old| old.enabled == enabled && old.levels == levels && !reduced)
+        {
+            (old.elevation.clone(), old.elevation_dp)
+        } else {
+            let dp = if enabled {
+                source
+                    .active_interactions()
+                    .into_iter()
+                    .rev()
+                    .find_map(|start| elevation_for(levels, start.layer()))
+                    .unwrap_or(levels.resting)
             } else {
-                let dp = if enabled {
-                    source
-                        .active_interactions()
-                        .into_iter()
-                        .rev()
-                        .find_map(|start| elevation_for(levels, start.layer()))
-                        .unwrap_or(levels.resting)
-                } else {
-                    levels.disabled
-                };
-                (AnimatedElevation::new(dp)?, dp)
+                levels.disabled
             };
+            (AnimatedElevation::new(dp)?, dp)
+        };
         elevation.sync(cx);
         Ok(Self {
             enabled,
             levels,
             elevation_dp,
             shapes: shapes.clone(),
+            checked,
+            released_in: None,
             shape,
             elevation,
         })
@@ -84,6 +95,28 @@ impl ButtonMotion {
 
     pub(super) fn shape(&self) -> Shape {
         self.shape.shape()
+    }
+
+    fn target(&self, pressed: bool) -> &Shape {
+        if self.enabled && pressed {
+            &self.shapes.pressed_shape
+        } else {
+            &self.shapes.shape
+        }
+    }
+
+    pub(super) fn needs_retarget(&self, pressed: bool) -> bool {
+        self.shape.target() != *self.target(pressed)
+    }
+
+    pub(super) fn pointer_released(&mut self, tx: &mut Tx) {
+        // Rune can poll several times between activation and the next commit.
+        // Defer the resting target until that commit supplies the selection.
+        // A memoized, unchanged button still needs the next frame's poll.
+        if self.checked.is_some() && self.needs_retarget(false) {
+            self.released_in = Some(rune::commit_generation());
+            tx.wake_after(std::time::Duration::ZERO);
+        }
     }
 
     pub(super) fn poll(
@@ -95,14 +128,12 @@ impl ButtonMotion {
         tx: &mut Tx,
         update_clip: impl FnOnce(&Shape) -> Result<(), RippleError>,
     ) -> Result<bool, RippleError> {
-        let target = if self.enabled && pressed {
-            &self.shapes.pressed_shape
-        } else {
-            &self.shapes.shape
-        };
+        let target = self.target(pressed);
         // Resolve and validate the new outline before committing the trajectory.
         let shape = self.shape.clone();
-        if shape.target() != *target {
+        if shape.target() != *target
+            && (pressed || self.released_in != Some(rune::commit_generation()))
+        {
             // Incompatible treatments can switch halfway through a transition.
             // Reject an unsupported endpoint before starting that trajectory.
             target

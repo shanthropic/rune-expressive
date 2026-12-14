@@ -7,10 +7,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::{BoolHandler, Cx, El, PhysicalInput, PhysicalInputHandler, Pick, PointerButton, Tx};
+use rune::{
+    BoolHandler, Cx, El, PhysicalInput, PhysicalInputHandler, Pick, PointerButton, Tx, TxHandler,
+};
 
 use super::{
-    ButtonDefaults, ButtonElevation, ButtonFace, ButtonShapes, ButtonSize, button_direction,
+    ButtonDefaults, ButtonElevation, ButtonFace, ButtonShapes, ButtonSize, ButtonSizing,
+    button_direction,
 };
 use crate::interaction::{
     Indication, IndicationBinding, PressId, PressInteractionReceiver, PressInteractionSource,
@@ -65,6 +68,7 @@ struct ButtonLayout {
     configuration: Option<ResolvedRipple>,
     direction: LayoutDirection,
     scheme: MotionScheme,
+    shape_role: MotionRole,
     reduced: bool,
     scale: f32,
 }
@@ -199,6 +203,7 @@ impl ButtonInteractions {
             configuration,
             direction: button_direction(cx),
             scheme: *ThemeValues::current(cx).motion_scheme,
+            shape_role: MotionRole::DefaultEffects,
             reduced: cx.is_reduced_motion(),
             scale: cx.env().scale,
         }));
@@ -226,7 +231,7 @@ impl ButtonInteractions {
         layout.scale = cx.env().scale;
         let shapes = ButtonDefaults::shapes_for(size, &theme.shapes);
         let levels = self.0.motion.borrow().as_ref().map_or_default(|m| m.levels);
-        self.sync_visual(cx, &shapes, levels, enabled, layout)?;
+        self.sync_visual(cx, &shapes, levels, enabled, None, layout)?;
         Ok(self.corner_radius())
     }
 
@@ -261,10 +266,22 @@ impl ButtonInteractions {
             configuration,
             direction: spec.direction,
             scheme: *theme.motion_scheme,
+            shape_role: if spec.checked.is_some() && spec.sizing != ButtonSizing::Split {
+                MotionRole::FastSpatial
+            } else {
+                MotionRole::DefaultEffects
+            },
             reduced: cx.is_reduced_motion(),
             scale: cx.env().scale,
         };
-        self.sync_visual(cx, &spec.shapes, spec.elevation, spec.enabled, layout)
+        self.sync_visual(
+            cx,
+            &spec.shapes,
+            spec.elevation,
+            spec.enabled,
+            spec.checked,
+            layout,
+        )
     }
 
     fn sync_visual<S: 'static>(
@@ -273,6 +290,7 @@ impl ButtonInteractions {
         shapes: &ButtonShapes,
         levels: ButtonElevation,
         enabled: bool,
+        checked: Option<bool>,
         layout: ButtonLayout,
     ) -> Result<Shape, RippleError> {
         let motion = ButtonMotion::sync(
@@ -282,6 +300,7 @@ impl ButtonInteractions {
             shapes,
             levels,
             enabled,
+            checked,
         )?;
         let shape = motion.shape();
         let (resolved, radius) = layout.resolve(&shape)?;
@@ -332,6 +351,34 @@ impl ButtonInteractions {
     }
 
     pub(super) fn observe_size(&self, visual: El) -> El {
+        // Selection or enabled state can change after the last poll. An idle
+        // reversal needs its own mount even if the preceding observer is still
+        // present. Keep the visual and its measured content on stable paths.
+        let visual = if self
+            .0
+            .motion
+            .borrow()
+            .as_ref()
+            .is_some_and(|motion| motion.needs_retarget(self.0.source.is_pressed()))
+        {
+            visual.child(
+                rune::el()
+                    .key(format!(
+                        "material-button-shape-{}",
+                        rune::commit_generation()
+                    ))
+                    .absolute(0.0, 0.0)
+                    .size(0.0, 0.0)
+                    .inert()
+                    .a11y_hidden()
+                    .on_mount_handler(TxHandler::any(|tx| {
+                        tx.live_only();
+                        tx.request_poll();
+                    })),
+            )
+        } else {
+            visual
+        };
         let state = Rc::downgrade(&self.0);
         visual.on_layout_any(move |rect @ [x, y, w, h], tx| {
             let Some(state) = state.upgrade() else {
@@ -398,7 +445,7 @@ impl ButtonInteractions {
             self.0.source.is_pressed(),
             layout.size,
             &mut self.0.elevation_receiver.borrow_mut(),
-            layout.scheme.get(MotionRole::DefaultEffects),
+            layout.scheme.get(layout.shape_role),
             tx,
             |shape| {
                 let (resolved, radius) = layout.resolve(shape)?;
@@ -525,7 +572,11 @@ impl ButtonInteractions {
                     && let Some(state) = up.upgrade()
                     && let Some(pointer) = state.pointer.take()
                 {
-                    state.source.release(pointer.id);
+                    if state.source.release(pointer.id)
+                        && let Some(motion) = state.motion.borrow_mut().as_mut()
+                    {
+                        motion.pointer_released(tx);
+                    }
                     tx.request_poll();
                 }
             })

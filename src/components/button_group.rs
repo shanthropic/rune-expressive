@@ -93,7 +93,8 @@ impl ButtonGroupItem {
         self
     }
 
-    /// Exposes the checked state on the target and selects the connected resting shape.
+    /// Exposes selection on the target. In a connected group, [`ButtonGroupSlot::button`]
+    /// animates the resting shape with the theme's fast spatial motion.
     pub const fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
         self
@@ -108,6 +109,8 @@ pub struct ButtonGroupSlot<'a> {
     pub width_dp: f32,
     /// Connected shape overrides. Standard items and overflow use their own defaults.
     pub shapes: Option<ButtonShapes>,
+    /// Caller-owned selection, or `None` for ordinary actions and overflow.
+    pub checked: Option<bool>,
     pub interactions: &'a ButtonInteractions,
 }
 
@@ -122,7 +125,7 @@ impl ButtonGroupSlot<'_> {
         on_press: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
         button
-            .in_group(self.shapes)
+            .in_group(self.shapes, self.checked)
             .width(self.width_dp)
             .view_with_interactions(cx, self.interactions, on_press)
     }
@@ -216,6 +219,7 @@ impl ButtonGroup {
             index: state.members.len(),
             width_dp: *width_dp,
             shapes: None,
+            checked: None,
             interactions: &indicator_action.interactions,
         };
         Ok(group.child(indicator_action.sized(indicator(cx, slot)?, *width_dp)))
@@ -287,6 +291,7 @@ impl ButtonGroup {
                 shapes: self.connected.then(|| {
                     ButtonGroupDefaults::connected_shapes(index, count, checked.unwrap_or(false))
                 }),
+                checked,
                 interactions: &member.action.interactions,
             };
             let mut action = content(cx, slot)?;
