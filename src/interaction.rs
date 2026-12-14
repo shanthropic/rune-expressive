@@ -19,6 +19,9 @@
 //! implementation, and `MaterialTheme.kt`. These values do not assign component
 //! colors, selected containers, disabled containers, or elevation changes.
 //! Selection is a persistent component state, not an additional state layer.
+//!
+//! [`StretchOverscroll`] adapts the Android platform's edge effect to Rune
+//! scroll viewports independently of the theme's component motion scheme.
 
 use crate::color::{ColorRole, ColorScheme, material_copy_alpha};
 use rune::{Color, Cx, Easing, Provided};
@@ -26,6 +29,9 @@ use std::time::Duration;
 
 mod binding;
 pub use binding::IndicationBinding;
+
+mod overscroll;
+pub use overscroll::StretchOverscroll;
 
 mod press;
 pub use press::{
