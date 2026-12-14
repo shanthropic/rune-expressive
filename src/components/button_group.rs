@@ -11,7 +11,9 @@
 //! row and its logical corners together in RTL. Provide [`LayoutDirection`]
 //! for the row and the button indications' physical clips to agree.
 
-use std::{cell::RefCell, time::Duration};
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use rune::{Cx, Direction, El, Spring, Tx, row};
 
@@ -207,20 +209,16 @@ impl ButtonGroup {
     ) -> Result<El, RippleError> {
         let group = self.build(cx, items, Some((max_width_dp, indicator_width_dp)), content)?;
         let state = self.state.borrow();
-        let Some((interactions, width_dp)) = &state.overflow else {
+        let Some((indicator_action, width_dp)) = &state.overflow else {
             return Ok(group);
         };
         let slot = ButtonGroupSlot {
             index: state.members.len(),
             width_dp: *width_dp,
             shapes: None,
-            interactions,
+            interactions: &indicator_action.interactions,
         };
-        Ok(group.child(sized(
-            indicator(cx, slot)?,
-            *width_dp,
-            "button-group-overflow",
-        )))
+        Ok(group.child(indicator_action.sized(indicator(cx, slot)?, *width_dp)))
     }
 
     /// Number of actions shown by the latest build, excluding overflow.
@@ -234,7 +232,7 @@ impl ButtonGroup {
             .borrow()
             .members
             .get(index)
-            .map(|m| m.interactions.clone())
+            .map(|m| m.action.interactions.clone())
     }
 
     fn build<S: 'static>(
@@ -262,13 +260,14 @@ impl ButtonGroup {
             member.size = size;
             if reduced || count < 2 || self.expanded_ratio == 0.0 {
                 member.receiver.poll();
-                member.motion = WidthMotion::rest(member.interactions.press_source().is_pressed());
+                member.motion =
+                    WidthMotion::rest(member.action.interactions.press_source().is_pressed());
             }
         }
         state.layout(self.expanded_ratio);
         match overflow {
             Some(width) => state.overflow.get_or_insert_default().1 = width,
-            None => state.clear_overflow(),
+            None => state.overflow = None,
         }
         drop(state);
         let state = self.state.borrow();
@@ -288,17 +287,13 @@ impl ButtonGroup {
                 shapes: self.connected.then(|| {
                     ButtonGroupDefaults::connected_shapes(index, count, checked.unwrap_or(false))
                 }),
-                interactions: &member.interactions,
+                interactions: &member.action.interactions,
             };
             let mut action = content(cx, slot)?;
             if let Some(checked) = checked {
                 action = action.checked(checked);
             }
-            group = group.child(sized(
-                action,
-                width_dp,
-                format!("button-group-item-{index}"),
-            ));
+            group = group.child(member.action.sized(action, width_dp));
         }
         Ok(group)
     }
@@ -396,10 +391,10 @@ impl ButtonGroup {
             next.push((motion, cursor));
         }
         for member in &state.members {
-            rebuild |= member.interactions.poll_button(tx)?;
+            rebuild |= member.action.interactions.poll_button(tx)?;
         }
         if let Some((indicator, _)) = &state.overflow {
-            rebuild |= indicator.poll_button(tx)?;
+            rebuild |= indicator.interactions.poll_button(tx)?;
         }
         let mut changed = false;
         for (member, (motion, cursor)) in state.members.iter_mut().zip(next) {
@@ -417,38 +412,60 @@ impl ButtonGroup {
     }
 
     /// Cancel presses, detach indications and discard all width trajectories.
+    /// The next build assigns fresh Rune paths to every action, including overflow.
     pub fn clear(&self) {
         let mut state = self.state.borrow_mut();
         state.members.clear();
-        state.clear_overflow();
+        state.overflow = None;
     }
 }
 
-fn sized(action: El, width: f32, key: impl Into<String>) -> El {
-    // Rune dispatches release to the current handler at the down path. Give
-    // overflow its own path even when a caller reuses a key across the two slots.
-    let action = action.w(width).min_w(width).max_w(width);
-    if action.key_ref().is_some() {
-        row().key(key).items_start().child(action)
-    } else {
-        action.key(key)
+// Rune dispatches release to the current handler at the down path. Keep the
+// same path for the lifetime of a slot, even as its width or selection changes,
+// but never give that path to a replacement in this or another group.
+struct RetainedAction {
+    key: String,
+    interactions: ButtonInteractions,
+}
+
+impl Default for RetainedAction {
+    fn default() -> Self {
+        static NEXT_SLOT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_SLOT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .expect("button group slot keys exhausted");
+        Self {
+            key: format!("button-group-slot-{id}"),
+            interactions: ButtonInteractions::new(),
+        }
+    }
+}
+
+impl RetainedAction {
+    fn sized(&self, action: El, width: f32) -> El {
+        let action = action.w(width).min_w(width).max_w(width);
+        if action.key_ref().is_some() {
+            row().key(&self.key).items_start().child(action)
+        } else {
+            action.key(&self.key)
+        }
+    }
+}
+
+impl Drop for RetainedAction {
+    fn drop(&mut self) {
+        self.interactions.clear();
     }
 }
 
 struct State {
     members: Vec<Member>,
-    overflow: Option<(ButtonInteractions, f32)>,
+    overflow: Option<(RetainedAction, f32)>,
     spec: MotionSpec,
     reduced: bool,
 }
 
 impl State {
-    fn clear_overflow(&mut self) {
-        if let Some((indicator, _)) = self.overflow.take() {
-            indicator.clear();
-        }
-    }
-
     // Use integer transfers in logical order, as in ButtonGroupMeasurePolicy.
     // Two simultaneous requests share the same donor's compression budget.
     fn layout(&mut self, ratio: f32) -> bool {
@@ -507,7 +524,7 @@ impl Measurement {
 }
 
 struct Member {
-    interactions: ButtonInteractions,
+    action: RetainedAction,
     receiver: PressInteractionReceiver,
     motion: WidthMotion,
     size: Measurement,
@@ -516,20 +533,14 @@ struct Member {
 
 impl Member {
     fn new() -> Self {
-        let interactions = ButtonInteractions::new();
+        let action = RetainedAction::default();
         Self {
-            receiver: interactions.press_source().subscribe(),
-            interactions,
+            receiver: action.interactions.press_source().subscribe(),
+            action,
             motion: WidthMotion::rest(false),
             size: Measurement::default(),
             width: 0,
         }
-    }
-}
-
-impl Drop for Member {
-    fn drop(&mut self) {
-        self.interactions.clear();
     }
 }
 

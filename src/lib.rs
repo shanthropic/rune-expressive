@@ -78,7 +78,9 @@
 //! [`ButtonGroup`] retains its own per-action state. Supply resting widths in
 //! [`ButtonGroupItem`], build each action through [`ButtonGroupSlot::button`],
 //! and call [`ButtonGroup::poll`] once per row. Use [`ButtonGroup::connected`]
-//! for joined shapes. Width changes take space from adjacent buttons.
+//! for joined shapes. Width changes take space from adjacent buttons. Call
+//! [`ButtonGroup::clear`] before replacing or reordering actions so a pending
+//! release cannot activate a different action at the same index.
 
 pub mod color;
 pub mod components;
