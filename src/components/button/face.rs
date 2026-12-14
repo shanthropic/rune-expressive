@@ -3,7 +3,7 @@
 
 //! Rendering shared by text, icon, split and grouped button actions.
 
-use rune::{Color, Cx, El, Live, Spring, el};
+use rune::{Color, Cx, El, Live, ScrollSpec, Spring, el};
 
 use super::{ButtonDefaults, ButtonElevation, ButtonInteractions, ButtonShapes};
 use crate::color::material_copy_alpha;
@@ -91,7 +91,7 @@ impl ButtonFace {
         if let Some(checked) = self.checked {
             target = target.checked(checked);
         }
-        let mut inner = visual.center().motion(Spring::NONE);
+        let inner = visual.center().motion(Spring::NONE);
         let corners = match shape.rune_element_corners(size) {
             Ok(corners) => corners,
             Err(error) if interactions.is_some() => return Err(RippleError::Shape(error)),
@@ -111,35 +111,26 @@ impl ButtonFace {
         } else {
             corners
         };
-        let content = if let Some(optical) = self.optical {
+        let inner = inner.corners(corners).clip_corners(corners);
+        let mut inner = if let Some(optical) = self.optical {
             // Split buttons always use the animated shape's half-height clamp,
             // even at rest and with reduced motion enabled.
             let px = optical
                 .offset_px(&shape, size, scale, self.direction, true)
                 .map_err(RippleError::Shape)?;
             let shift = px as f32 / scale;
-            let wrapper = el().motion(Spring::NONE).shrink().child(content);
+            let wrapper = el().motion(Spring::NONE).shrink().child(content).inert();
             if interactions.is_some() {
-                wrapper.offset(shift, 0.0)
+                inner.child(wrapper.offset(shift, 0.0))
             } else {
                 let offset = Live::new([shift, 0.0]);
-                let wrapper = wrapper.live_offset(&offset);
-                inner = inner.on_layout_any(move |[_, _, w, h], tx| {
-                    let scale = tx.scale();
-                    if let Ok(px) = optical.offset_px(&shape, [w, h], scale, self.direction, true) {
-                        offset.set([px as f32 / scale, 0.0]);
-                    }
-                    tx.live_only();
-                });
-                wrapper
+                inner
+                    .child(wrapper.live_offset(&offset))
+                    .child(optical_probe(offset, optical, shape, scale))
             }
         } else {
-            content
+            inner.child(content.inert())
         };
-        inner = inner
-            .corners(corners)
-            .clip_corners(corners)
-            .child(content.inert());
         let mut outer = el()
             .motion(Spring::NONE)
             .center()
@@ -217,6 +208,34 @@ impl ButtonFace {
             Ok(target.child(outer))
         }
     }
+}
+
+// Rune's on_layout_any skips a rebuilt handler at unchanged bounds. A viewport
+// reports its size to each new handler and on resize before paint, in time for
+// live_offset. Keep it empty, out of flow and separate from the content so it
+// measures the stretched face without affecting wrapping, scrolling or input.
+fn optical_probe(
+    offset: Live<[f32; 2]>,
+    optical: OpticalCentering,
+    shape: Shape,
+    scale: f32,
+) -> El {
+    let edge = Some(0.0);
+    el().pin(edge, edge, edge, edge)
+        .inert()
+        .a11y_hidden()
+        .no_scroll_anchor()
+        .scroll(ScrollSpec::default())
+        .on_scroll_offset(move |at| {
+            let direction = if at.direction.is_rtl() {
+                LayoutDirection::Rtl
+            } else {
+                LayoutDirection::Ltr
+            };
+            if let Ok(px) = optical.offset_px(&shape, at.viewport, scale, direction, true) {
+                offset.set([px as f32 / scale, 0.0]);
+            }
+        })
 }
 
 /// Full/capsule corners are intentionally passed larger than the estimated
