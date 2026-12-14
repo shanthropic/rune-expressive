@@ -366,10 +366,12 @@ impl ButtonGroup {
     /// Poll once for the entire row, including all button indications. True
     /// requests a rebuild for changed button geometry or a new pixel width.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
-        let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| RippleError::InvalidTime)?;
         let mut state = self.state.borrow_mut();
+        if !tx.window_visible() {
+            return state.poll_buttons(tx);
+        }
+        let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| RippleError::InvalidTime)?;
         let animate = state.members.len() > 1 && self.expanded_ratio > 0.0 && !state.reduced;
-        let mut rebuild = false;
         // Stage all tracks before advancing any cursor. A failed sample can
         // retry the same batch without one neighbor moving ahead of another.
         let mut next = Vec::with_capacity(state.members.len());
@@ -395,12 +397,7 @@ impl ButtonGroup {
             };
             next.push((motion, cursor));
         }
-        for member in &state.members {
-            rebuild |= member.action.interactions.poll_button(tx)?;
-        }
-        if let Some((indicator, _)) = &state.overflow {
-            rebuild |= indicator.interactions.poll_button(tx)?;
-        }
+        let mut rebuild = state.poll_buttons(tx)?;
         let mut changed = false;
         for (member, (motion, cursor)) in state.members.iter_mut().zip(next) {
             changed |= motion.progress != member.motion.progress;
@@ -471,6 +468,17 @@ struct State {
 }
 
 impl State {
+    fn poll_buttons(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        let mut rebuild = false;
+        for member in &self.members {
+            rebuild |= member.action.interactions.poll_button(tx)?;
+        }
+        if let Some((indicator, _)) = &self.overflow {
+            rebuild |= indicator.interactions.poll_button(tx)?;
+        }
+        Ok(rebuild)
+    }
+
     // Use integer transfers in logical order, as in ButtonGroupMeasurePolicy.
     // Two simultaneous requests share the same donor's compression budget.
     fn layout(&mut self, ratio: f32) -> bool {

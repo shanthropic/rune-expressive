@@ -229,9 +229,14 @@ impl IndicationBinding {
 
     /// Use when an earlier Rune handler consumes key-up or focus loss.
     pub fn cancel_keyboard(&self, tx: &mut Tx) {
+        self.cancel_held_keys();
+        tx.request_poll();
+    }
+
+    // A hidden button has no drawing clock and must not rearm poll.
+    pub(crate) fn cancel_held_keys(&self) {
         if let Some(attachment) = self.0.borrow().as_ref() {
             attachment.input.cancel_keys();
-            tx.request_poll();
         }
     }
 

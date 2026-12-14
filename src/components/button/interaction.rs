@@ -34,6 +34,7 @@ use motion::ButtonMotion;
 /// the adapter checks its last presented press state every 50 ms. A long touch,
 /// scroll handoff or release outside can take an extra interval and a frame to
 /// reach the indication. Rune's element inspection visits the whole window.
+/// Hidden windows suspend polling until Rune reports them visible again.
 #[derive(Clone)]
 pub struct ButtonInteractions(Rc<State>);
 
@@ -171,6 +172,16 @@ impl State {
         if self.end_capture() {
             tx.request_poll();
         }
+    }
+
+    fn suspended(&self, tx: &Tx) -> bool {
+        if tx.window_visible() {
+            return false;
+        }
+        // Rune freezes Tx::t while hidden and wakes poll on visibility changes.
+        self.end_capture();
+        self.indication.cancel_held_keys();
+        true
     }
 
     fn detach(&self) {
@@ -470,12 +481,18 @@ impl ButtonInteractions {
     /// Drains the indication receiver and publishes one live frame. The result
     /// reports publication only. Rune redraws live layers directly.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        if self.0.suspended(tx) {
+            return Ok(false);
+        }
         self.0.check_capture(tx);
         self.0.indication.poll(tx)
     }
 
     /// Polls shape and elevation. A true result requests a geometry rebuild.
     pub fn poll_button_motion(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        if self.0.suspended(tx) {
+            return Ok(false);
+        }
         self.0.check_capture(tx);
         let mut motion = self.0.motion.borrow_mut();
         let Some(motion) = motion.as_mut() else {
@@ -509,7 +526,9 @@ impl ButtonInteractions {
     /// Polls all button motion, returning only whether the view must rebuild.
     pub fn poll_button(&self, tx: &mut Tx) -> Result<bool, RippleError> {
         let rebuild = self.poll_button_motion(tx)?;
-        self.0.indication.poll(tx)?;
+        if tx.window_visible() {
+            self.0.indication.poll(tx)?;
+        }
         Ok(rebuild)
     }
 
@@ -533,6 +552,9 @@ impl ButtonInteractions {
 
     /// Publishes a live animation frame without draining queued input.
     pub fn poll_animation(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        if self.0.suspended(tx) {
+            return Ok(false);
+        }
         self.0
             .indication
             .ripple()
