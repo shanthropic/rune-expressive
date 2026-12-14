@@ -4,6 +4,7 @@
 
 - Keep all changes within the `rune-expressive` crate. Dependencies and upstream reference material are read-only.
 - Implement Material behavior in `src/` through the public API of the framework version pinned in `Cargo.toml`. Document any limitations in the affected adapter.
+- Default to production-code-only implementation. Do not create, write, or modify tests, fixtures, snapshots, or benchmarks unless the user explicitly asks for test work. Existing tests may be run for verification, but their source files remain untouched without that request.
 - `src/lib.rs` is the library entry point. Keep module declarations and re-exports sorted, one per line. Follow the Material versions in the crate and module headers and preserve attribution.
 - Keep Rune's Git dependency (`default-features = false`) and all nine `[patch.crates-io]` entries on the same revision. Unused platform patch notices are expected. Consumers need the same Rune source and revision for type identity and must repeat patches at their workspace root.
 
