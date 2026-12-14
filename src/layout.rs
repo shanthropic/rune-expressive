@@ -16,12 +16,12 @@
 //! commit `eb1a68925b0b9759246783c594a7533e600dbc8c`.
 //!
 //! Measurement values follow `MeasurementTokens.kt` (41.1.19). The measured
-//! minimum-size adapter follows `InteractiveComponentSize.kt`.
+//! minimum-size adapter follows `InteractiveComponentSize.kt` and `Placeable.kt`.
 //!
 //! Rune's flex layout does not expose Compose's measure-policy or custom
-//! alignment-line APIs. The measured-child adapter below places explicit pixel
-//! geometry; it does not implement Compose's parent constraint coercion. Use
-//! Rune's native min/max sizing and alignment for ordinary flex layout.
+//! alignment-line APIs. Use [`InteractiveComponentLayoutState`] for manual
+//! placement with known parent constraints, or Rune's native min/max sizing
+//! and alignment for ordinary flex layout.
 
 use rune::{Cx, El};
 
@@ -85,7 +85,8 @@ impl MinimumInteractiveComponentSize {
     ///
     /// Returns `None` for negative child sizes, invalid density, or an
     /// unrepresentable minimum pixel size. Disabled enforcement returns no active
-    /// lines; this stateless helper does not retain Compose's alignment-line cache.
+    /// lines. [`InteractiveComponentLayoutState`] retains Compose's alignment-line
+    /// cache across measurements and applies parent constraints.
     pub fn layout_px(
         self,
         width_px: i32,
@@ -185,6 +186,85 @@ pub struct InteractiveComponentLayout {
     /// Alignment line from the reserved left edge to the original visual left.
     pub left_alignment_line_px: Option<i32>,
     /// Alignment line from the reserved top edge to the original visual top.
+    pub top_alignment_line_px: Option<i32>,
+}
+
+/// Retain one instance per measured component to preserve its alignment lines.
+/// Only attached measurements with a positive minimum refresh the cache. Until
+/// the first such measurement, both lines are absent.
+#[derive(Debug, Default)]
+pub struct InteractiveComponentLayoutState {
+    alignment_lines_px: Option<(i32, i32)>,
+}
+
+impl InteractiveComponentLayoutState {
+    /// Measures a reservation around an already measured child. Sizes and parent
+    /// bounds are `(width, height)` in pixels. Use `i32::MAX` for an unbounded axis.
+    /// The caller supplies attachment state and places the visual manually.
+    ///
+    /// Detached or disabled components reserve only the child size and reuse any
+    /// cached lines with the current placement correction. Invalid or inverted
+    /// bounds and invalid [`MinimumInteractiveComponentSize::layout_px`] inputs
+    /// return `None` without changing the cache.
+    pub fn measure_px(
+        &mut self,
+        minimum: MinimumInteractiveComponentSize,
+        child_size_px: (i32, i32),
+        density: f32,
+        parent_min_px: (i32, i32),
+        parent_max_px: (i32, i32),
+        is_attached: bool,
+    ) -> Option<InteractiveComponentPlacement> {
+        let (min_w, min_h) = parent_min_px;
+        let (max_w, max_h) = parent_max_px;
+        if min_w < 0 || min_h < 0 || max_w < min_w || max_h < min_h {
+            return None;
+        }
+        let minimum = if is_attached {
+            minimum
+        } else {
+            MinimumInteractiveComponentSize::DISABLED
+        };
+        let InteractiveComponentLayout {
+            size_px: (width, height),
+            visual_offset_px: (x, y),
+            left_alignment_line_px,
+            top_alignment_line_px,
+        } = minimum.layout_px(child_size_px.0, child_size_px.1, density)?;
+        let parent_width = width.clamp(min_w, max_w);
+        let parent_height = height.clamp(min_h, max_h);
+        // Placeable.apparentToRealOffset truncates toward zero, even for negative odd gaps.
+        let dx = (parent_width - width) / 2;
+        let dy = (parent_height - height) / 2;
+        if let Some(lines) = left_alignment_line_px.zip(top_alignment_line_px) {
+            self.alignment_lines_px = Some(lines);
+        }
+        Some(InteractiveComponentPlacement {
+            reserved_size_px: (width, height),
+            parent_size_px: (parent_width, parent_height),
+            placement_correction_px: (dx, dy),
+            visual_offset_px: (x + dx, y + dy),
+            left_alignment_line_px: self.alignment_lines_px.map(|(left, _)| left + dx),
+            top_alignment_line_px: self.alignment_lines_px.map(|(_, top)| top + dy),
+        })
+    }
+}
+
+/// Physical pixel geometry for manual placement. The visual and alignment lines
+/// already include the correction from the parent-visible origin, including in RTL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InteractiveComponentPlacement {
+    /// Actual reservation before applying parent bounds.
+    pub reserved_size_px: (i32, i32),
+    /// Size reported to the parent after clamping each axis.
+    pub parent_size_px: (i32, i32),
+    /// Origin of the actual reservation inside the parent-visible box. May be negative.
+    pub placement_correction_px: (i32, i32),
+    /// Physical position of the child's top-left corner in the parent-visible box.
+    pub visual_offset_px: (i32, i32),
+    /// Cached left line adjusted for the current horizontal correction.
+    pub left_alignment_line_px: Option<i32>,
+    /// Cached top line adjusted for the current vertical correction.
     pub top_alignment_line_px: Option<i32>,
 }
 
