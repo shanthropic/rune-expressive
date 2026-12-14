@@ -1,0 +1,583 @@
+// Copyright 2024, 2025, 2026 The Android Open Source Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Material 3 Expressive `ButtonGroup` and `animateWidth` from AndroidX
+//! 1.6.0-alpha03, token version 41.1.19.
+//!
+//! Retain one [`ButtonGroup`] per row and call [`ButtonGroup::poll`] in the app
+//! poll hook. Rune exposes final layout through `Cx::layout_size` but has no
+//! Compose intrinsic measurement pass for arbitrary children. Supply resting
+//! widths in logical dp, independent of the animated sizes. Rune mirrors the
+//! row and its logical corners together in RTL. Provide [`LayoutDirection`]
+//! for the row and the button indications' physical clips to agree.
+
+use std::{cell::RefCell, time::Duration};
+
+use rune::{Cx, Direction, El, Spring, Tx, row};
+
+use super::button::{Button, ButtonInteractions, ButtonShapes};
+use crate::interaction::{
+    PressInteraction, PressInteractionReceiver, RippleError, RippleInteraction,
+};
+use crate::layout::{
+    MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP, MeasurementToken, MinimumInteractiveComponentSize,
+};
+use crate::motion::{MotionRole, MotionScheme, MotionSpec, ScalarMotion};
+use crate::shape::{CornerBasedShape, CornerSize, CornerTreatment, LayoutDirection, Shape};
+use crate::theme::ThemeValues;
+
+/// Defaults for standard and connected groups.
+pub struct ButtonGroupDefaults;
+
+impl ButtonGroupDefaults {
+    pub const EXPANDED_RATIO: f32 = 0.15;
+    pub const SPACE_BETWEEN_DP: f32 = MeasurementToken::Space150.dp();
+    pub const CONNECTED_SPACE_BETWEEN_DP: f32 = MeasurementToken::Space25.dp();
+    /// End padding of `ButtonDefaults.ContentPadding` used by `animateWidth`.
+    pub const COMPRESSION_LIMIT_DP: f32 = MeasurementToken::Space300.dp();
+
+    /// Full outer ends, small inner corners and extra-small pressed inner corners.
+    /// A single visible item has two outer ends. Checked items rest fully rounded.
+    pub fn connected_shapes(index: usize, count: usize, checked: bool) -> ButtonShapes {
+        let shape = |inner: CornerSize| {
+            let start = if index == 0 {
+                CornerSize::FULL
+            } else {
+                inner.clone()
+            };
+            let end = if index == count.saturating_sub(1) {
+                CornerSize::FULL
+            } else {
+                inner
+            };
+            Shape::CornerBased(CornerBasedShape {
+                corners: [start.clone(), end.clone(), end, start],
+                treatment: CornerTreatment::Rounded,
+            })
+        };
+        ButtonShapes {
+            shape: if checked {
+                Shape::CornerBased(CornerBasedShape::FULL)
+            } else {
+                shape(CornerSize::SMALL)
+            },
+            pressed_shape: shape(CornerSize::EXTRA_SMALL),
+        }
+    }
+}
+
+/// A member's resting measurement and the amount it can give to its neighbors.
+/// Rune uses the outer box for hit testing. Reserve the scoped interactive
+/// minimum (at least 48 dp) even when two neighbors compress the same button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ButtonGroupItem {
+    pub width_dp: f32,
+    pub compression_limit_dp: f32,
+    /// Caller-owned selection. Leave unset for an ordinary action.
+    pub checked: Option<bool>,
+}
+
+impl ButtonGroupItem {
+    pub const fn new(width_dp: f32) -> Self {
+        Self {
+            width_dp,
+            compression_limit_dp: ButtonGroupDefaults::COMPRESSION_LIMIT_DP,
+            checked: None,
+        }
+    }
+
+    pub const fn compression_limit(mut self, dp: f32) -> Self {
+        self.compression_limit_dp = dp;
+        self
+    }
+
+    /// Exposes the checked state on the target and selects the connected resting shape.
+    pub const fn checked(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+        self
+    }
+}
+
+/// Placement and shared press source for one visible action.
+pub struct ButtonGroupSlot<'a> {
+    /// Logical item index, or the first hidden index for the overflow indicator.
+    pub index: usize,
+    /// Current pixel-rounded width, including content padding, in logical dp.
+    pub width_dp: f32,
+    /// Connected shape overrides. Standard items and overflow use their own defaults.
+    pub shapes: Option<ButtonShapes>,
+    pub interactions: &'a ButtonInteractions,
+}
+
+impl ButtonGroupSlot<'_> {
+    /// Applies the group's width and shapes to both the button and its indication.
+    pub fn button<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        mut button: Button,
+        on_press: impl Fn(&mut S) + 'static,
+    ) -> Result<El, RippleError> {
+        if let Some(shapes) = self.shapes {
+            button = button.shapes(shapes);
+        }
+        button
+            .width(self.width_dp)
+            .view_with_interactions(cx, self.interactions, on_press)
+    }
+}
+
+/// Retained horizontal button group. Members keep their identity by logical index.
+/// Call [`Self::clear`] when replacing or reordering the actions or removing the row.
+///
+/// ```text
+/// // Keep `group = ButtonGroup::connected()` in app state.
+/// let items = [ButtonGroupItem::new(96.0); 3];
+/// group.view(cx, &items, |cx, slot| {
+///     let i = slot.index;
+///     slot.button(cx, Button::filled(labels[i]), move |state| state.choose(i))
+/// })
+/// ```
+pub struct ButtonGroup {
+    connected: bool,
+    pub expanded_ratio: f32,
+    pub spacing_dp: f32,
+    state: RefCell<State>,
+}
+
+impl Default for ButtonGroup {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ButtonGroup {
+    /// Standard group with 12 dp gaps and 15% expansion.
+    pub fn new() -> Self {
+        Self {
+            connected: false,
+            expanded_ratio: ButtonGroupDefaults::EXPANDED_RATIO,
+            spacing_dp: ButtonGroupDefaults::SPACE_BETWEEN_DP,
+            state: RefCell::new(State {
+                members: Vec::new(),
+                overflow: None,
+                spec: MotionScheme::default().fast_spatial,
+                reduced: false,
+            }),
+        }
+    }
+
+    /// Connected group with 2 dp gaps and positional shape overrides.
+    pub fn connected() -> Self {
+        Self {
+            connected: true,
+            spacing_dp: ButtonGroupDefaults::CONNECTED_SPACE_BETWEEN_DP,
+            ..Self::new()
+        }
+    }
+
+    /// Nonnegative expansion fraction. Zero disables width motion.
+    pub fn expanded_ratio(mut self, ratio: f32) -> Self {
+        self.expanded_ratio = ratio;
+        self
+    }
+
+    /// Builds every member. For custom actions bind `slot.interactions` and
+    /// size the inner visual to `slot.width_dp`. The group sizes the outer box.
+    pub fn view<S: 'static>(
+        &self,
+        cx: &mut Cx<S>,
+        items: &[ButtonGroupItem],
+        content: impl FnMut(&mut Cx<S>, ButtonGroupSlot<'_>) -> Result<El, RippleError>,
+    ) -> Result<El, RippleError> {
+        self.build(cx, items, None, content)
+    }
+
+    /// Fits a prefix at rest and reserves the indicator and its gap only when
+    /// needed. `items[slot.index..]` is the hidden range for the caller's
+    /// overflow presentation. The indicator never donates width. If even the
+    /// indicator cannot fit, it gets the whole available width, or no slot at zero.
+    pub fn view_with_overflow<S: 'static>(
+        &self,
+        cx: &mut Cx<S>,
+        items: &[ButtonGroupItem],
+        max_width_dp: f32,
+        indicator_width_dp: f32,
+        content: impl FnMut(&mut Cx<S>, ButtonGroupSlot<'_>) -> Result<El, RippleError>,
+        indicator: impl FnOnce(&mut Cx<S>, ButtonGroupSlot<'_>) -> Result<El, RippleError>,
+    ) -> Result<El, RippleError> {
+        let group = self.build(cx, items, Some((max_width_dp, indicator_width_dp)), content)?;
+        let state = self.state.borrow();
+        let Some((interactions, width_dp)) = &state.overflow else {
+            return Ok(group);
+        };
+        let slot = ButtonGroupSlot {
+            index: state.members.len(),
+            width_dp: *width_dp,
+            shapes: None,
+            interactions,
+        };
+        Ok(group.child(sized(
+            indicator(cx, slot)?,
+            *width_dp,
+            "button-group-overflow",
+        )))
+    }
+
+    /// Number of actions shown by the latest build, excluding overflow.
+    pub fn visible_item_count(&self) -> usize {
+        self.state.borrow().members.len()
+    }
+
+    /// Access a visible action's shared source for host-owned press cancellation.
+    pub fn interactions(&self, index: usize) -> Option<ButtonInteractions> {
+        self.state
+            .borrow()
+            .members
+            .get(index)
+            .map(|m| m.interactions.clone())
+    }
+
+    fn build<S: 'static>(
+        &self,
+        cx: &mut Cx<S>,
+        items: &[ButtonGroupItem],
+        bounds: Option<(f32, f32)>,
+        mut content: impl FnMut(&mut Cx<S>, ButtonGroupSlot<'_>) -> Result<El, RippleError>,
+    ) -> Result<El, RippleError> {
+        if !self.expanded_ratio.is_finite() || self.expanded_ratio < 0.0 {
+            return Err(RippleError::InvalidSize);
+        }
+        let scale = cx.env().scale;
+        let minimum = MinimumInteractiveComponentSize::current(cx)
+            .dp()
+            .max(MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP);
+        let (sizes, gap, overflow) = self.measure(items, bounds, minimum, scale)?;
+        let count = sizes.len();
+        let mut state = self.state.borrow_mut();
+        state.spec = ThemeValues::current(cx).motion(MotionRole::FastSpatial);
+        let reduced = cx.is_reduced_motion();
+        state.reduced = reduced;
+        state.members.resize_with(count, Member::new);
+        for (member, size) in state.members.iter_mut().zip(sizes) {
+            member.size = size;
+            if reduced || count < 2 || self.expanded_ratio == 0.0 {
+                member.receiver.poll();
+                member.motion = WidthMotion::rest(member.interactions.press_source().is_pressed());
+            }
+        }
+        state.layout(self.expanded_ratio);
+        match overflow {
+            Some(width) => state.overflow.get_or_insert_default().1 = width,
+            None => state.clear_overflow(),
+        }
+        drop(state);
+        let state = self.state.borrow();
+        let mut group = row().gap(gap).items_start().motion(Spring::NONE);
+        if let Some(direction) = cx.provided::<LayoutDirection>() {
+            group = group.dir(match *direction {
+                LayoutDirection::Ltr => Direction::Ltr,
+                LayoutDirection::Rtl => Direction::Rtl,
+            });
+        }
+        for (index, member) in state.members.iter().enumerate() {
+            let width_dp = member.width as f32 / scale;
+            let checked = items[index].checked;
+            let slot = ButtonGroupSlot {
+                index,
+                width_dp,
+                shapes: self.connected.then(|| {
+                    ButtonGroupDefaults::connected_shapes(index, count, checked.unwrap_or(false))
+                }),
+                interactions: &member.interactions,
+            };
+            let mut action = content(cx, slot)?;
+            if let Some(checked) = checked {
+                action = action.checked(checked);
+            }
+            group = group.child(sized(
+                action,
+                width_dp,
+                format!("button-group-item-{index}"),
+            ));
+        }
+        Ok(group)
+    }
+
+    fn measure(
+        &self,
+        items: &[ButtonGroupItem],
+        bounds: Option<(f32, f32)>,
+        minimum: f32,
+        scale: f32,
+    ) -> Result<(Vec<Measurement>, f32, Option<f32>), RippleError> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(RippleError::InvalidScale);
+        }
+        let px = |dp: f32| {
+            let value = dp * scale;
+            if dp >= 0.0 && value < i32::MAX as f32 {
+                Ok(value.round() as i32)
+            } else {
+                Err(RippleError::InvalidSize)
+            }
+        };
+        let gap = px(self.spacing_dp)?;
+        let minimum = px(minimum)?.max(1);
+        let mut sizes = Vec::with_capacity(items.len());
+        for item in items {
+            let width = px(item.width_dp)?.max(minimum);
+            let limit = item.compression_limit_dp * scale;
+            if !limit.is_finite() || item.compression_limit_dp < 0.0 {
+                return Err(RippleError::InvalidSize);
+            }
+            sizes.push(Measurement {
+                width,
+                limit,
+                floor: (width - limit.round() as i32).max(minimum),
+            });
+        }
+        let desired = sizes.iter().map(|s| i64::from(s.width)).sum::<i64>()
+            + i64::from(gap) * sizes.len().saturating_sub(1) as i64;
+        let mut overflow = None;
+        let mut total = desired;
+        if let Some((max, indicator)) = bounds {
+            let max = px(max)?;
+            let indicator = px(indicator)?.max(minimum).min(max);
+            if desired > i64::from(max) {
+                total = i64::from(max);
+                let mut remaining = i64::from(max - indicator);
+                let count = sizes
+                    .iter()
+                    .take_while(|s| {
+                        remaining -= i64::from(s.width) + i64::from(gap);
+                        remaining >= 0
+                    })
+                    .count();
+                sizes.truncate(count);
+                overflow = (indicator > 0).then_some(indicator as f32 / scale);
+            }
+        }
+        if total > i64::from(i32::MAX) || !(total as f32 / scale).is_finite() {
+            return Err(RippleError::InvalidSize);
+        }
+        Ok((sizes, gap as f32 / scale, overflow))
+    }
+
+    /// Poll once for the entire row, including all button indications. True
+    /// requests a rebuild for changed button geometry or a new pixel width.
+    pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| RippleError::InvalidTime)?;
+        let mut state = self.state.borrow_mut();
+        let animate = state.members.len() > 1 && self.expanded_ratio > 0.0 && !state.reduced;
+        let mut rebuild = false;
+        // Stage all tracks before advancing any cursor. A failed sample can
+        // retry the same batch without one neighbor moving ahead of another.
+        let mut next = Vec::with_capacity(state.members.len());
+        for member in &state.members {
+            let (batch, cursor) = member.receiver.peek();
+            let is_start = |event: &RippleInteraction| {
+                matches!(
+                    event,
+                    RippleInteraction::Press(PressInteraction::Pressed { .. })
+                )
+            };
+            // The snapshot includes all contacts, even after queue overflow.
+            let pressed = batch.active.iter().any(is_start);
+            let motion = if animate {
+                member.motion.advance(
+                    pressed,
+                    batch.events.iter().any(is_start),
+                    state.spec,
+                    now,
+                )?
+            } else {
+                WidthMotion::rest(pressed)
+            };
+            next.push((motion, cursor));
+        }
+        for member in &state.members {
+            rebuild |= member.interactions.poll_button(tx)?;
+        }
+        if let Some((indicator, _)) = &state.overflow {
+            rebuild |= indicator.poll_button(tx)?;
+        }
+        let mut changed = false;
+        for (member, (motion, cursor)) in state.members.iter_mut().zip(next) {
+            changed |= motion.progress != member.motion.progress;
+            member.motion = motion;
+            member.receiver.commit(cursor);
+            if motion.track.running(now) {
+                tx.wake_after(Duration::ZERO);
+            }
+        }
+        if changed {
+            rebuild |= state.layout(self.expanded_ratio);
+        }
+        Ok(rebuild)
+    }
+
+    /// Cancel presses, detach indications and discard all width trajectories.
+    pub fn clear(&self) {
+        let mut state = self.state.borrow_mut();
+        state.members.clear();
+        state.clear_overflow();
+    }
+}
+
+fn sized(action: El, width: f32, key: impl Into<String>) -> El {
+    // Rune dispatches release to the current handler at the down path. Give
+    // overflow its own path even when a caller reuses a key across the two slots.
+    let action = action.w(width).min_w(width).max_w(width);
+    if action.key_ref().is_some() {
+        row().key(key).items_start().child(action)
+    } else {
+        action.key(key)
+    }
+}
+
+struct State {
+    members: Vec<Member>,
+    overflow: Option<(ButtonInteractions, f32)>,
+    spec: MotionSpec,
+    reduced: bool,
+}
+
+impl State {
+    fn clear_overflow(&mut self) {
+        if let Some((indicator, _)) = self.overflow.take() {
+            indicator.clear();
+        }
+    }
+
+    // Use integer transfers in logical order, as in ButtonGroupMeasurePolicy.
+    // Two simultaneous requests share the same donor's compression budget.
+    fn layout(&mut self, ratio: f32) -> bool {
+        let members = &mut self.members;
+        let mut widths: Vec<_> = members.iter().map(|m| m.size.width).collect();
+        if members.len() > 1 && ratio > 0.0 {
+            for (i, member) in members.iter().enumerate() {
+                let progress = member.motion.progress;
+                if progress == 0.0 {
+                    continue;
+                }
+                let first = i.saturating_sub(1);
+                let last = (i + 1).min(members.len() - 1);
+                let neighbors = (last - first) as i32;
+                let mut share = ratio * widths[i] as f32 / neighbors as f32;
+                for j in [first, last] {
+                    if j != i {
+                        share = share.min(members[j].size.limit);
+                    }
+                }
+                // Kotlin roundToInt rounds negative half pixels toward +infinity.
+                let request = (f64::from(progress * share) + 0.5).floor() as i32;
+                // On a negative rebound this member donates to its neighbors.
+                // Split its remaining budget equally before transferring pixels.
+                let rebound = member.size.available(widths[i]) / neighbors;
+                for j in [first, last] {
+                    if j == i {
+                        continue;
+                    }
+                    let growth = request.clamp(-rebound, members[j].size.available(widths[j]));
+                    widths[j] -= growth;
+                    widths[i] += growth;
+                }
+            }
+        }
+        let mut changed = false;
+        for (member, width) in members.iter_mut().zip(widths) {
+            changed |= member.width != width;
+            member.width = width;
+        }
+        changed
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Measurement {
+    width: i32,
+    limit: f32,
+    floor: i32,
+}
+
+impl Measurement {
+    fn available(self, width: i32) -> i32 {
+        (width - self.floor).min(self.limit.round() as i32)
+    }
+}
+
+struct Member {
+    interactions: ButtonInteractions,
+    receiver: PressInteractionReceiver,
+    motion: WidthMotion,
+    size: Measurement,
+    width: i32,
+}
+
+impl Member {
+    fn new() -> Self {
+        let interactions = ButtonInteractions::new();
+        Self {
+            receiver: interactions.press_source().subscribe(),
+            interactions,
+            motion: WidthMotion::rest(false),
+            size: Measurement::default(),
+            width: 0,
+        }
+    }
+}
+
+impl Drop for Member {
+    fn drop(&mut self) {
+        self.interactions.clear();
+    }
+}
+
+#[derive(Clone, Copy)]
+struct WidthMotion {
+    track: ScalarMotion,
+    progress: f32,
+    release: Option<Duration>,
+}
+
+impl WidthMotion {
+    fn rest(pressed: bool) -> Self {
+        let progress = if pressed { 1.0 } else { 0.0 };
+        Self {
+            track: ScalarMotion::Rest(progress),
+            progress,
+            release: None,
+        }
+    }
+
+    fn advance(
+        mut self,
+        pressed: bool,
+        started: bool,
+        spec: MotionSpec,
+        now: Duration,
+    ) -> Result<Self, RippleError> {
+        if pressed || started {
+            self.release = None;
+            if self.track.target() != 1.0 {
+                self.track = self.track.retarget(1.0, spec, now, false)?;
+            }
+        }
+        // A press and its terminal can arrive in the same poll. Finish the
+        // first 75% of expansion before reversing, with AndroidX's 1 s bound.
+        if !pressed && self.track.target() == 1.0 {
+            let released = *self.release.get_or_insert(now);
+            if self.track.sample(now)?.0 > 0.75
+                || now.saturating_sub(released) >= Duration::from_secs(1)
+            {
+                self.track = self.track.retarget(0.0, spec, now, false)?;
+                self.release = None;
+            }
+        }
+        self.progress = self.track.sample(now)?.0;
+        if !self.track.running(now) {
+            self.track = ScalarMotion::Rest(self.track.target());
+        }
+        Ok(self)
+    }
+}
