@@ -9,7 +9,8 @@
 //! Retain scope state at each subtree boundary so unchanged providers preserve Rune
 //! memo reuse. Shape paint, child clipping, and shadows have separate renderer
 //! contracts; see [`shape`] before applying a custom outline to a container.
-//! [`components`] provides themed text, surfaces, and the five button emphasis variants.
+//! [`components`] provides themed text, surfaces, buttons, icon buttons,
+//! split buttons and button groups.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
@@ -53,6 +54,31 @@
 //! `El::on_layout_tx` for its measured bounds. Append the overlay after content,
 //! bind input on the outer target and poll for live updates. Send pointer starts
 //! and terminals from the gesture owner to its [`PressInteractionSource`].
+//!
+//! # Button actions
+//!
+//! [`Button`] and [`IconButton`] manage their own indication when built with
+//! `view_with_interactions`. Keep one [`ButtonInteractions`] per action in
+//! application state. Call [`ButtonInteractions::poll_all`] from the poll hook
+//! and use its return value to request a rebuild. The button measures its
+//! inner visual independently of the outer hit target. Call
+//! [`ButtonInteractions::clear`] when removing a retained action.
+//!
+//! ```text
+//! Button::filled_tonal("Save")
+//!     .size(ButtonSize::Medium)
+//!     .view_with_interactions(cx, &state.save, |s| s.save_document())?
+//! ```
+//!
+//! Icon builders receive a tint and a logical size. For right-to-left layouts,
+//! see the direction contract in [`components::button`].
+//!
+//! Give [`SplitButtonLayout::view_with_interactions`] two independent
+//! interaction values. The layout reserves the minimum size for the pair.
+//! [`ButtonGroup`] retains its own per-action state. Supply resting widths in
+//! [`ButtonGroupItem`], build each action through [`ButtonGroupSlot::button`],
+//! and call [`ButtonGroup::poll`] once per row. Use [`ButtonGroup::connected`]
+//! for joined shapes. Width changes take space from adjacent buttons.
 
 pub mod color;
 pub mod components;
