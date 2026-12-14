@@ -3,7 +3,7 @@
 
 //! Rendering shared by text, icon, split and grouped button actions.
 
-use rune::{Color, Cx, El, Live, ScrollSpec, Spring, el};
+use rune::{Color, Cx, El, Live, ScrollSpec, Spring, TxHandler, el};
 
 use super::{ButtonDefaults, ButtonElevation, ButtonInteractions, ButtonShapes};
 use crate::color::material_copy_alpha;
@@ -76,10 +76,16 @@ impl ButtonFace {
         };
         let (container, foreground) = self.colors;
         let background = apply_tonal_elevation(cx, container, AbsoluteTonalElevation::current(cx));
+        let connected_toggle = self.checked.is_some() && self.sizing != ButtonSizing::Split;
         let mut target = target
-            .role("button")
+            .role(if connected_toggle {
+                "checkbox"
+            } else {
+                "button"
+            })
             .disabled(!self.enabled)
             .focusable(self.enabled)
+            .keyboard_focus_only()
             .press_on_return()
             .motion(Spring::NONE)
             .center();
@@ -87,6 +93,12 @@ impl ButtonFace {
             // Disabled controls still consume the primary hit so an underlying
             // action cannot receive the same pointer sequence.
             target = target.hit();
+            if connected_toggle {
+                // Rune only counts .hit() alone as a primary target for the
+                // button role. A passive hover handler blocks click-through
+                // on disabled checkboxes without advertising an activation.
+                target = target.on_hover_handler(TxHandler::any(|tx| tx.live_only()));
+            }
         }
         if let Some(checked) = self.checked {
             target = target.checked(checked);
