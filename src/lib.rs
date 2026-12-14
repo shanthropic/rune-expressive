@@ -55,6 +55,18 @@
 //! bind input on the outer target and poll for live updates. Send pointer starts
 //! and terminals from the gesture owner to its [`PressInteractionSource`].
 //!
+//! # Scroll feedback
+//!
+//! For Android-style edge stretch, retain one [`StretchOverscroll`] per
+//! viewport. Pass the empty scroll viewport and its content to
+//! [`StretchOverscroll::attach`] on each build. Rune handles gestures,
+//! momentum and spring-back. Other viewports keep Rune's native rubber-band.
+//!
+//! ```text
+//! let viewport = rune::col().h(600.0).scroll(rune::ScrollSpec::default());
+//! state.stretch.attach(cx, viewport, content)
+//! ```
+//!
 //! # Button actions
 //!
 //! [`Button`] and [`IconButton`] manage their own indication when built with
@@ -153,6 +165,7 @@ pub use interaction::RippleThemeConfiguration;
 pub use interaction::RippleTokens;
 pub use interaction::ScrimTokens;
 pub use interaction::StateLayer;
+pub use interaction::StretchOverscroll;
 pub use interaction::TextSelectionColors;
 pub use interaction::TouchPressAdapter;
 pub use interaction::TouchPressCandidate;
