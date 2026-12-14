@@ -7,6 +7,13 @@
 - `src/lib.rs` is the library entry point. Keep module declarations and re-exports sorted, one per line. Follow the Material versions in the crate and module headers and preserve attribution.
 - Keep Rune's Git dependency (`default-features = false`) and all nine `[patch.crates-io]` entries on the same revision. Unused platform patch notices are expected. Consumers need the same Rune source and revision for type identity and must repeat patches at their workspace root.
 
+## Component scope and authorization
+
+- Read [COMPONENTS.md](COMPONENTS.md) before component work. It is the sole source of truth for the user's selection, variant defaults, and source references. Change the selection or defaults only at the user's explicit request.
+- Wait for an explicit implementation request. Implement only the requested selection, using the documented defaults. Listing, planning, and completing another component do not grant authorization. Never start the next component automatically or add controls because a sample, slot, or dependency mentions them.
+- Use the documented Expressive or current modern overload at the pinned AndroidX revision, including experimental APIs. Check the implementation and defaults. Skip deprecated and hidden overloads. Never add baseline, old, or legacy variants, even as fallbacks.
+- Local references under `sources/` are gitignored and read-only. Use the pinned links in [COMPONENTS.md](COMPONENTS.md) when the checkouts are absent. Use `sources/androidx` for Material behavior, `sources/rune` for public framework capabilities, and `sources/material` for web comparisons only.
+
 ## Library checks
 
 Run from the root in Bash. Rust `1.99.1` is validated but not pinned. If the lockfile or dependency cache is missing, run `cargo +1.99.1 build --lib` first. Leave generated `Cargo.lock` and `target/` untracked; stage source paths explicitly.
