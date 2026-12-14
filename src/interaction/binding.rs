@@ -3,7 +3,7 @@
 
 //! Retained Material indication attachment and Rune input observation.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -12,8 +12,8 @@ use rune::{
 };
 
 use super::{
-    Indication, PressId, PressInteractionReceiver, PressInteractionSource, RippleError,
-    RippleInteraction, RippleLayout, RippleParameters, RippleState,
+    Indication, PressId, PressInteractionReceiver, PressInteractionSource, ResolvedRipple,
+    RippleError, RippleInteraction, RippleLayout, RippleParameters, RippleState,
 };
 use crate::color::ContentColor;
 use crate::theme::ThemeValues;
@@ -30,7 +30,7 @@ use crate::theme::ThemeValues;
 pub struct IndicationBinding(RefCell<Option<Attachment>>);
 
 struct Attachment {
-    factory: RippleParameters,
+    factory: Option<RippleParameters>,
     receiver: PressInteractionReceiver,
     input: Rc<Input>,
     ripple: RippleState,
@@ -40,6 +40,16 @@ struct Attachment {
 impl IndicationBinding {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    // Subscribe before a retained control can receive its first host-supplied press.
+    pub(crate) fn for_source(source: &PressInteractionSource) -> Self {
+        Self(RefCell::new(Some(Attachment::new(
+            source,
+            None,
+            RippleState::new(),
+            None,
+        ))))
     }
 
     /// Pass an explicit factory or `Indication::current(cx).unwrap_or(Indication::None)`.
@@ -64,44 +74,77 @@ impl IndicationBinding {
             self.detach();
             return Ok(None);
         };
-        // Color is a draw-time value. Other factory changes create a new attachment.
-        let factory = RippleParameters {
+        self.sync_resolved(cx, source, Some(config), layout)?;
+        self.overlay(None)
+    }
+
+    // Controls that also use input for geometry and elevation retain their input
+    // observers even when the visual indication is disabled. Paint-only changes
+    // (color, alpha and focus styling) keep the current visual and event cursor.
+    pub(crate) fn sync_resolved<S: 'static>(
+        &self,
+        cx: &Cx<S>,
+        source: &PressInteractionSource,
+        config: Option<ResolvedRipple>,
+        layout: Option<RippleLayout>,
+    ) -> Result<bool, RippleError> {
+        let factory = config.map(|c| RippleParameters {
+            bounded: c.bounded,
+            radius_dp: c.radius_dp,
             color: None,
-            ..params
-        };
+            enable_press_indication: c.pressed_alpha.is_some(),
+            enable_focus_indication: c.focus.is_some(),
+            enable_hover_indication: c.hovered_alpha.is_some(),
+            enable_drag_indication: c.dragged_alpha.is_some(),
+        });
         let center = layout.as_ref().map(|layout| layout.size.map(|v| v * 0.5));
-        let sync = |ripple: &RippleState| -> Result<_, RippleError> {
-            let Some(layout) = layout else {
-                return Ok(None);
-            };
-            ripple.sync(cx, Some(config), layout)?;
-            ripple.overlay().map(Some)
+        let sync = |ripple: &RippleState| {
+            layout.map_or(Ok(false), |layout| ripple.sync(cx, config, layout))
         };
         let mut slot = self.0.borrow_mut();
-        let (attachment, overlay) = if let Some(current) = slot.as_mut()
+        let (attachment, changed) = if let Some(current) = slot.as_mut()
             && current.input.source.same_source(source)
-            && current.factory == factory
+            && (current.factory == factory
+                || (current.factory.is_none() && current.input.center.get().is_none()))
         {
-            let overlay = sync(&current.ripple)?;
-            (current, overlay)
+            let changed = sync(&current.ripple)?;
+            current.factory = factory;
+            (current, changed)
         } else {
             // Validate the replacement before cancelling keys or switching sources.
             let ripple = RippleState::new();
-            let overlay = sync(&ripple)?;
+            let changed = sync(&ripple)?;
             let new = Attachment::new(source, factory, ripple, slot.as_ref());
-            (slot.insert(new), overlay)
+            (slot.insert(new), changed)
         };
         attachment.input.center.set(center);
-        Ok(overlay.map(|overlay| {
-            // Rune only fires on_mount for a new path. Remount just the overlay
-            // to flush inherited state and buffered input even on an idle target.
-            overlay
+        Ok(changed)
+    }
+
+    pub(crate) fn ripple(&self) -> Option<Ref<'_, RippleState>> {
+        Ref::filter_map(self.0.borrow(), |slot| slot.as_ref().map(|a| &a.ripple)).ok()
+    }
+
+    pub(crate) fn overlay(&self, border: Option<El>) -> Result<Option<El>, RippleError> {
+        let slot = self.0.borrow();
+        let Some(attachment) = slot
+            .as_ref()
+            .filter(|a| a.factory.is_some() && a.input.center.get().is_some())
+        else {
+            return Ok(border);
+        };
+        // Rune only fires on_mount for a new path. Remount just the overlay
+        // to flush inherited state and buffered input even on an idle target.
+        Ok(Some(
+            attachment
+                .ripple
+                .overlay_with_border(border)?
                 .key(format!("material-ripple-{}", attachment.overlay_id))
                 .on_mount_handler(TxHandler::any(|tx| {
                     tx.live_only();
                     tx.request_poll();
-                }))
-        }))
+                })),
+        ))
     }
 
     /// Observes hover, focus, Space and Enter on the outer target. Existing Rune
@@ -200,7 +243,7 @@ impl IndicationBinding {
 impl Attachment {
     fn new(
         source: &PressInteractionSource,
-        factory: RippleParameters,
+        factory: Option<RippleParameters>,
         ripple: RippleState,
         previous: Option<&Self>,
     ) -> Self {
@@ -211,7 +254,9 @@ impl Attachment {
             // Rune reports path changes only. Keep the same observers and start
             // a fresh queue with just their live hover/focus, never old presses.
             let input = Rc::clone(&old.input);
-            input.cancel_keys();
+            if old.factory.is_some() && factory.is_some() {
+                input.cancel_keys();
+            }
             let receiver = source.subscribe_with_input(input.hover.get(), input.focus.get());
             (input, receiver)
         } else {

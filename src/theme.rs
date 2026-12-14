@@ -22,6 +22,7 @@ pub use scope::SurfaceScope;
 pub use scope::SurfaceStyle;
 pub use scope::TextStyleScope;
 pub use scope::apply_surface;
+pub(crate) use scope::surface_border;
 
 /// Resolved Material values. The handles are the same ones exposed to typed Rune readers.
 ///

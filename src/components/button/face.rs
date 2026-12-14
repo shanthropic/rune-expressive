@@ -1,0 +1,262 @@
+// Copyright 2021 The Android Open Source Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Rendering shared by text, icon, split and grouped button actions.
+
+use rune::{Color, Cx, El, Live, Spring, el};
+
+use super::{ButtonDefaults, ButtonElevation, ButtonInteractions, ButtonShapes};
+use crate::color::material_copy_alpha;
+use crate::elevation::{AbsoluteTonalElevation, apply_tonal_elevation};
+use crate::interaction::{Indication, RippleError, StateLayer};
+use crate::shape::{CornerSize, CornerTreatment, LayoutDirection, OpticalCentering, Shape};
+use crate::theme::surface_border;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ButtonSizing {
+    Intrinsic,
+    ExactWidth,
+    Split,
+}
+
+impl ButtonSizing {
+    pub(super) fn exact_width(self) -> bool {
+        self == Self::ExactWidth
+    }
+}
+
+/// Rune's inherited element direction is only resolved after the build. Physical
+/// paints and offsets need the same value before layout.
+pub(crate) fn button_direction<S: 'static>(cx: &Cx<S>) -> LayoutDirection {
+    cx.provided::<LayoutDirection>()
+        .map_or(LayoutDirection::Ltr, |dir| *dir)
+}
+
+pub(crate) struct ButtonFace {
+    pub enabled: bool,
+    pub colors: (Color, Color),
+    pub shapes: ButtonShapes,
+    pub elevation: ButtonElevation,
+    pub border: Option<(f32, Color)>,
+    pub size: [f32; 2],
+    pub direction: LayoutDirection,
+    pub optical: Option<OpticalCentering>,
+    pub checked: Option<bool>,
+    pub sizing: ButtonSizing,
+}
+
+impl ButtonFace {
+    /// `target` carries activation and minimum size. `visual` carries content
+    /// sizing and padding. The shadow caster must stay outside the content clip.
+    pub fn view<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        interactions: Option<&ButtonInteractions>,
+        target: El,
+        visual: El,
+        content: El,
+    ) -> Result<El, RippleError> {
+        let size = interactions.map_or(self.size, |state| {
+            state.visual_size(self.size, self.sizing.exact_width())
+        });
+        let scale = match cx.env().scale {
+            scale if scale.is_finite() && scale > 0.0 && scale.recip().is_finite() => scale,
+            _ if interactions.is_none() => 1.0,
+            _ => return Err(RippleError::InvalidScale),
+        };
+        let border =
+            surface_border(self.border, size, scale).map_err(|_| RippleError::InvalidSize)?;
+        let (shape, elevation) = if let Some(state) = interactions {
+            (state.prepare(cx, &self)?, state.elevation_dp())
+        } else {
+            (
+                self.shapes.shape,
+                self.elevation.target(self.enabled, false, false, false),
+            )
+        };
+        let (container, foreground) = self.colors;
+        let background = apply_tonal_elevation(cx, container, AbsoluteTonalElevation::current(cx));
+        let mut target = target
+            .role("button")
+            .disabled(!self.enabled)
+            .focusable(self.enabled)
+            .press_on_return()
+            .motion(Spring::NONE)
+            .center();
+        if !self.enabled {
+            // Disabled controls still consume the primary hit so an underlying
+            // action cannot receive the same pointer sequence.
+            target = target.hit();
+        }
+        if let Some(checked) = self.checked {
+            target = target.checked(checked);
+        }
+        let mut inner = visual.center().motion(Spring::NONE);
+        let corners = match shape.rune_element_corners(size) {
+            Ok(corners) => corners,
+            Err(error) if interactions.is_some() => return Err(RippleError::Shape(error)),
+            Err(_) => {
+                // The infallible compact view can still paint non-native paths.
+                // A path fill does not provide clipping or a matching shadow caster.
+                let fill = inner.shape_with(move |[w, h], _| {
+                    shape
+                        .try_to_rune([0.0, 0.0, w, h], self.direction, background)
+                        .unwrap_or_default()
+                });
+                return Ok(target.child(fill.child(content.inert())));
+            }
+        };
+        let corners = if interactions.is_none() {
+            dynamic_full_corners(&shape, size, corners)
+        } else {
+            corners
+        };
+        let content = if let Some(optical) = self.optical {
+            // Split buttons always use the animated shape's half-height clamp,
+            // even at rest and with reduced motion enabled.
+            let px = optical
+                .offset_px(&shape, size, scale, self.direction, true)
+                .map_err(RippleError::Shape)?;
+            let shift = px as f32 / scale;
+            let wrapper = el().motion(Spring::NONE).shrink().child(content);
+            if interactions.is_some() {
+                wrapper.offset(shift, 0.0)
+            } else {
+                let offset = Live::new([shift, 0.0]);
+                let wrapper = wrapper.live_offset(&offset);
+                inner = inner.on_layout_any(move |[_, _, w, h], tx| {
+                    let scale = tx.scale();
+                    if let Ok(px) = optical.offset_px(&shape, [w, h], scale, self.direction, true) {
+                        offset.set([px as f32 / scale, 0.0]);
+                    }
+                    tx.live_only();
+                });
+                wrapper
+            }
+        } else {
+            content
+        };
+        inner = inner
+            .corners(corners)
+            .clip_corners(corners)
+            .child(content.inert());
+        let mut outer = el()
+            .motion(Spring::NONE)
+            .center()
+            .corners(corners)
+            .fill(background);
+        if elevation > 0.0 {
+            // Android delegates the shadow to the platform. Use Rune's CSS blur
+            // radius (twice sigma) as a soft approximation of that distance.
+            outer = outer.shadow(
+                elevation,
+                2.0 * elevation,
+                material_copy_alpha(Color::BLACK, 0.24),
+            );
+        }
+        if let Some(state) = interactions {
+            inner = state.observe_size(inner);
+            target = state.attach::<S>(target, self.enabled);
+        } else if self.enabled {
+            let hover = match Indication::current(cx).unwrap_or_default() {
+                Indication::None => None,
+                Indication::Ripple(params) => params
+                    .resolve_in(
+                        cx,
+                        foreground,
+                        &crate::theme::ThemeValues::current(cx).color_scheme,
+                    )
+                    .and_then(|resolved| {
+                        resolved.hovered_alpha.map(|alpha| (resolved.color, alpha))
+                    }),
+            };
+            if let Some((color, alpha)) = hover {
+                outer = outer.group_fill(material_state_layer(background, color, alpha));
+            }
+        }
+        let layer = || {
+            let edge = Some(0.0);
+            el().pin(edge, edge, edge, edge)
+                .motion(Spring::NONE)
+                .corners(corners)
+                .a11y_hidden()
+        };
+        outer = outer.child(inner);
+        let border = border.map(|(width, color)| layer().border(width, color));
+        if let Some(state) = interactions {
+            outer = outer.child(state.overlay_with_border(border)?);
+        } else if let Some(border) = border {
+            outer = outer.child(border);
+        }
+        if self.checked == Some(true) {
+            // SplitButtonDefaults.TrailingButton draws the state layer last.
+            let tint =
+                material_copy_alpha(foreground, foreground.a * StateLayer::Pressed.opacity());
+            outer = outer.child(layer().fill(tint));
+        }
+        let hover = self.enabled && interactions.is_none();
+        if self.sizing == ButtonSizing::Split {
+            // The row stretches both faces to its tallest content. A centered
+            // hit area can then extend into the parent reservation without
+            // increasing the measured height of either visual.
+            let target = target
+                .pin(Some(0.0), None, Some(0.0), None)
+                .self_center()
+                .w_full()
+                .h_full()
+                .min_h(ButtonDefaults::minimum_interactive_size_dp());
+            let mut segment = el().motion(Spring::NONE).items_stretch();
+            if hover {
+                segment = segment.hover_group_pointer();
+            }
+            Ok(segment.child(outer.shrink()).child(target))
+        } else {
+            if hover {
+                target = target.hover_group_pointer();
+            }
+            Ok(target.child(outer))
+        }
+    }
+}
+
+/// Full/capsule corners are intentionally passed larger than the estimated
+/// bounds. Rune clamps native radii to half the final short edge at paint and
+/// clip time, so text reflow and accessibility scaling retain capsule ends.
+fn dynamic_full_corners(shape: &Shape, size: [f32; 2], corners: [f32; 4]) -> [f32; 4] {
+    let Shape::CornerBased(definition) = shape else {
+        return corners;
+    };
+    if definition.treatment != CornerTreatment::Rounded {
+        return corners;
+    }
+    let mut result = corners;
+    for [top, bottom] in [[0, 3], [1, 2]] {
+        if let [CornerSize::Percent(a), CornerSize::Percent(b)] =
+            [&definition.corners[top], &definition.corners[bottom]]
+            && a == b
+            && *a >= 50.0
+        {
+            // Equal percentages at either end resolve to a shared semicircle.
+            result[top] = size[0].max(size[1]);
+            result[bottom] = result[top];
+        }
+    }
+    result
+}
+
+fn material_state_layer(container: Color, content: Color, opacity: f32) -> Color {
+    let foreground = material_copy_alpha(content, opacity);
+    let alpha = foreground.a + container.a * (1.0 - foreground.a);
+    if alpha == 0.0 {
+        return Color::TRANSPARENT;
+    }
+    let over = |front: f32, back: f32| {
+        (front * foreground.a + back * container.a * (1.0 - foreground.a)) / alpha
+    };
+    Color {
+        r: over(foreground.r, container.r),
+        g: over(foreground.g, container.g),
+        b: over(foreground.b, container.b),
+        a: alpha,
+    }
+}

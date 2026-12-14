@@ -292,26 +292,36 @@ impl RippleState {
     /// this overlay outside a separately clipped content wrapper when the focus
     /// ring is intended to extend beyond that wrapper's shape.
     pub fn overlay(&self) -> Result<El, RippleError> {
+        self.overlay_with_border(None)
+    }
+
+    // A Surface paints its outline above bounded state layers and below the
+    // inset focus ring. Only the canvases use physical, left-to-right geometry.
+    pub(super) fn overlay_with_border(&self, border: Option<El>) -> Result<El, RippleError> {
         let state = self.state.borrow();
         let layout = state.layout.as_ref().ok_or(RippleError::MissingLayout)?;
         let [width, height] = layout.size;
         let mut opacity = rune::canvas_live(&self.opacity)
             .absolute(0.0, 0.0)
+            .dir(Direction::Ltr)
             .size(width, height);
         if state.configuration.is_some_and(|config| config.bounded) {
             opacity = opacity.clip_corners(clip_corners(layout)?);
         }
-        Ok(rune::el()
+        let mut overlay = rune::el()
             .absolute(0.0, 0.0)
             .size(width, height)
-            .dir(Direction::Ltr)
             .a11y_hidden()
-            .child(opacity)
-            .child(
-                rune::canvas_live(&self.focus)
-                    .absolute(0.0, 0.0)
-                    .size(width, height),
-            ))
+            .child(opacity);
+        if let Some(border) = border {
+            overlay = overlay.child(border);
+        }
+        Ok(overlay.child(
+            rune::canvas_live(&self.focus)
+                .absolute(0.0, 0.0)
+                .dir(Direction::Ltr)
+                .size(width, height),
+        ))
     }
 
     /// Accepts one event at an absolute animation timestamp.

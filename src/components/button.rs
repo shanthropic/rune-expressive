@@ -2,18 +2,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Material 3 Expressive buttons from AndroidX 1.6.0-alpha03, token version 41.1.19.
+//!
+//! Retain one [`ButtonInteractions`] per action and poll it from the app hook.
+//! The five emphasis variants share the same shape, indication and elevation
+//! lifecycle with icon buttons and both parts of a split button. The compact
+//! [`Button::view`] path uses only the resting shape and Rune hover and focus.
+//!
+//! For RTL, provide [`crate::LayoutDirection::Rtl`] with `Cx::provide` alongside
+//! the Rune subtree's `El::dir`. Rune resolves element corners during layout,
+//! but the physical ripple mask and optical offset need the direction at build time.
+//! Shadow distances follow Material elevation. Rune's blur is an approximation
+//! of the Android platform shadow. See [`crate::shape`] for clip limitations.
 
-use rune::{Color, Cx, El, Spring, TextStyle, el, text};
+use rune::{Color, Cx, El, TextStyle, el, text};
 
 use crate::color::material_copy_alpha;
-use crate::interaction::RippleError;
-use crate::interaction::{RippleLayout, StateLayer};
-use crate::shape::ShapeOutline;
-use crate::theme::TextStyleScope;
+use crate::elevation::Elevation;
+use crate::interaction::{RippleError, RippleLayout};
+use crate::layout::{MeasurementToken, MinimumInteractiveComponentSize};
+use crate::shape::{Shape, ShapeOutline, ShapeRole, Shapes};
+use crate::theme::{TextStyleScope, ThemeValues};
 use crate::typography::TextStyleOverride;
 use crate::{ColorScheme, Typography, TypographyStyle};
 
+mod face;
 mod interaction;
+
+pub(super) use face::ButtonFace;
+pub(super) use face::ButtonSizing;
+pub(super) use face::button_direction;
 pub use interaction::ButtonInteractions;
 
 /// The five Material button emphasis variants.
@@ -60,15 +77,15 @@ impl ButtonSize {
     pub const fn horizontal_padding_dp(self) -> f32 {
         match self {
             Self::ExtraSmall => 12.0,
-            Self::Small => 16.0,
-            Self::Medium => 24.0,
-            Self::Large => 48.0,
-            Self::ExtraLarge => 64.0,
+            Self::Small => MeasurementToken::Space200.dp(),
+            Self::Medium => MeasurementToken::Space300.dp(),
+            Self::Large => MeasurementToken::Space600.dp(),
+            Self::ExtraLarge => MeasurementToken::Space800.dp(),
         }
     }
 
     pub const fn minimum_width_dp(self) -> f32 {
-        58.0
+        ButtonDefaults::MIN_WIDTH_DP
     }
 
     pub const fn vertical_padding_dp(self) -> f32 {
@@ -92,10 +109,10 @@ impl ButtonSize {
 
     pub const fn icon_spacing_dp(self) -> f32 {
         match self {
-            Self::ExtraSmall => 4.0,
-            Self::Small | Self::Medium => 8.0,
-            Self::Large => 12.0,
-            Self::ExtraLarge => 16.0,
+            Self::ExtraSmall => MeasurementToken::Space50.dp(),
+            Self::Small | Self::Medium => MeasurementToken::Space100.dp(),
+            Self::Large => MeasurementToken::Space150.dp(),
+            Self::ExtraLarge => MeasurementToken::Space200.dp(),
         }
     }
 
@@ -156,15 +173,10 @@ impl ButtonSize {
     }
 
     pub fn label_style(self, typography: &Typography) -> TextStyle {
-        match self {
-            Self::ExtraSmall | Self::Small => typography.label_large.font,
-            Self::Medium => typography.title_medium.font,
-            Self::Large => typography.headline_small.font,
-            Self::ExtraLarge => typography.headline_large.font,
-        }
+        self.label_typography(typography).font
     }
 
-    fn label_typography(self, typography: &Typography) -> TypographyStyle {
+    pub(super) fn label_typography(self, typography: &Typography) -> TypographyStyle {
         match self {
             Self::ExtraSmall | Self::Small => typography.label_large,
             Self::Medium => typography.title_medium,
@@ -174,17 +186,41 @@ impl ButtonSize {
     }
 }
 
+pub(super) fn button_label<S: 'static>(
+    cx: &Cx<S>,
+    label: El,
+    style: TypographyStyle,
+    foreground: Color,
+) -> El {
+    TextStyleScope::current(cx)
+        .merge(style.as_override())
+        .merge(TextStyleOverride {
+            color: Some(foreground),
+            ..TextStyleOverride::default()
+        })
+        .apply_to(cx, label, style.font, foreground)
+}
+
+/// Resting and pressed shapes. The active theme supplies both by default.
+/// Logical corners retain their percentage sizes until the visual is measured.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ButtonShapes {
+    pub shape: Shape,
+    pub pressed_shape: Shape,
+}
+
 /// Shared ButtonDefaults from the pinned Material expressive implementation.
 pub struct ButtonDefaults;
 
 impl ButtonDefaults {
     pub const MIN_WIDTH_DP: f32 = 58.0;
-    pub const MIN_HEIGHT_DP: f32 = 40.0;
-    pub const SMALL_HEIGHT_DP: f32 = 40.0;
-    pub const MEDIUM_HEIGHT_DP: f32 = 56.0;
-    pub const LARGE_HEIGHT_DP: f32 = 96.0;
-    pub const EXTRA_LARGE_HEIGHT_DP: f32 = 136.0;
-    pub const CONTENT_VERTICAL_PADDING_DP: f32 = 8.0;
+    pub const MIN_HEIGHT_DP: f32 = Self::SMALL_HEIGHT_DP;
+    pub const EXTRA_SMALL_HEIGHT_DP: f32 = ButtonSize::ExtraSmall.height_dp();
+    pub const SMALL_HEIGHT_DP: f32 = ButtonSize::Small.height_dp();
+    pub const MEDIUM_HEIGHT_DP: f32 = ButtonSize::Medium.height_dp();
+    pub const LARGE_HEIGHT_DP: f32 = ButtonSize::Large.height_dp();
+    pub const EXTRA_LARGE_HEIGHT_DP: f32 = ButtonSize::ExtraLarge.height_dp();
+    pub const CONTENT_VERTICAL_PADDING_DP: f32 = ButtonSize::Small.vertical_padding_dp();
     pub const OUTLINED_BORDER_WIDTH_DP: f32 = 1.0;
 
     pub const fn minimum_interactive_size_dp() -> f32 {
@@ -203,30 +239,46 @@ impl ButtonDefaults {
         size.icon_spacing_dp()
     }
 
+    /// `ButtonDefaults.shapesFor` at each of the five token heights.
+    pub fn shapes_for(size: ButtonSize, shapes: &Shapes) -> ButtonShapes {
+        let pressed = match size {
+            ButtonSize::ExtraSmall | ButtonSize::Small => ShapeRole::Small,
+            ButtonSize::Medium => ShapeRole::Medium,
+            ButtonSize::Large | ButtonSize::ExtraLarge => ShapeRole::Large,
+        };
+        ButtonShapes {
+            shape: shapes.get(ShapeRole::Full),
+            pressed_shape: shapes.get(pressed),
+        }
+    }
+
+    /// The outlined overload uses the small outline token at every size.
+    pub fn border(style: ButtonStyle, enabled: bool, scheme: &ColorScheme) -> Option<(f32, Color)> {
+        (style == ButtonStyle::Outlined).then(|| {
+            let color = if enabled {
+                scheme.outline_variant
+            } else {
+                material_copy_alpha(scheme.outline_variant, 0.10)
+            };
+            (Self::OUTLINED_BORDER_WIDTH_DP, color)
+        })
+    }
+
     /// Button elevation defaults from component token files, in logical dp.
     pub const fn elevation(style: ButtonStyle) -> ButtonElevation {
-        match style {
-            ButtonStyle::Filled | ButtonStyle::FilledTonal => ButtonElevation {
-                resting: 0.0,
-                pressed: 0.0,
-                focused: 0.0,
-                hovered: 1.0,
-                disabled: 0.0,
-            },
-            ButtonStyle::Elevated => ButtonElevation {
-                resting: 1.0,
-                pressed: 1.0,
-                focused: 1.0,
-                hovered: 3.0,
-                disabled: 0.0,
-            },
-            ButtonStyle::Outlined | ButtonStyle::Text => ButtonElevation {
-                resting: 0.0,
-                pressed: 0.0,
-                focused: 0.0,
-                hovered: 0.0,
-                disabled: 0.0,
-            },
+        let (resting, hovered) = match style {
+            ButtonStyle::Filled | ButtonStyle::FilledTonal => {
+                (Elevation::Level0, Elevation::Level1)
+            }
+            ButtonStyle::Elevated => (Elevation::Level1, Elevation::Level2),
+            ButtonStyle::Outlined | ButtonStyle::Text => (Elevation::Level0, Elevation::Level0),
+        };
+        ButtonElevation {
+            resting: resting.dp(),
+            pressed: resting.dp(),
+            focused: resting.dp(),
+            hovered: hovered.dp(),
+            disabled: Elevation::Level0.dp(),
         }
     }
 }
@@ -315,8 +367,7 @@ impl ButtonColors {
     }
 }
 
-/// A single-line Material button. Use Rune's [`El::on_press`] on the returned element
-/// or [`Self::view`] to attach activation. Input dispatch and click semantics remain Rune-owned.
+/// A Material button with a single activation target. Rune owns input dispatch.
 #[derive(Clone)]
 pub struct Button {
     pub style: ButtonStyle,
@@ -324,6 +375,8 @@ pub struct Button {
     pub enabled: bool,
     pub colors: Option<ButtonColors>,
     pub minimum_interactive_size: bool,
+    shapes: Option<ButtonShapes>,
+    width_dp: Option<f32>,
     content: El,
     semantic_label: Option<String>,
     label_chars: Option<usize>,
@@ -338,6 +391,8 @@ impl Default for Button {
             enabled: true,
             colors: None,
             minimum_interactive_size: true,
+            shapes: None,
+            width_dp: None,
             content: text(String::new()),
             semantic_label: None,
             label_chars: None,
@@ -350,11 +405,9 @@ impl Button {
     pub fn new(label: impl Into<String>) -> Self {
         let label = label.into();
         Self {
-            enabled: true,
-            minimum_interactive_size: true,
             content: text(label.clone()),
-            semantic_label: Some(label.clone()),
             label_chars: Some(label.chars().count()),
+            semantic_label: Some(label),
             ..Self::default()
         }
     }
@@ -364,8 +417,6 @@ impl Button {
     /// content inside the retained button text scope.
     pub fn with_content(content: El, semantic_label: Option<String>) -> Self {
         Self {
-            enabled: true,
-            minimum_interactive_size: true,
             content,
             semantic_label,
             label_chars: None,
@@ -411,8 +462,26 @@ impl Button {
         self
     }
 
+    pub fn colors(mut self, colors: ButtonColors) -> Self {
+        self.colors = Some(colors);
+        self
+    }
+
     pub fn size(mut self, size: ButtonSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Overrides both shapes, for example for a connected group member.
+    pub fn shapes(mut self, shapes: ButtonShapes) -> Self {
+        self.shapes = Some(shapes);
+        self
+    }
+
+    /// Assign an exact visual width including padding. The target still reserves
+    /// its interactive minimum. Nonpositive or nonfinite values restore intrinsic sizing.
+    pub fn width(mut self, width_dp: f32) -> Self {
+        self.width_dp = (width_dp.is_finite() && width_dp > 0.0).then_some(width_dp);
         self
     }
 
@@ -429,70 +498,29 @@ impl Button {
         self
     }
 
-    /// Builds a button from active theme providers without a press ripple. This compact path
-    /// keeps Rune's built-in hover/focus indication; use retained interactions for Material's
-    /// ripple and shape motion.
+    /// Builds the resting button with Rune hover and keyboard focus feedback.
+    /// For custom paths this compact path paints the fill at layout size. Rune
+    /// cannot apply a matching path clip, border or shadow to live children.
     pub fn view<S: 'static>(self, cx: &Cx<S>, on_press: impl Fn(&mut S) + 'static) -> El {
-        let content = self.content.clone();
-        let apply_label_style = self.apply_label_style;
-        let radius = self.size.resting_corner_radius_dp();
-        self.view_inner(cx, on_press, None, content, apply_label_style, radius)
+        self.view_inner(cx, None, on_press)
+            .expect("a resting button has no fallible interaction setup")
     }
 
-    /// Builds a button with retained ripple observation and hover/focus indication.
-    ///
-    /// Poll `interactions` from the app hook. Ordinary labels get a safe default geometry
-    /// automatically; call `ButtonInteractions::sync` first for custom content or exact measured
-    /// clips.
-    /// Ordinary pointer/touch down and activation release are wired automatically; use the
-    /// explicit press APIs only for custom gesture or cancellation paths.
-    /// The overlay is appended above content. Unsupported live path clips return an error.
-    /// Keep one interaction value per button in app state and poll them with
-    /// [`ButtonInteractions::poll_all`] from the app poll hook.
+    /// Builds a button with Material indication, shape motion and elevation.
+    /// Keep one [`ButtonInteractions`] per button and call [`ButtonInteractions::poll_all`]
+    /// in the app poll hook. The first layout refines the initial estimate. An
+    /// explicit [`ButtonInteractions::sync`] supplies measured geometry instead.
+    /// Unsupported live clips return an error.
     pub fn view_with_interactions<S: 'static>(
         self,
         cx: &Cx<S>,
         interactions: &ButtonInteractions,
         on_press: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
-        let scheme = cx
-            .provided::<ColorScheme>()
-            .map_or_else(ColorScheme::light, |value| *value);
-        let colors = self
-            .colors
-            .unwrap_or_else(|| ButtonColors::for_style(self.style, &scheme));
-        let (_, foreground) = colors.resolve(self.enabled);
-        let configuration = self
-            .enabled
-            .then(|| {
-                crate::interaction::RippleParameters::default().resolve_in(cx, foreground, &scheme)
-            })
-            .flatten();
-        interactions.ensure_default_layout(
-            cx,
-            self.size,
-            configuration,
-            self.default_visual_width(),
-        )?;
-        let radius = interactions.sync_button(cx, self.size, self.enabled)?;
-        let overlay = interactions.overlay()?;
-        let content = self.content.clone();
-        let apply_label_style = self.apply_label_style;
-        Ok(self.view_inner(
-            cx,
-            on_press,
-            Some((interactions, overlay)),
-            content,
-            apply_label_style,
-            radius,
-        ))
+        self.view_inner(cx, Some(interactions), on_press)
     }
 
-    /// Builds button content inside the component's retained text-style and content-color scope.
-    ///
-    /// Use this when content contains multiple text elements or explicit text-style overrides;
-    /// the builder can apply `MaterialExpressiveTheme::apply_text_style` while the button's label
-    /// style and content color are active. Retain `text_scope` per boundary.
+    /// Builds content inside the button's retained text style and content color scope.
     pub fn view_with_content_builder<S: 'static>(
         self,
         cx: &mut Cx<S>,
@@ -500,8 +528,8 @@ impl Button {
         build_content: impl FnOnce(&mut Cx<S>) -> El,
         on_press: impl Fn(&mut S) + 'static,
     ) -> El {
-        self.view_with_content_builder_inner(cx, text_scope, None, build_content, on_press)
-            .expect("button without interactions cannot fail to build")
+        self.build_content(cx, text_scope, build_content)
+            .view(cx, on_press)
     }
 
     /// Content-builder counterpart to [`Self::view_with_interactions`].
@@ -513,188 +541,91 @@ impl Button {
         build_content: impl FnOnce(&mut Cx<S>) -> El,
         on_press: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
-        self.view_with_content_builder_inner(
-            cx,
-            text_scope,
-            Some(interactions),
-            build_content,
-            on_press,
-        )
+        self.build_content(cx, text_scope, build_content)
+            .view_with_interactions(cx, interactions, on_press)
     }
 
-    fn view_with_content_builder_inner<S: 'static>(
+    fn build_content<S: 'static>(
         self,
         cx: &mut Cx<S>,
-        text_scope: &TextStyleScope,
-        interactions: Option<&ButtonInteractions>,
-        build_content: impl FnOnce(&mut Cx<S>) -> El,
-        on_press: impl Fn(&mut S) + 'static,
-    ) -> Result<El, RippleError> {
-        if let Some(interactions) = interactions {
-            let scheme = cx
-                .provided::<ColorScheme>()
-                .map_or_else(ColorScheme::light, |value| *value);
-            let colors = self
-                .colors
-                .unwrap_or_else(|| ButtonColors::for_style(self.style, &scheme));
-            let (_, foreground) = colors.resolve(self.enabled);
-            let configuration = self
-                .enabled
-                .then(|| {
-                    crate::interaction::RippleParameters::default()
-                        .resolve_in(cx, foreground, &scheme)
-                })
-                .flatten();
-            interactions.ensure_default_layout(
-                cx,
-                self.size,
-                configuration,
-                self.default_visual_width(),
-            )?;
-        }
-        let radius = if let Some(interactions) = interactions {
-            interactions.sync_button(cx, self.size, self.enabled)?
-        } else {
-            self.size.resting_corner_radius_dp()
-        };
-        let overlay = interactions.map(ButtonInteractions::overlay).transpose()?;
-        let scheme = cx
-            .provided::<ColorScheme>()
-            .map_or_else(ColorScheme::light, |value| *value);
-        let colors = self
-            .colors
-            .unwrap_or_else(|| ButtonColors::for_style(self.style, &scheme));
-        let (_, foreground) = colors.resolve(self.enabled);
-        let typography = cx
-            .provided::<Typography>()
-            .map_or_else(Typography::default, |value| *value);
-        let label_style = self.size.label_typography(&typography).as_override();
-        Ok(
-            text_scope.provide_content_color(cx, foreground, label_style, |cx| {
-                let content = build_content(cx);
-                self.view_inner(
-                    cx,
-                    on_press,
-                    interactions.zip(overlay),
-                    content,
-                    false,
-                    radius,
-                )
-            }),
-        )
+        scope: &TextStyleScope,
+        build: impl FnOnce(&mut Cx<S>) -> El,
+    ) -> Self {
+        let theme = ThemeValues::current(cx);
+        let (_, foreground) = self.resolved_colors(&theme.color_scheme);
+        let label = self.size.label_typography(&theme.typography);
+        self.content(scope.provide_content_color(cx, foreground, label.as_override(), build))
+    }
+
+    fn resolved_colors(&self, scheme: &ColorScheme) -> (Color, Color) {
+        self.colors
+            .unwrap_or_else(|| ButtonColors::for_style(self.style, scheme))
+            .resolve(self.enabled)
     }
 
     fn view_inner<S: 'static>(
         self,
         cx: &Cx<S>,
+        interactions: Option<&ButtonInteractions>,
         on_press: impl Fn(&mut S) + 'static,
-        interactions: Option<(&ButtonInteractions, El)>,
-        content: El,
-        apply_label_style: bool,
-        corner_radius: f32,
-    ) -> El {
-        let scheme = cx
-            .provided::<ColorScheme>()
-            .map_or_else(ColorScheme::light, |v| *v);
-        let typography = cx
-            .provided::<Typography>()
-            .map_or_else(Typography::default, |v| *v);
-        let colors = self
-            .colors
-            .unwrap_or_else(|| ButtonColors::for_style(self.style, &scheme));
-        let (container, foreground) = colors.resolve(self.enabled);
-        let border = (self.style == ButtonStyle::Outlined).then(|| {
-            if self.enabled {
-                scheme.outline_variant
-            } else {
-                material_copy_alpha(scheme.outline_variant, 0.10)
-            }
-        });
-        let mut target = el().role("button");
+    ) -> Result<El, RippleError> {
+        let theme = ThemeValues::current(cx);
+        let colors = self.resolved_colors(&theme.color_scheme);
+        let mut target = el().h_fit();
         if let Some(label) = self.semantic_label {
             target = target.label(label);
         }
-        target = target
-            .disabled(!self.enabled)
-            .focusable(self.enabled)
-            .press_on_return()
-            .on_press(on_press)
-            .min_w(self.size.minimum_width_dp())
-            .min_h(if self.minimum_interactive_size {
-                crate::layout::MinimumInteractiveComponentSize::current(cx)
-                    .dp()
-                    .max(ButtonDefaults::minimum_interactive_size_dp())
-            } else {
-                ButtonDefaults::minimum_interactive_size_dp()
-            })
-            .center();
-        let label_style = self.size.label_typography(&typography);
-        let content = if apply_label_style {
-            TextStyleScope::current(cx)
-                .merge(label_style.as_override())
-                .merge(TextStyleOverride {
-                    color: Some(foreground),
-                    ..TextStyleOverride::default()
-                })
-                .apply_to(cx, content, label_style.font, foreground)
+        if self.enabled {
+            target = target.on_press(on_press);
+        }
+        let minimum = if self.minimum_interactive_size {
+            MinimumInteractiveComponentSize::current(cx).dp()
         } else {
-            content
-        };
-        let state_layer =
-            material_state_layer(container, foreground, StateLayer::Hovered.opacity());
+            0.0
+        }
+        .max(ButtonDefaults::minimum_interactive_size_dp());
+        target = target.min_h(minimum);
         let mut visual = el()
             .min_h(self.size.height_dp())
-            .min_w(self.size.minimum_width_dp())
-            .px(self.size.horizontal_padding_dp())
-            .py(self.size.vertical_padding_dp())
-            .center()
-            .radius(corner_radius)
-            .clip_rounded(corner_radius)
-            .motion(Spring::NONE)
-            .fill(container)
-            .child(content);
-        if interactions.is_none() {
-            if self.enabled {
-                target = target.hover_group_pointer();
-                visual = visual.group_fill(state_layer);
-            }
-            visual = visual.focus_highlight(material_copy_alpha(
-                foreground,
-                StateLayer::Focused.opacity(),
-            ));
+            .py(self.size.vertical_padding_dp());
+        let padding = self.size.horizontal_padding_dp();
+        let width = if let Some(width) = self.width_dp {
+            target = target.w(width).min_w(minimum);
+            // Leave room for at least one em when a group compresses the label.
+            let em = self.size.label_style(&theme.typography).size * cx.system_text_scale();
+            visual = visual.w(width).px(padding.min((width - em).max(0.0) * 0.5));
+            width
+        } else {
+            let min_width = self.size.minimum_width_dp();
+            target = target.w_fit().min_w(minimum.max(min_width));
+            visual = visual.min_w(min_width).px(padding);
+            let estimated_text = self.label_chars.unwrap_or_default() as f32 * 10.0;
+            (padding * 2.0 + estimated_text).max(min_width)
+        };
+        let content = if self.apply_label_style {
+            let label = self.size.label_typography(&theme.typography);
+            button_label(cx, self.content.wrap_anywhere().shrink(), label, colors.1)
+        } else {
+            self.content
+        };
+        ButtonFace {
+            enabled: self.enabled,
+            colors,
+            shapes: self
+                .shapes
+                .unwrap_or_else(|| ButtonDefaults::shapes_for(self.size, &theme.shapes)),
+            elevation: ButtonDefaults::elevation(self.style),
+            border: ButtonDefaults::border(self.style, self.enabled, &theme.color_scheme),
+            size: [width, self.size.height_dp()],
+            direction: button_direction(cx),
+            optical: None,
+            checked: None,
+            sizing: if self.width_dp.is_some() {
+                ButtonSizing::ExactWidth
+            } else {
+                ButtonSizing::Intrinsic
+            },
         }
-        if let Some(color) = border {
-            visual = visual.border(ButtonDefaults::OUTLINED_BORDER_WIDTH_DP, color);
-        }
-        if let Some((interactions, overlay)) = interactions {
-            visual = visual.child(overlay);
-            target = interactions.attach::<S>(target, self.enabled);
-        }
-        target.child(visual)
-    }
-
-    fn default_visual_width(&self) -> f32 {
-        self.label_chars
-            .map_or(self.size.minimum_width_dp(), |chars| {
-                (self.size.horizontal_padding_dp() * 2.0 + chars as f32 * 10.0)
-                    .max(self.size.minimum_width_dp())
-            })
-    }
-}
-
-fn material_state_layer(container: Color, content: Color, opacity: f32) -> Color {
-    let foreground = material_copy_alpha(content, opacity);
-    let alpha = foreground.a + container.a * (1.0 - foreground.a);
-    if alpha == 0.0 {
-        return Color::TRANSPARENT;
-    }
-    let over = |front: f32, back: f32| {
-        (front * foreground.a + back * container.a * (1.0 - foreground.a)) / alpha
-    };
-    Color {
-        r: over(foreground.r, container.r),
-        g: over(foreground.g, container.g),
-        b: over(foreground.b, container.b),
-        a: alpha,
+        .view(cx, interactions, target, visual, content)
     }
 }

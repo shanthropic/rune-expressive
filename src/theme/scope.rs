@@ -126,6 +126,38 @@ pub fn apply_surface(
     })
 }
 
+/// Round inset borders up to whole device pixels. A hairline occupies one pixel.
+/// Rune floors border widths, so keep the logical width at or above that count.
+pub(crate) fn surface_border(
+    border: Option<(f32, Color)>,
+    size: [f32; 2],
+    device_scale: f32,
+) -> Result<Option<(f32, Color)>, SurfaceApplyError> {
+    let Some((width, color)) = border else {
+        return Ok(None);
+    };
+    if !width.is_finite() {
+        return Err(SurfaceApplyError::InvalidBorderWidth);
+    }
+    if width < 0.0 {
+        return Ok(None);
+    }
+    let pixels = if width == 0.0 {
+        1.0
+    } else {
+        (width * device_scale).ceil()
+    }
+    .min((size[0].min(size[1]) * device_scale * 0.5).ceil());
+    let mut width = pixels / device_scale;
+    if !width.is_finite() {
+        return Err(SurfaceApplyError::InvalidBorderWidth);
+    }
+    if width * device_scale < pixels {
+        width = width.next_up();
+    }
+    Ok(Some((width, color)))
+}
+
 fn native_surface(
     shape: &Shape,
     size: [f32; 2],
@@ -166,28 +198,7 @@ fn native_surface(
     }) {
         return Err(SurfaceApplyError::InvalidShadow);
     }
-    let border = match border {
-        Some((width, _)) if !width.is_finite() => {
-            return Err(SurfaceApplyError::InvalidBorderWidth);
-        }
-        Some((width, color)) if width >= 0.0 => {
-            let pixels = if width == 0.0 {
-                1.0
-            } else {
-                (width * device_scale).ceil()
-            }
-            .min((size[0].min(size[1]) * device_scale * 0.5).ceil());
-            let mut width = pixels / device_scale;
-            if !width.is_finite() {
-                return Err(SurfaceApplyError::InvalidBorderWidth);
-            }
-            if width * device_scale < pixels {
-                width = width.next_up();
-            }
-            Some((width, color))
-        }
-        _ => None,
-    };
+    let border = surface_border(border, size, device_scale)?;
 
     let (content, background) = build();
     let mut inner = rune::el()

@@ -74,6 +74,7 @@ pub use components::button::ButtonColors;
 pub use components::button::ButtonDefaults;
 pub use components::button::ButtonElevation;
 pub use components::button::ButtonInteractions;
+pub use components::button::ButtonShapes;
 pub use components::button::ButtonSize;
 pub use components::button::ButtonStyle;
 pub use components::surface::surface;
