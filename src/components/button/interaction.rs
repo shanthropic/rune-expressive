@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{Anim, BoolHandler, Cx, El, Pick, PointerButton, Tx, TxHandler};
+use rune::{Anim, Cx, El, Pick, PointerButton, Tx, TxHandler};
 
 use super::{
     ButtonDefaults, ButtonElevation, ButtonFace, ButtonShapes, ButtonSize, ButtonSizing,
@@ -52,8 +52,7 @@ struct State {
 
 struct PointerPress {
     id: PressId,
-    touch: bool,
-    path: String,
+    path: Rc<str>,
     next_check: Option<Duration>,
 }
 
@@ -117,7 +116,7 @@ impl State {
     // ElementInfo visits the whole tree, so do it only for a held pointer.
     fn check_capture(self: &Rc<Self>, tx: &mut Tx) {
         const INTERVAL: Duration = Duration::from_millis(50);
-        let id = {
+        let (id, path) = {
             let mut held = self.pointer.borrow_mut();
             let Some(pointer) = held.as_mut() else {
                 return;
@@ -138,7 +137,7 @@ impl State {
                 return;
             }
             pointer.next_check = Some(now.saturating_add(INTERVAL));
-            pointer.id
+            (pointer.id, Rc::clone(&pointer.path))
         };
         let state = Rc::downgrade(self);
         tx.read_elements_erased(move |_, elements, tx| {
@@ -150,9 +149,13 @@ impl State {
                 let Some(press) = pointer.as_ref().filter(|p| p.id == id) else {
                     return;
                 };
-                elements
-                    .iter()
-                    .any(|e| e.path == press.path && !e.inert && e.press > 0.0)
+                // A commit between the poll and this read can rebind the
+                // target before Rune publishes its new press track. Retry
+                // after presentation, even if the path changed back again.
+                !Rc::ptr_eq(&press.path, &path)
+                    || elements
+                        .iter()
+                        .any(|e| e.path == *path && !e.inert && e.press > 0.0)
             };
             if held {
                 tx.wake_after(INTERVAL);
@@ -584,16 +587,15 @@ impl ButtonInteractions {
         let down = Rc::downgrade(&self.0);
         let moved = down.clone();
         let up = down.clone();
-        let hover = down.clone();
         target
             .data(ButtonHit(Arc::clone(&self.0.hit)))
             // Rune can rebind a held keyed target when an ancestor moves.
             .bind_path(move |path, _| {
                 if let Some(state) = moved.upgrade()
                     && let Some(press) = state.pointer.borrow_mut().as_mut()
-                    && press.path != path
+                    && press.path.as_ref() != path
                 {
-                    path.clone_into(&mut press.path);
+                    press.path = Rc::from(path);
                 }
             })
             // A neutral press style exposes capture through ElementInfo::press
@@ -602,12 +604,15 @@ impl ButtonInteractions {
             .press_motion(Anim::INSTANT, Anim::INSTANT)
             .on_any_press(move |_: &mut S, button, point, tx| {
                 tx.live_only();
-                if button != PointerButton::Primary {
-                    return;
-                }
                 let Some(state) = down.upgrade() else { return };
+                // Rune only reports the first down of a gesture. Secondary
+                // and middle presses can also light up the native press track.
                 state.cancel_pointer(tx);
-                if !(0.0..=point.w).contains(&point.x) || !(0.0..=point.h).contains(&point.y) {
+                if !tx.window_visible()
+                    || button != PointerButton::Primary
+                    || !(0.0..=point.w).contains(&point.x)
+                    || !(0.0..=point.h).contains(&point.y)
+                {
                     return;
                 }
                 // on_any_press is window-wide. Check the topmost presented hit
@@ -636,8 +641,7 @@ impl ButtonInteractions {
                         if let Some(id) = state.source.press(position) {
                             state.pointer.replace(Some(PointerPress {
                                 id,
-                                touch: point.touch(),
-                                path: picked.path().to_owned(),
+                                path: Rc::from(picked.path()),
                                 next_check: None,
                             }));
                             tx.request_poll();
@@ -658,15 +662,5 @@ impl ButtonInteractions {
                     tx.request_poll();
                 }
             })
-            // A pointer down on a keyboard-focused control can itself cause
-            // FocusLost. Track pointer cancellation independently of focus.
-            .chain_on_hover_change_handler(BoolHandler::any(move |inside, tx| {
-                if !inside
-                    && let Some(state) = hover.upgrade()
-                    && state.pointer.borrow().as_ref().is_some_and(|p| !p.touch)
-                {
-                    state.cancel_pointer(tx);
-                }
-            }))
     }
 }

@@ -194,7 +194,8 @@ impl IndicationBinding {
                 false
             }))
             .chain_on_key_preview_handler(KeyHandler::any(move |event, tx| {
-                if tx.key_on_focused()
+                if tx.window_visible()
+                    && tx.key_on_focused()
                     && !tx.key_repeat()
                     && event.mods == Mods::default()
                     && let Some(input) = down.upgrade()
@@ -217,7 +218,12 @@ impl IndicationBinding {
     }
 
     /// Publishes to the live overlay once measured. The overlay requests an initial poll on mount.
+    /// Hidden windows release held keys and resume polling when Rune reports visibility.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        if !tx.window_visible() {
+            self.cancel_held_keys();
+            return Ok(false);
+        }
         let mut slot = self.0.borrow_mut();
         let Some(attachment) = slot.as_mut().filter(|a| a.input.center.get().is_some()) else {
             return Ok(false);
