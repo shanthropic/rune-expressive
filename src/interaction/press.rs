@@ -182,6 +182,10 @@ impl PressInteractionSource {
         self.0.ptr_eq(&other.0)
     }
 
+    pub(crate) fn source_id(&self) -> u64 {
+        self.0.id()
+    }
+
     /// Tracks all active starts, including kinds suppressed by the current indication.
     pub fn is_active(&self, kind: StateLayer) -> bool {
         self.0

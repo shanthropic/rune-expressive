@@ -22,7 +22,6 @@ use crate::interaction::{RippleError, RippleLayout};
 use crate::layout::{MeasurementToken, MinimumInteractiveComponentSize};
 use crate::shape::{Shape, ShapeOutline, ShapeRole, Shapes};
 use crate::theme::{TextStyleScope, ThemeValues};
-use crate::typography::TextStyleOverride;
 use crate::{ColorScheme, Typography, TypographyStyle};
 
 mod face;
@@ -194,10 +193,6 @@ pub(super) fn button_label<S: 'static>(
 ) -> El {
     TextStyleScope::current(cx)
         .merge(style.as_override())
-        .merge(TextStyleOverride {
-            color: Some(foreground),
-            ..TextStyleOverride::default()
-        })
         .apply_to(cx, label, style.font, foreground)
 }
 
@@ -416,9 +411,12 @@ impl Button {
         }
     }
 
-    /// Uses an already-built, explicitly styled Rune subtree. Its descendants do not inherit
-    /// button text style or content color retroactively; use a content-builder view to build
-    /// content inside the retained button text scope.
+    /// Uses an already-built, explicitly styled Rune subtree. A content-builder view can
+    /// build content inside the retained button text scope.
+    ///
+    /// Supply a semantic label for icon-only content. When the label is omitted,
+    /// retained buttons use the content's accessible words. For [`Self::view`] on
+    /// the web, give the content a unique Rune key or supply an explicit label.
     pub fn with_content(content: El, semantic_label: Option<String>) -> Self {
         Self {
             content: ButtonContent::Custom(content),
@@ -484,6 +482,7 @@ impl Button {
             self.group_checked = checked;
         }
         if let ButtonContent::Label(mut label) = self.content {
+            self.semantic_label.get_or_insert_with(|| label.clone());
             // Rune's max_lines(1) also ellipsizes horizontal overflow. Limit only
             // hard breaks here and leave the full accessible label on the target.
             if let Some(end) = label.find([
@@ -590,9 +589,6 @@ impl Button {
         let theme = ThemeValues::current(cx);
         let colors = self.resolved_colors(&theme.color_scheme);
         let mut target = el().h_fit();
-        if let Some(label) = self.semantic_label {
-            target = target.label(label);
-        }
         if self.enabled {
             target = target.on_press(on_press);
         }
@@ -606,6 +602,29 @@ impl Button {
         let mut visual = el()
             .min_h(self.size.height_dp())
             .py(self.size.vertical_padding_dp());
+        if let Some(label) = self.semantic_label.filter(|s| !s.trim().is_empty()) {
+            target = target.label(label);
+        } else {
+            match &self.content {
+                ButtonContent::Label(label) | ButtonContent::GroupLabel(label) => {
+                    target = target.label(label);
+                }
+                ButtonContent::Custom(content) => {
+                    // The web mirror skips inert children when collecting a
+                    // control's name. A relation can still read their words.
+                    // Rune searches the parent scope, so sibling buttons need
+                    // distinct, stable keys. Keep the caller's content key.
+                    if let Some(state) = interactions {
+                        let key =
+                            format!("material-button-label-{}", state.press_source().source_id());
+                        visual = visual.key(&key);
+                        target = target.labelled_by(key);
+                    } else if let Some(key) = content.key_ref() {
+                        target = target.labelled_by(key);
+                    }
+                }
+            }
+        }
         let padding = self.size.horizontal_padding_dp();
         let width = if let Some(width) = self.width_dp {
             target = target.w(width).min_w(minimum);
