@@ -37,6 +37,14 @@ impl OverscrollPolicy {
     }
 }
 
+// Picked::data sees ancestors even when the content was built separately.
+// Touch arbitration is independent of which renderer draws the edge effect.
+struct ScrollContainer;
+
+pub(crate) fn in_scroll_container(hit: &rune::Picked) -> bool {
+    hit.data::<ScrollContainer>().is_some()
+}
+
 /// Retained feedback for one Expressive scroll viewport. Rune owns the scroll
 /// position and gestures. Keep one instance per logical viewport across builds.
 ///
@@ -93,7 +101,7 @@ impl ScrollViewport {
             && policy.is_none()
             && !cx.touch_controls()
         {
-            return viewport.child(content);
+            return viewport.data(ScrollContainer).child(content);
         }
         // Browser media queries keep reporting the primary mouse on hybrid
         // devices. Install the layer at the first touch down, before the pan.
@@ -116,7 +124,10 @@ impl ScrollViewport {
                     tx.live_only();
                 }
             });
-            return viewport.on_any_press_handler(watch).child(content);
+            return viewport
+                .data(ScrollContainer)
+                .on_any_press_handler(watch)
+                .child(content);
         }
         self.stretch.attach_with(
             cx,
@@ -218,6 +229,7 @@ impl StretchOverscroll {
         // The built-in viewports have known axes and no growth-stack slack.
         axes: Option<[bool; 2]>,
     ) -> El {
+        let viewport = viewport.data(ScrollContainer);
         let history = self.history.clone();
         if policy == OverscrollPolicy::Native
             || cx.is_reduced_motion()

@@ -37,6 +37,7 @@ mod overscroll;
 pub use overscroll::OverscrollPolicy;
 pub use overscroll::ScrollViewport;
 pub use overscroll::StretchOverscroll;
+pub(crate) use overscroll::in_scroll_container;
 
 mod press;
 pub use press::{

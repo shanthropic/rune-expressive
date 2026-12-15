@@ -596,12 +596,29 @@ impl TouchPressAdapter {
         }
         self.cancel();
         let (index, position) = best_touch_hit(point, candidates.iter().map(|c| c.target))?;
-        self.pending = Some(PendingTouch {
-            source: candidates[index].interactions.clone(),
-            position,
-            candidate: index,
-        });
+        *self = Self::pending(&candidates[index].interactions, position, index);
         Some(index)
+    }
+
+    // A Rune hit has already passed arbitration. Keep the original visual-local
+    // position until the tap succeeds or the press delay elapses.
+    pub(crate) fn pending(
+        source: &PressInteractionSource,
+        position: [f32; 2],
+        index: usize,
+    ) -> Self {
+        Self {
+            pending: Some(PendingTouch {
+                source: source.clone(),
+                position,
+                candidate: index,
+            }),
+            active: None,
+        }
+    }
+
+    pub(crate) fn active_id(&self) -> Option<PressId> {
+        self.active.as_ref().map(|(_, id, _)| *id)
     }
 
     /// Commits a pending press after the caller's tap-indication delay.

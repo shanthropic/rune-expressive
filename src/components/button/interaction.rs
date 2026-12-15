@@ -16,7 +16,8 @@ use super::{
 };
 use crate::interaction::{
     Indication, IndicationBinding, PressId, PressInteractionReceiver, PressInteractionSource,
-    ResolvedRipple, RippleError, RippleInteraction, RippleLayout,
+    ResolvedRipple, RippleError, RippleInteraction, RippleLayout, TouchPressAdapter,
+    in_scroll_container,
 };
 use crate::motion::{MotionRole, MotionScheme};
 use crate::shape::{LayoutDirection, Shape, ShapeOutline};
@@ -30,11 +31,18 @@ use motion::ButtonMotion;
 ///
 /// Keep one per action and call [`Self::poll_button`] or [`Self::poll_all`] from the app
 /// poll hook. Call [`Self::clear`] when removing the action. Rune owns activation.
-/// Rune has no passive pointer-cancel event. While a pointer holds the target,
-/// the adapter checks its last presented press state every 50 ms. A long touch,
-/// scroll handoff or release outside can take an extra interval and a frame to
-/// reach the indication. Rune's element inspection visits the whole window.
-/// Hidden windows suspend polling until Rune reports them visible again.
+/// In a [`crate::ScrollViewport`], touch feedback waits up to 100 ms for a
+/// possible pan. A quick tap emits a paired press and release. Mouse feedback
+/// normally starts immediately. A covering handler that accepts only secondary
+/// clicks can delay confirmation until the next capture check.
+///
+/// Rune turns a stationary touch into a secondary click at the host's long-press
+/// timeout. This cancels the primary action even if there is no context menu.
+/// Rune has no passive pointer-cancel event, so the adapter checks the presented
+/// press state every 50 ms while held. A cancellation, scroll handoff or release
+/// outside can take another interval and a frame to reach the indication. Rune's
+/// element inspection visits the whole window. Hidden windows suspend polling
+/// until Rune reports them visible again.
 #[derive(Clone)]
 pub struct ButtonInteractions(Rc<State>);
 
@@ -51,10 +59,14 @@ struct State {
 }
 
 struct PointerPress {
-    id: PressId,
+    contact: TouchPressAdapter,
     path: Rc<str>,
-    next_check: Option<Duration>,
+    next_check: Duration,
 }
+
+const CAPTURE_INTERVAL: Duration = Duration::from_millis(50);
+// Foundation Clickable.kt's TapIndicationDelay uses ViewConfiguration.getTapTimeout().
+const TAP_DELAY: Duration = Duration::from_millis(100);
 
 // Private hit metadata keeps the caller's Rune key and semantics intact.
 struct ButtonHit(Arc<()>);
@@ -111,64 +123,101 @@ impl ButtonLayout {
 }
 
 impl State {
+    fn begin_pointer(
+        &self,
+        path: &str,
+        position: [f32; 2],
+        down_at: Duration,
+        delay: Duration,
+        tx: &mut Tx,
+    ) {
+        let mut contact = TouchPressAdapter::pending(&self.source, position, 0);
+        let wait = if delay.is_zero() {
+            if contact.press_timeout_elapsed().is_none() {
+                return;
+            }
+            tx.request_poll();
+            CAPTURE_INTERVAL
+        } else {
+            delay
+        };
+        self.pointer.replace(Some(PointerPress {
+            contact,
+            path: Rc::from(path),
+            next_check: down_at.saturating_add(wait),
+        }));
+        tx.wake_after(wait);
+    }
+
     // Rune updates its press track after input and polling. Start on a later
     // frame and use the unscaled clock, even if shape motion is paused. Reading
     // ElementInfo visits the whole tree, so do it only for a held pointer.
     fn check_capture(self: &Rc<Self>, tx: &mut Tx) {
-        const INTERVAL: Duration = Duration::from_millis(50);
         let (id, path) = {
             let mut held = self.pointer.borrow_mut();
             let Some(pointer) = held.as_mut() else {
                 return;
             };
-            if !self.source.has_press(pointer.id) {
+            let id = pointer.contact.active_id();
+            if id.is_some_and(|id| !self.source.has_press(id)) {
                 *held = None;
                 return;
             }
             let Ok(now) = Duration::try_from_secs_f64(tx.clock()) else {
                 return;
             };
-            let Some(due) = pointer.next_check else {
-                pointer.next_check = Some(now.saturating_add(INTERVAL));
-                tx.wake_after(INTERVAL);
-                return;
-            };
-            if now < due {
+            if now < pointer.next_check {
                 return;
             }
-            pointer.next_check = Some(now.saturating_add(INTERVAL));
-            (pointer.id, Rc::clone(&pointer.path))
+            pointer.next_check = now.saturating_add(CAPTURE_INTERVAL);
+            (id, Rc::clone(&pointer.path))
         };
         let state = Rc::downgrade(self);
         tx.read_elements_erased(move |_, elements, tx| {
             tx.live_only();
             let Some(state) = state.upgrade() else { return };
             // A release or a new down can precede this deferred read.
-            let held = {
-                let pointer = state.pointer.borrow();
-                let Some(press) = pointer.as_ref().filter(|p| p.id == id) else {
-                    return;
-                };
-                // A commit between the poll and this read can rebind the
-                // target before Rune publishes its new press track. Retry
-                // after presentation, even if the path changed back again.
-                !Rc::ptr_eq(&press.path, &path)
-                    || elements
-                        .iter()
-                        .any(|e| e.path == *path && !e.inert && e.press > 0.0)
+            let mut pointer = state.pointer.borrow_mut();
+            let Some(press) = pointer.as_mut().filter(|p| p.contact.active_id() == id) else {
+                return;
             };
-            if held {
-                tx.wake_after(INTERVAL);
-            } else {
-                state.cancel_pointer(tx);
+            // Each down and keyed rebind allocates a fresh path. Never use an
+            // older frame to confirm or cancel its replacement, even at the same key.
+            if !Rc::ptr_eq(&press.path, &path) {
+                tx.wake_after(CAPTURE_INTERVAL);
+                return;
             }
+            if !tx.window_visible()
+                || !elements
+                    .iter()
+                    .any(|e| e.path == *path && !e.inert && !e.exiting && e.press > 0.0)
+            {
+                // Dropping a pending contact is silent. An active one cancels
+                // just its own press, preserving any concurrent keyboard input.
+                *pointer = None;
+                if id.is_some() && tx.window_visible() {
+                    tx.request_poll();
+                    tx.wake_after(Duration::ZERO);
+                }
+                return;
+            }
+            if id.is_none() {
+                if press.contact.press_timeout_elapsed().is_none() {
+                    *pointer = None;
+                    return;
+                }
+                // A deferred read can run after the frame's final poll.
+                tx.request_poll();
+                tx.wake_after(Duration::ZERO);
+            }
+            tx.wake_after(CAPTURE_INTERVAL);
         });
     }
 
     fn end_capture(&self) -> bool {
         self.pointer
             .take()
-            .is_some_and(|p| self.source.cancel(p.id))
+            .is_some_and(|p| p.contact.active_id().is_some())
     }
 
     fn cancel_pointer(&self, tx: &mut Tx) {
@@ -192,12 +241,6 @@ impl State {
         self.source.cancel_all();
         self.indication.detach();
         self.elevation_receiver.borrow_mut().poll_interactions();
-    }
-}
-
-impl Drop for State {
-    fn drop(&mut self) {
-        self.end_capture();
     }
 }
 
@@ -241,8 +284,9 @@ impl ButtonInteractions {
     }
 
     pub fn cancel_all(&self) -> usize {
+        let count = self.0.source.cancel_all();
         self.0.pointer.take();
-        self.0.source.cancel_all()
+        count
     }
 
     /// Cancel held keys if the host consumes a release before Rune delivers it.
@@ -621,46 +665,58 @@ impl ButtonInteractions {
                 {
                     return;
                 }
-                // on_any_press is window-wide. Check the topmost presented hit
-                // before publishing a start. No drag recognizer is installed.
-                tx.element_at_with(
+                // Rune runs the deferred pick on the frame's merged Tx, which
+                // doesn't carry the original handler's clock.
+                let Ok(down_at) = Duration::try_from_secs_f64(tx.clock()) else {
+                    return;
+                };
+                // A hover or secondary-only overlay can be the first interactive
+                // hit while Rune gives the primary press to the button beneath it.
+                tx.elements_at_with(
                     point.window_x,
                     point.window_y,
                     Pick::new().interactive(true),
-                    move |_: &mut S, picked, tx| {
+                    move |_: &mut S, hits, tx| {
                         tx.live_only();
-                        let Some(picked) = picked else { return };
-                        if state.motion.borrow().as_ref().is_none_or(|m| !m.enabled)
-                            || picked
-                                .data::<ButtonHit>()
-                                .is_none_or(|target| !Arc::ptr_eq(&state.hit, &target.0))
+                        if !tx.window_visible()
+                            || state.motion.borrow().as_ref().is_none_or(|m| !m.enabled)
                         {
                             return;
                         }
-                        let local = |value: f32, outer: f32, inner: f32| {
-                            (value - (outer - inner).max(0.0) * 0.5).clamp(0.0, inner)
+                        let Some((index, hit)) = hits.iter().enumerate().find(|(_, hit)| {
+                            hit.data::<ButtonHit>()
+                                .is_some_and(|target| Arc::ptr_eq(&state.hit, &target.0))
+                        }) else {
+                            return;
                         };
+                        let delay = if point.touch() && in_scroll_container(hit) {
+                            TAP_DELAY
+                        } else if index > 0 {
+                            CAPTURE_INTERVAL
+                        } else {
+                            Duration::ZERO
+                        };
+                        // Expanded hits can start outside the visual. The bounded
+                        // ripple clips its paint while preserving that origin.
                         let position = [
-                            local(point.x, point.w, size[0]),
-                            local(point.y, point.h, size[1]),
+                            point.x - (point.w - size[0]).max(0.0) * 0.5,
+                            point.y - (point.h - size[1]).max(0.0) * 0.5,
                         ];
-                        if let Some(id) = state.source.press(position) {
-                            state.pointer.replace(Some(PointerPress {
-                                id,
-                                path: Rc::from(picked.path()),
-                                next_check: None,
-                            }));
-                            tx.request_poll();
-                        }
+                        state.begin_pointer(hit.path(), position, down_at, delay, tx);
                     },
                 );
             })
             .chain_on_press_tx(move |_: &mut S, tx| {
                 if tx.press_point().is_some()
                     && let Some(state) = up.upgrade()
-                    && let Some(pointer) = state.pointer.take()
+                    && let Some(mut pointer) = state.pointer.take()
+                    && tx.window_visible()
                 {
-                    if state.source.release(pointer.id)
+                    if pointer
+                        .contact
+                        .active_id()
+                        .is_none_or(|id| state.source.has_press(id))
+                        && pointer.contact.release().is_some()
                         && let Some(motion) = state.motion.borrow_mut().as_mut()
                     {
                         motion.pointer_released(tx);
