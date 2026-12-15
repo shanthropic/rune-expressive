@@ -381,7 +381,9 @@ impl ButtonInteractions {
             configuration,
             direction: spec.direction,
             scheme: *theme.motion_scheme,
-            shape_role: if spec.checked.is_some() && spec.sizing != ButtonSizing::Split {
+            // Only text toggle buttons use FastSpatial. IconButton.kt and
+            // SplitButton.kt keep DefaultEffects even for checked actions.
+            shape_role: if spec.checked.is_some() && spec.sizing == ButtonSizing::ExactWidth {
                 MotionRole::FastSpatial
             } else {
                 MotionRole::DefaultEffects

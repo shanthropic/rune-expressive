@@ -147,6 +147,8 @@ pub struct IconButton {
     pub shapes: Option<IconButtonShapes>,
     semantic_label: String,
     border: Option<Option<(f32, Color)>>,
+    group_width_dp: Option<f32>,
+    group_checked: Option<bool>,
 }
 
 impl IconButton {
@@ -161,6 +163,8 @@ impl IconButton {
             shapes: None,
             semantic_label: label.into(),
             border: None,
+            group_width_dp: None,
+            group_checked: None,
         }
     }
 
@@ -210,6 +214,18 @@ impl IconButton {
         self
     }
 
+    pub(super) fn in_group(
+        mut self,
+        width_dp: f32,
+        shapes: Option<IconButtonShapes>,
+        checked: Option<bool>,
+    ) -> Self {
+        self.group_width_dp = Some(width_dp);
+        self.shapes = self.shapes.or(shapes);
+        self.group_checked = checked;
+        self
+    }
+
     /// Override the outlined action's `(width_dp, color)` or pass `None` to omit it.
     pub fn border(mut self, border: Option<(f32, Color)>) -> Self {
         self.border = Some(border);
@@ -247,20 +263,41 @@ impl IconButton {
     ) -> Result<El, RippleError> {
         let theme = ThemeValues::current(cx);
         let inherited = ContentColor::current(cx);
-        let colors = self
-            .colors
-            .unwrap_or_else(|| {
-                IconButtonDefaults::colors(self.style, &theme.color_scheme, inherited)
-            })
-            .resolve(self.enabled);
+        let scheme = &theme.color_scheme;
+        let checked = self.group_checked == Some(true);
+        let colors = if let Some(colors) = self.colors {
+            colors.resolve(self.enabled)
+        } else {
+            // IconButtonDefaults uses the same disabled pair in both states.
+            match (self.style, self.group_checked) {
+                (IconButtonStyle::Standard, Some(true)) if self.enabled => {
+                    (Color::TRANSPARENT, scheme.primary)
+                }
+                (IconButtonStyle::Filled, Some(false)) if self.enabled => {
+                    (scheme.surface_container, scheme.on_surface_variant)
+                }
+                (IconButtonStyle::FilledTonal, Some(true)) if self.enabled => {
+                    (scheme.secondary, scheme.on_secondary)
+                }
+                (IconButtonStyle::Outlined, Some(true)) if self.enabled => {
+                    (scheme.inverse_surface, scheme.inverse_on_surface)
+                }
+                _ => {
+                    IconButtonDefaults::colors(self.style, scheme, inherited).resolve(self.enabled)
+                }
+            }
+        };
         let border = if self.style == IconButtonStyle::Outlined {
             self.border.unwrap_or_else(|| {
-                Some(IconButtonDefaults::outlined_border(self.enabled, inherited))
+                (!checked).then(|| IconButtonDefaults::outlined_border(self.enabled, inherited))
             })
         } else {
             None
         };
-        let size = IconButtonDefaults::container_size_dp(self.size, self.width);
+        let mut size = IconButtonDefaults::container_size_dp(self.size, self.width);
+        if let Some(width) = self.group_width_dp {
+            size[0] = width;
+        }
         let minimum = MinimumInteractiveComponentSize::current(cx)
             .dp()
             .max(MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP);
@@ -278,16 +315,20 @@ impl IconButton {
         ButtonFace {
             enabled: self.enabled,
             colors,
-            shapes: self
-                .shapes
-                .unwrap_or_else(|| IconButtonDefaults::shapes(self.size, &theme.shapes)),
+            shapes: self.shapes.unwrap_or_else(|| {
+                if checked {
+                    IconButtonDefaults::square_shapes(self.size, &theme.shapes)
+                } else {
+                    IconButtonDefaults::shapes(self.size, &theme.shapes)
+                }
+            }),
             elevation: ButtonElevation::default(),
             border,
             size,
             direction: button_direction(cx),
             optical: None,
-            checked: None,
-            sizing: ButtonSizing::ExactWidth,
+            checked: self.group_checked,
+            sizing: ButtonSizing::Icon,
         }
         .view(cx, interactions, target, visual, content)
     }

@@ -16,12 +16,13 @@ use crate::theme::surface_border;
 pub(crate) enum ButtonSizing {
     Intrinsic,
     ExactWidth,
+    Icon,
     Split,
 }
 
 impl ButtonSizing {
     pub(super) fn exact_width(self) -> bool {
-        self == Self::ExactWidth
+        matches!(self, Self::ExactWidth | Self::Icon)
     }
 }
 
@@ -76,13 +77,9 @@ impl ButtonFace {
         };
         let (container, foreground) = self.colors;
         let background = apply_tonal_elevation(cx, container, AbsoluteTonalElevation::current(cx));
-        let connected_toggle = self.checked.is_some() && self.sizing != ButtonSizing::Split;
+        let toggle = self.checked.is_some() && self.sizing != ButtonSizing::Split;
         let mut target = target
-            .role(if connected_toggle {
-                "checkbox"
-            } else {
-                "button"
-            })
+            .role(if toggle { "checkbox" } else { "button" })
             .disabled(!self.enabled)
             .focusable(self.enabled)
             .keyboard_focus_only()
@@ -93,7 +90,7 @@ impl ButtonFace {
             // Disabled controls still consume the primary hit so an underlying
             // action cannot receive the same pointer sequence.
             target = target.hit();
-            if connected_toggle {
+            if toggle {
                 // Rune only counts .hit() alone as a primary target for the
                 // button role. A passive hover handler blocks click-through
                 // on disabled checkboxes without advertising an activation.

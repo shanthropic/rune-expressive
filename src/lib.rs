@@ -114,9 +114,10 @@
 //! Give [`SplitButtonLayout::view_with_interactions`] two independent
 //! interaction values. The layout reserves the minimum size for the pair.
 //! [`ButtonGroup`] retains its own per-action state. Supply resting widths in
-//! [`ButtonGroupItem`], build each action through [`ButtonGroupSlot::button`],
-//! and call [`ButtonGroup::poll`] once per row. Use [`ButtonGroup::connected`]
-//! for joined shapes. Width changes take space from adjacent buttons. Call
+//! [`ButtonGroupItem`], build actions through [`ButtonGroupSlot::button`] or
+//! [`ButtonGroupSlot::icon_button`], and call [`ButtonGroup::poll`] once per row.
+//! Use [`ButtonGroup::connected`] for joined shapes. Width changes take space
+//! from adjacent buttons. Call
 //! [`ButtonGroup::clear`] before replacing or reordering actions so a pending
 //! release cannot activate a different action at the same index.
 

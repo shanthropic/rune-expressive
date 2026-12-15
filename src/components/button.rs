@@ -1,4 +1,4 @@
-// Copyright 2021 The Android Open Source Project
+// Copyright 2021, 2024 The Android Open Source Project
 // SPDX-License-Identifier: Apache-2.0
 
 //! Material 3 Expressive buttons from AndroidX 1.6.0-alpha03, token version 41.1.19.
@@ -236,13 +236,19 @@ impl ButtonDefaults {
 
     /// `ButtonDefaults.shapesFor` at each of the five token heights.
     pub fn shapes_for(size: ButtonSize, shapes: &Shapes) -> ButtonShapes {
-        let pressed = match size {
-            ButtonSize::ExtraSmall | ButtonSize::Small => ShapeRole::Small,
-            ButtonSize::Medium => ShapeRole::Medium,
-            ButtonSize::Large | ButtonSize::ExtraLarge => ShapeRole::Large,
+        Self::shapes_for_state(size, shapes, false)
+    }
+
+    fn shapes_for_state(size: ButtonSize, shapes: &Shapes, checked: bool) -> ButtonShapes {
+        // ToggleButtonDefaults.shapesFor uses SelectedContainerShapeSquare for
+        // small and ContainerShapeSquare for the other four checked sizes.
+        let (pressed, selected) = match size {
+            ButtonSize::ExtraSmall | ButtonSize::Small => (ShapeRole::Small, ShapeRole::Medium),
+            ButtonSize::Medium => (ShapeRole::Medium, ShapeRole::Large),
+            ButtonSize::Large | ButtonSize::ExtraLarge => (ShapeRole::Large, ShapeRole::ExtraLarge),
         };
         ButtonShapes {
-            shape: shapes.get(ShapeRole::Full),
+            shape: shapes.get(if checked { selected } else { ShapeRole::Full }),
             pressed_shape: shapes.get(pressed),
         }
     }
@@ -477,10 +483,8 @@ impl Button {
     }
 
     pub(super) fn in_group(mut self, shapes: Option<ButtonShapes>, checked: Option<bool>) -> Self {
-        if let Some(shapes) = shapes {
-            self = self.shapes(shapes);
-            self.group_checked = checked;
-        }
+        self.shapes = self.shapes.or(shapes);
+        self.group_checked = checked;
         if let ButtonContent::Label(mut label) = self.content {
             self.semantic_label.get_or_insert_with(|| label.clone());
             // Rune's max_lines(1) also ellipsizes horizontal overflow. Limit only
@@ -575,9 +579,33 @@ impl Button {
     }
 
     fn resolved_colors(&self, scheme: &ColorScheme) -> (Color, Color) {
-        self.colors
-            .unwrap_or_else(|| ButtonColors::for_style(self.style, scheme))
-            .resolve(self.enabled)
+        if let Some(colors) = self.colors {
+            return colors.resolve(self.enabled);
+        }
+        match (self.style, self.group_checked) {
+            // ToggleButton.kt uses DisabledOutlineColor for the outlined fill
+            // even when checked, and the same disabled colors for both states.
+            (style, Some(_)) if !self.enabled && style != ButtonStyle::Text => {
+                let container = if style == ButtonStyle::Outlined {
+                    scheme.outline_variant
+                } else {
+                    scheme.on_surface
+                };
+                (
+                    material_copy_alpha(container, 0.10),
+                    material_copy_alpha(scheme.on_surface_variant, 0.38),
+                )
+            }
+            (ButtonStyle::Filled, Some(false)) => {
+                (scheme.surface_container, scheme.on_surface_variant)
+            }
+            (ButtonStyle::FilledTonal, Some(true)) => (scheme.secondary, scheme.on_secondary),
+            (ButtonStyle::Elevated, Some(true)) => (scheme.primary, scheme.on_primary),
+            (ButtonStyle::Outlined, Some(true)) => {
+                (scheme.inverse_surface, scheme.inverse_on_surface)
+            }
+            _ => ButtonColors::for_style(self.style, scheme).resolve(self.enabled),
+        }
     }
 
     fn view_inner<S: 'static>(
@@ -588,6 +616,8 @@ impl Button {
     ) -> Result<El, RippleError> {
         let theme = ThemeValues::current(cx);
         let colors = self.resolved_colors(&theme.color_scheme);
+        // Text has no toggle counterpart but still exposes the group's checked state.
+        let checked_toggle = self.group_checked == Some(true) && self.style != ButtonStyle::Text;
         let mut target = el().h_fit();
         if self.enabled {
             target = target.on_press(on_press);
@@ -660,11 +690,15 @@ impl Button {
         ButtonFace {
             enabled: self.enabled,
             colors,
-            shapes: self
-                .shapes
-                .unwrap_or_else(|| ButtonDefaults::shapes_for(self.size, &theme.shapes)),
+            shapes: self.shapes.unwrap_or_else(|| {
+                ButtonDefaults::shapes_for_state(self.size, &theme.shapes, checked_toggle)
+            }),
             elevation: ButtonDefaults::elevation(self.style),
-            border: ButtonDefaults::border(self.style, self.enabled, &theme.color_scheme),
+            border: if checked_toggle {
+                None
+            } else {
+                ButtonDefaults::border(self.style, self.enabled, &theme.color_scheme)
+            },
             size: [width, self.size.height_dp()],
             direction: button_direction(cx),
             optical: None,

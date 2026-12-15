@@ -15,9 +15,10 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rune::{Cx, Direction, El, Spring, Tx, row};
+use rune::{Color, Cx, Direction, El, Spring, Tx, row};
 
 use super::button::{Button, ButtonInteractions, ButtonShapes};
+use super::icon_button::IconButton;
 use crate::interaction::{
     PressInteraction, PressInteractionReceiver, RippleError, RippleInteraction,
 };
@@ -93,8 +94,9 @@ impl ButtonGroupItem {
         self
     }
 
-    /// Exposes selection on the target. In a connected group, [`ButtonGroupSlot::button`]
-    /// animates the resting shape with the theme's fast spatial motion.
+    /// Makes the slot's button or icon button a checkbox with caller-owned selection.
+    /// Both group styles use fast spatial motion for text toggles and default
+    /// effects motion for icon toggles.
     pub const fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
         self
@@ -128,6 +130,20 @@ impl ButtonGroupSlot<'_> {
             .in_group(self.shapes, self.checked)
             .width(self.width_dp)
             .view_with_interactions(cx, self.interactions, on_press)
+    }
+
+    /// Applies the current slot width to the icon button's visual, hit target
+    /// and indication. The size token still determines height and icon size.
+    pub fn icon_button<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        button: IconButton,
+        icon: impl FnOnce(Color, f32) -> El,
+        on_press: impl Fn(&mut S) + 'static,
+    ) -> Result<El, RippleError> {
+        button
+            .in_group(self.width_dp, self.shapes, self.checked)
+            .view_with_interactions(cx, self.interactions, icon, on_press)
     }
 }
 
