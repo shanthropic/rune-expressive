@@ -1,0 +1,30 @@
+# Button groups
+
+Group related actions or let people choose from a small set.
+
+## Example
+
+Retain `group: ButtonGroup` initialized with `ButtonGroup::connected()` and `period: usize` in app state. Build the row with a mutable Rune context.
+
+```rust
+let labels = ["Day", "Week", "Month"];
+let items = std::array::from_fn::<_, 3, _>(|i| {
+    ButtonGroupItem::new(88.0).checked(state.period == i)
+});
+state.group.view(cx, &items, |cx, slot| {
+    let i = slot.index;
+    slot.button(cx, Button::filled(labels[i]), move |s| s.period = i)
+})?
+```
+
+## Layout
+
+`ButtonGroup::new()` uses 12 dp gaps. Connected groups use 2 dp gaps and shape each slot by position. The pressed button expands by 15% by default, taking available space from its neighbors.
+
+## Interaction
+
+Call `state.group.poll(tx)` once per row. Call `clear()` before replacing, reordering or removing actions. The group tracks them by index.
+
+## Accessibility
+
+Use `checked` for choices. Omit it for commands like **Previous** and **Next**. Give each slot enough resting width for its label.
