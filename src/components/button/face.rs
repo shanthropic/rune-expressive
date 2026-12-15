@@ -100,6 +100,13 @@ impl ButtonFace {
         if let Some(checked) = self.checked {
             target = target.checked(checked);
         }
+        // Rune rows default to zero flex shrink. Pass the available width through
+        // both the shadow caster and the clip so the label can reflow.
+        let (visual, outer) = if self.sizing.exact_width() {
+            (visual, el())
+        } else {
+            (visual.shrink(), el().shrink())
+        };
         let inner = visual.center().motion(Spring::NONE);
         let corners = match shape.rune_element_corners(size) {
             Ok(corners) => corners,
@@ -128,7 +135,12 @@ impl ButtonFace {
                 .offset_px(&shape, size, scale, self.direction, true)
                 .map_err(RippleError::Shape)?;
             let shift = px as f32 / scale;
-            let wrapper = el().motion(Spring::NONE).shrink().child(content).inert();
+            let wrapper = el()
+                .motion(Spring::NONE)
+                .shrink()
+                .justify_center()
+                .child(content)
+                .inert();
             if interactions.is_some() {
                 inner.child(wrapper.offset(shift, 0.0))
             } else {
@@ -140,7 +152,7 @@ impl ButtonFace {
         } else {
             inner.child(content.inert())
         };
-        let mut outer = el()
+        let mut outer = outer
             .motion(Spring::NONE)
             .center()
             .corners(corners)
@@ -209,7 +221,7 @@ impl ButtonFace {
             if hover {
                 segment = segment.hover_group_pointer();
             }
-            Ok(segment.child(outer.shrink()).child(target))
+            Ok(segment.child(outer).child(target))
         } else {
             if hover {
                 target = target.hover_group_pointer();

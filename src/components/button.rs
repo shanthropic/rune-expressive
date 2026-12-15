@@ -628,7 +628,6 @@ impl Button {
             0.0
         }
         .max(ButtonDefaults::minimum_interactive_size_dp());
-        target = target.min_h(minimum);
         let mut visual = el()
             .min_h(self.size.height_dp())
             .py(self.size.vertical_padding_dp());
@@ -657,14 +656,14 @@ impl Button {
         }
         let padding = self.size.horizontal_padding_dp();
         let width = if let Some(width) = self.width_dp {
-            target = target.w(width).min_w(minimum);
+            target = target.w(width).min_w(minimum).min_h(minimum);
             // Leave room for at least one em when a group compresses the label.
             let em = self.size.label_style(&theme.typography).size * cx.system_text_scale();
             visual = visual.w(width).px(padding.min((width - em).max(0.0) * 0.5));
             width
         } else {
             let min_width = self.size.minimum_width_dp();
-            target = target.w_fit().min_w(minimum.max(min_width));
+            target = target.w_fit().shrink().min_w(minimum.max(min_width));
             visual = visual.min_w(min_width).px(padding);
             let estimated_text = match &self.content {
                 ButtonContent::Label(label) | ButtonContent::GroupLabel(label) => {
@@ -687,7 +686,7 @@ impl Button {
             ButtonContent::GroupLabel(value) => label(text(value).nowrap()),
             ButtonContent::Custom(content) => content,
         };
-        ButtonFace {
+        let button = ButtonFace {
             enabled: self.enabled,
             colors,
             shapes: self.shapes.unwrap_or_else(|| {
@@ -709,6 +708,16 @@ impl Button {
                 ButtonSizing::Intrinsic
             },
         }
-        .view(cx, interactions, target, visual, content)
+        .view(cx, interactions, target, visual, content)?;
+        // Keep the intrinsic target's min-height automatic in a scrolling
+        // column. A zero-width sibling reserves space for compact faces
+        // without allowing a wrapped label to shrink to the touch minimum.
+        Ok(
+            if self.width_dp.is_none() && self.size.height_dp() < minimum {
+                button.child(el().size(0.0, minimum).inert().a11y_hidden())
+            } else {
+                button
+            },
+        )
     }
 }

@@ -5,7 +5,7 @@
 //! token version 41.1.19. Rune mirrors row order, padding and logical corners in RTL.
 //! Provide [`crate::LayoutDirection`] alongside `El::dir` for the ripple and optical offset.
 
-use rune::{Cx, El, el, row, text};
+use rune::{Cx, El, GridTrack, el, row, text};
 
 use super::button::{
     ButtonColors, ButtonDefaults, ButtonElevation, ButtonFace, ButtonInteractions, ButtonShapes,
@@ -152,7 +152,7 @@ impl SplitButtonAction {
         if self.enabled {
             target = target.on_press(on_press);
         }
-        let visual = el().self_stretch().shrink().min_h(height);
+        let visual = el().self_stretch();
         let (shapes, [start, end], icon_size, optical) = match segment {
             Segment::Leading => (
                 SplitButtonDefaults::leading_shapes(size),
@@ -186,12 +186,13 @@ impl SplitButtonAction {
             );
             (label, width)
         };
-        // Keeping the default minimum on the content row allows the leading clip to
-        // shrink below 48 dp when the trailing action needs the remaining width.
+        // The content supplies the preferred minima. Both clips still follow
+        // the space assigned to them, even under tighter constraints.
         let content = row()
             .center()
             .shrink()
             .min_w(SplitButtonDefaults::MIN_WIDTH_DP)
+            .min_h(height)
             .pl(start)
             .pr(end)
             .child(content);
@@ -240,9 +241,13 @@ impl From<String> for SplitButtonAction {
 /// Two button targets sharing one minimum-size reservation. Pass a string for a text action
 /// or a [`SplitButtonAction`] for an icon, a custom row, or a disabled action.
 ///
-/// Rune stretches both faces to the taller content. Flex shrink weights approximate Compose's
-/// trailing-first measurement. The pair reserves the height needed by the two
-/// centered hit targets without adding padding to already tall content.
+/// Rune stretches both faces to the taller content. Flex shrink weights approximate
+/// Compose's trailing-first measurement. In tight widths the leading hit target
+/// follows the remaining width, which can be less than 48 dp.
+///
+/// The pair reserves extra touch space around compact faces. Rune cannot distinguish
+/// that space from a caller-specified height. To stretch compact faces to a forced
+/// height, use `.h(height).items_stretch()` on the returned element.
 #[derive(Clone)]
 pub struct SplitButtonLayout {
     pub leading: SplitButtonAction,
@@ -356,19 +361,35 @@ impl SplitButtonLayout {
         } else {
             SplitButtonDefaults::SPACING_DP
         };
+        // Let a forced height constrain both clips while preserving the touch
+        // minimum for tall sizes. Compact sizes reserve the difference below.
         let buttons = row()
             .items_stretch()
-            .shrink()
+            .min_h(self.size.height_dp().min(minimum))
             .gap(spacing)
             .child(leading)
             .child(trailing);
-        Ok(el()
+        // One flexible track keeps the natural width when unbounded, but lets
+        // the row fit below the sum of the two content minima in a narrow column.
+        let faces = el()
+            .grid_columns(&[GridTrack::new(0.0, 1.0)])
+            .shrink()
+            .child(buttons);
+        let mut layout = el()
             .w_fit()
             .h_fit()
             .shrink()
             .min_w(minimum)
-            .min_h(minimum)
-            .center()
-            .child(buttons))
+            .justify_center()
+            .child(faces);
+        // Leave min-height automatic so horizontal shrink cannot collapse a
+        // scrolling column's rows below their wrapped height. A zero-width
+        // sibling reserves any extra touch space without stretching the faces.
+        if self.size.height_dp() < minimum {
+            layout = layout
+                .items_center()
+                .child(el().size(0.0, minimum).inert().a11y_hidden());
+        }
+        Ok(layout)
     }
 }
