@@ -13,8 +13,7 @@
 // limitations under the License.
 
 // WGSL port of libs/hwui/effects/StretchEffect.cpp (AOSP android-15.0.0_r1).
-// Distance from the opposite edge in full viewport units. Beyond that edge
-// the displacement stays constant, including in any layer padding.
+// Distance from the opposite edge in full viewport units.
 fn stretch_distance(distance: f32, amount: f32) -> f32 {
     if (distance < 0.0) {
         return distance;
@@ -42,7 +41,9 @@ fn stretch_axis(pos: f32, stretch: f32, lo: f32, hi: f32) -> f32 {
 @fragment
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let stretch = u_rune.params[0].xy;
-    if (all(stretch == vec2<f32>(0.0))) {
+    // Keep Rune's layer padding intact. Sampling stretched content there would
+    // paint past the opposite edge of an inset viewport.
+    if (all(stretch == vec2<f32>(0.0)) || any(in.uv < vec2<f32>(0.0)) || any(in.uv > vec2<f32>(1.0))) {
         return textureLoad(t_src, vec2<i32>(in.pos.xy), 0);
     }
     let lo = u_rune.layer_offset / u_rune.pixel_size;
