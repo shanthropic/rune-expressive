@@ -12,6 +12,8 @@
 
 - Read [COMPONENTS.md](COMPONENTS.md) before component work. It is the sole source of truth for the user's selection, variant defaults, and source references. Change the selection or defaults only at the user's explicit request.
 - Wait for an explicit implementation request. Implement only the requested selection, using the documented defaults. Listing, planning, and completing another component do not grant authorization. Never start the next component automatically or add controls because a sample, slot, or dependency mentions them.
+- When a component, feature, layout or design token becomes available, review both [site](site/AGENTS.md) and [demo](demo/AGENTS.md) in the same change. Replace or refactor every matching custom implementation to use the public API and remove superseded code.
+- Keep implementation source URLs in `COMPONENTS.md`. Exclude design reference names, URLs, screenshots and copied assets from the site, docs, demo and their generated output. Preserve upstream code attribution.
 - Use the documented Expressive or current modern overload at the pinned AndroidX revision, including experimental APIs. Check the implementation and defaults. Skip deprecated and hidden overloads. Never add baseline, old, or legacy variants, even as fallbacks.
 - Local references under `sources/` are gitignored and read-only. Use the pinned links in [COMPONENTS.md](COMPONENTS.md) when the checkouts are absent. Use `sources/androidx` for Material behavior, `sources/rune` for public framework capabilities, and `sources/material` for web comparisons only.
 
