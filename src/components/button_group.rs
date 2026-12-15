@@ -213,10 +213,10 @@ impl ButtonGroup {
         self.build(cx, items, None, content)
     }
 
-    /// Fits a prefix at rest and reserves the indicator and its gap only when
-    /// needed. `items[slot.index..]` is the hidden range for the caller's
-    /// overflow presentation. The indicator never donates width. If even the
-    /// indicator cannot fit, it gets the whole available width, or no slot at zero.
+    /// Fits a prefix at rest. The overflow indicator can narrow by the final
+    /// gap, down to its interactive minimum. `items[slot.index..]` is the hidden
+    /// range for the caller's overflow presentation. The indicator never donates
+    /// width. If it cannot fit alone, it gets the available width or no slot at zero.
     pub fn view_with_overflow<S: 'static>(
         &self,
         cx: &mut Cx<S>,
@@ -371,15 +371,20 @@ impl ButtonGroup {
             let indicator = px(indicator)?.max(minimum).min(max);
             if desired > i64::from(max) {
                 total = i64::from(max);
-                let mut remaining = i64::from(max - indicator);
-                let count = sizes
-                    .iter()
-                    .take_while(|s| {
-                        remaining -= i64::from(s.width) + i64::from(gap);
-                        remaining >= 0
-                    })
-                    .count();
+                // ButtonGroupMeasurePolicy checks the member before charging
+                // its following gap, then constrains the indicator to the rest.
+                let mut remaining = i64::from(max);
+                let reserve = i64::from(indicator).max(i64::from(minimum) + i64::from(gap));
+                let mut count = 0;
+                for size in &sizes {
+                    if i64::from(size.width) + reserve > remaining {
+                        break;
+                    }
+                    remaining -= i64::from(size.width) + i64::from(gap);
+                    count += 1;
+                }
                 sizes.truncate(count);
+                let indicator = indicator.min(remaining as i32);
                 overflow = (indicator > 0).then_some(indicator as f32 / scale);
             }
         }
