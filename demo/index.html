@@ -14,14 +14,17 @@
     h1 { margin: 5px 0 0; font-size: clamp(26px, 5vw, 42px); font-weight: 600; letter-spacing: -.055em; }
     p { margin: 0; color: #5840bf; font-size: 12px; font-weight: 600; letter-spacing: .025em; }
     svg { width: min(25%, 166px); }
+    header small { display: block; margin-top: 4px; color: #59536b; font-size: 13px; }
     #frame { position: relative; min-width: 0; max-height: 600px; }
     canvas { display: block; width: 100%; height: 100%; }
+    canvas[data-panning] { cursor: grabbing !important; }
     #frame:has(canvas:focus-visible) { outline: 2px solid #5840bf; outline-offset: 4px; border-radius: 8px; }
     #status { position: absolute; z-index: 1; padding: 20px; color: #5840bf; background: #f5f3fa; }
     @media (max-width: 430px) { svg { width: 17%; } }
     @media (max-height: 420px) {
       body { padding-block: 8px; }
       header { margin-bottom: 8px; }
+      header small { display: none; }
       h1 { font-size: 22px; }
       svg { height: 44px; }
     }
@@ -33,6 +36,7 @@
       <div>
         <p>Rune &nbsp;/&nbsp; Material 3 Expressive</p>
         <h1>Button playground</h1>
+        <small>Select XL, then drag past the top or bottom.</small>
       </div>
       <svg viewBox="0 0 174 76" aria-hidden="true">
         <g fill="#5840bf" transform="translate(38 39) rotate(-12)">

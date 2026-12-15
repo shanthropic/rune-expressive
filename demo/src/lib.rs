@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 mod glyphs;
+#[cfg(target_arch = "wasm32")]
+mod mouse_pan;
 
 use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el, icon, row, text};
 use rune_expressive::{
@@ -35,6 +37,8 @@ struct State {
     theme: Provided<MaterialExpressiveTheme>,
     scope: ThemeScope,
     viewport: ScrollViewport,
+    #[cfg(target_arch = "wasm32")]
+    mouse_pan: rune_expressive::MousePan,
     sizes: ButtonGroup,
     periods: ButtonGroup,
     navigation: ButtonGroup,
@@ -60,6 +64,8 @@ impl State {
             theme: Provided::new(MaterialExpressiveTheme::default().with_color_scheme(scheme)),
             scope: ThemeScope::new(),
             viewport: ScrollViewport::new(),
+            #[cfg(target_arch = "wasm32")]
+            mouse_pan: rune_expressive::MousePan::new(),
             sizes: ButtonGroup::connected(),
             periods: ButtonGroup::connected(),
             navigation: ButtonGroup::new(),
@@ -385,6 +391,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     MaterialExpressiveTheme::provide(&s.theme, &s.scope, cx, |cx| {
         let content = gallery(s, cx).expect("valid button gallery geometry");
         let viewport = s.viewport.view(cx, content);
+        #[cfg(target_arch = "wasm32")]
+        let viewport = s.mouse_pan.bind(viewport);
         viewport
             .key("playground")
             .w_full()
@@ -409,7 +417,10 @@ fn spec() -> AppSpec<State> {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() -> Result<(), wasm_bindgen::JsValue> {
     const CANVAS: &str = "rune-expressive-demo";
+    let state = State::new();
+    mouse_pan::install(CANVAS, state.mouse_pan.clone());
     rune::App::new(spec())
+        .init(move || state)
         .canvas_id(CANVAS)
         .try_run()
         .map_err(wasm_bindgen::JsValue::from)
