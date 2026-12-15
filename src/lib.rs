@@ -57,15 +57,34 @@
 //!
 //! # Scroll feedback
 //!
-//! For Android-style edge stretch, retain one [`StretchOverscroll`] per
-//! viewport. Pass the empty scroll viewport and its content to
-//! [`StretchOverscroll::attach`] on each build. Rune handles gestures,
-//! momentum and spring-back. Other viewports keep Rune's native rubber-band.
+//! Retain one [`ScrollViewport`] per scroll area. Its vertical [`ScrollViewport::view`]
+//! stretches content by default at either edge. Rune handles gestures, momentum
+//! and spring-back. Give the viewport a bounded height and let its content grow.
 //!
 //! ```text
-//! let viewport = rune::col().h(600.0).scroll(rune::ScrollSpec::default());
-//! state.stretch.attach(cx, viewport, content)
+//! state.viewport.view(cx, content).key("feed").w_full().h(600.0)
 //! ```
+//!
+//! Use [`ScrollViewport::view_x`] or [`ScrollViewport::view_xy`] for horizontal
+//! or two-axis scrolling. [`ScrollViewport::view_in`] accepts an empty, configured
+//! Rune viewport, including a bottom-pinned growth stack. Raw Rune scroll elements
+//! keep their own behavior. Touch pans and supported phased trackpads can stretch
+//! an overflowing viewport. Browser wheels stop at the edge. CPU rendering and
+//! reduced motion use Rune's native feedback. To request it in a subtree, retain
+//! `Provided::new(OverscrollPolicy::Native)` and provide it around the viewport.
+//!
+//! ```text
+//! cx.provide(&state.native_scroll, |cx| {
+//!     state.strip.view_x(cx, content)
+//! })
+//! ```
+//!
+//! The built-in viewports avoid a shader on mouse-first Windows, macOS and
+//! web hosts until touch input. If enabling Rune's optional trackpad momentum
+//! on those platforms, explicitly provide [`OverscrollPolicy::Stretch`]. Build
+//! the viewport after applying any reduced-motion override. Memoize the content
+//! inside the viewport so the attachment can respond to changes in input.
+//! See [`StretchOverscroll`] for GPU layer cost and clipping limitations.
 //!
 //! # Button actions
 //!
@@ -144,6 +163,7 @@ pub use interaction::IndicationBinding;
 pub use interaction::InsetFocusRing;
 pub use interaction::InteractionBatch;
 pub use interaction::LocalRippleConfiguration;
+pub use interaction::OverscrollPolicy;
 pub use interaction::PressEventBatch;
 pub use interaction::PressId;
 pub use interaction::PressInput;
@@ -166,6 +186,7 @@ pub use interaction::RippleState;
 pub use interaction::RippleThemeConfiguration;
 pub use interaction::RippleTokens;
 pub use interaction::ScrimTokens;
+pub use interaction::ScrollViewport;
 pub use interaction::StateLayer;
 pub use interaction::StretchOverscroll;
 pub use interaction::TextSelectionColors;

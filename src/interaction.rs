@@ -20,8 +20,8 @@
 //! colors, selected containers, disabled containers, or elevation changes.
 //! Selection is a persistent component state, not an additional state layer.
 //!
-//! [`StretchOverscroll`] adapts the Android platform's edge effect to Rune
-//! scroll viewports independently of the theme's component motion scheme.
+//! [`ScrollViewport`] uses Android-style stretch by default and inherits
+//! [`OverscrollPolicy`] independently of the theme's component motion scheme.
 
 use crate::color::{ColorRole, ColorScheme, material_copy_alpha};
 use rune::{Color, Cx, Easing, Provided};
@@ -31,6 +31,8 @@ mod binding;
 pub use binding::IndicationBinding;
 
 mod overscroll;
+pub use overscroll::OverscrollPolicy;
+pub use overscroll::ScrollViewport;
 pub use overscroll::StretchOverscroll;
 
 mod press;

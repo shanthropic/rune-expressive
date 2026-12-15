@@ -38,9 +38,14 @@ pub(super) struct History {
 impl History {
     /// Use the presented extent while the viewport animates. Rune reports logical
     /// offsets before pixel snapping, so compensation can round slightly differently.
-    pub(super) fn stretch(&mut self, pos: ScrollPos) -> Stretch {
+    pub(super) fn stretch(&mut self, pos: ScrollPos, axes: Option<[bool; 2]>) -> Stretch {
         let mut result = Stretch::default();
         for axis in 0..2 {
+            // Rune can retain and report X after a keyed viewport becomes
+            // vertical-only. Its painter no longer applies that translation.
+            if axes.is_some_and(|enabled| !enabled[axis]) {
+                continue;
+            }
             let offset = pos.offset[axis];
             let max = pos.max[axis];
             let drawn = pos.drawn[axis];
@@ -59,7 +64,7 @@ impl History {
             // A pan retains ownership if the range shrinks to zero. It can
             // even pass through zero and pull the other edge before release.
             let mut excess = offset - offset.clamp(0.0, max);
-            if axis == 1 {
+            if axis == 1 && axes.is_none() {
                 excess = self.vertical_excess(pos, excess);
             }
             if excess == 0.0 {
