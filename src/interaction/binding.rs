@@ -8,7 +8,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rune::{
-    BoolHandler, Cx, El, Key, KeyHandler, Mods, PhysicalInput, PhysicalInputHandler, Tx, TxHandler,
+    BoolHandler, Cx, El, Key, KeyHandler, Mods, PhysicalInput, PhysicalInputHandler,
+    PhysicalKeyCode, Tx, TxHandler,
 };
 
 use super::{
@@ -148,10 +149,15 @@ impl IndicationBinding {
     }
 
     /// Observes hover, focus, Space and Enter on the outer target. Existing Rune
-    /// handlers are chained and Rune still owns activation. A consuming key-up or
-    /// physical-input handler can call [`Self::cancel_keyboard`] to cancel held keys. The gesture owner
-    /// supplies pointer presses, release outside, drag starts and scroll handoff.
-    /// Set `suppress_default_ring` when supplying Material focus visuals.
+    /// handlers are chained and Rune still owns activation. Physical releases
+    /// arrive before logical key-up capture. If an earlier handler consumes the
+    /// physical release, focus loss or a logical-only release, call
+    /// [`Self::cancel_keyboard`]. Rune can dispatch a physical-only release
+    /// without scheduling a frame while idle. The source updates immediately
+    /// and the visual follows on the next poll.
+    ///
+    /// The gesture owner supplies pointer presses, release outside, drag starts
+    /// and scroll handoff. Set `suppress_default_ring` for Material focus visuals.
     pub fn bind_input(&self, target: El, suppress_default_ring: bool) -> El {
         let slot = self.0.borrow();
         let Some(attachment) = slot.as_ref() else {
@@ -185,11 +191,19 @@ impl IndicationBinding {
                 }
             }))
             .chain_on_physical_input_handler(PhysicalInputHandler::any(move |event, tx| {
-                if matches!(event, PhysicalInput::FocusLost)
-                    && let Some(input) = physical.upgrade()
-                {
-                    input.cancel_keys();
-                    tx.request_poll();
+                if let Some(input) = physical.upgrade() {
+                    match event {
+                        PhysicalInput::FocusLost => {
+                            input.cancel_keys();
+                            tx.request_poll();
+                        }
+                        PhysicalInput::Key {
+                            key,
+                            pressed: false,
+                            ..
+                        } => input.release_physical(*key, tx),
+                        _ => {}
+                    }
                 }
                 false
             }))
@@ -233,7 +247,7 @@ impl IndicationBinding {
             .poll_press_source(&mut attachment.receiver, tx)
     }
 
-    /// Use when an earlier Rune handler consumes key-up or focus loss.
+    /// Use when an earlier handler prevents this binding from seeing a release or focus loss.
     pub fn cancel_keyboard(&self, tx: &mut Tx) {
         self.cancel_held_keys();
         tx.request_poll();
@@ -277,8 +291,7 @@ impl Attachment {
                 center: Cell::new(None),
                 hover: Cell::new(None),
                 focus: Cell::new(None),
-                enter: Cell::new(None),
-                space: Cell::new(None),
+                keys: RefCell::new(Vec::new()),
             });
             if let Some(old) = previous {
                 input.enter_from(&old.input);
@@ -307,8 +320,19 @@ struct Input {
     center: Cell<Option<[f32; 2]>>,
     hover: Cell<Option<u64>>,
     focus: Cell<Option<u64>>,
-    enter: Cell<Option<PressId>>,
-    space: Cell<Option<PressId>>,
+    keys: RefCell<Vec<KeyPress>>,
+}
+
+struct KeyPress {
+    id: PressId,
+    physical: Option<PhysicalKeyCode>,
+    logical: ActivationKey,
+}
+
+#[derive(PartialEq, Eq)]
+enum ActivationKey {
+    Enter,
+    Space,
 }
 
 impl Input {
@@ -329,30 +353,77 @@ impl Input {
     }
 
     fn key_event(&self, key: &Key, down: bool, tx: &mut Tx) {
-        let slot = match key {
-            Key::Enter => &self.enter,
-            Key::Text(text) if text == " " => &self.space,
+        let logical = match key {
+            Key::Enter => ActivationKey::Enter,
+            Key::Text(text) if text == " " => ActivationKey::Space,
             _ => return,
         };
-        if down {
-            if slot.get().is_some_and(|id| self.source.has_press(id)) {
-                return;
-            }
-            slot.set(match self.center.get() {
-                Some(center) => self.source.press(center),
-                None => Some(self.source.press_before_measurement()),
+        let physical = tx.physical_key();
+        if !down {
+            // A paired up still carries the physical code. Never fall back to
+            // the other Enter after the physical observer released this one.
+            self.release_key(tx, |held| match physical {
+                Some(code) => held.physical == Some(code),
+                None => held.logical == logical,
             });
-        } else if let Some(id) = slot.take() {
-            self.source.release(id);
-        } else {
             return;
         }
+        let mut keys = self.keys.borrow_mut();
+        keys.retain(|held| self.source.has_press(held.id));
+        if let Some(held) = keys
+            .iter_mut()
+            .find(|held| match (held.physical, physical) {
+                (Some(a), Some(b)) => a == b,
+                _ => held.logical == logical,
+            })
+        {
+            held.physical = held.physical.or(physical);
+            held.logical = logical;
+            return;
+        }
+        let id = match self.center.get() {
+            Some(center) => self.source.press(center),
+            None => Some(self.source.press_before_measurement()),
+        };
+        if let Some(id) = id {
+            keys.push(KeyPress {
+                id,
+                physical,
+                logical,
+            });
+            tx.request_poll();
+        }
+    }
+
+    fn release_physical(&self, code: PhysicalKeyCode, tx: &mut Tx) {
+        if self.release_key(tx, |held| held.physical == Some(code)) {
+            return;
+        }
+        // A raw release can also follow a logical-only press from a host.
+        let logical = match code {
+            PhysicalKeyCode::Enter | PhysicalKeyCode::NumpadEnter => ActivationKey::Enter,
+            PhysicalKeyCode::Space => ActivationKey::Space,
+            _ => return,
+        };
+        self.release_key(tx, |held| {
+            held.physical.is_none() && held.logical == logical
+        });
+    }
+
+    fn release_key(&self, tx: &mut Tx, matches: impl Fn(&KeyPress) -> bool) -> bool {
+        let mut keys = self.keys.borrow_mut();
+        // Rune uses the most recent matching press for a logical-only up.
+        let Some(index) = keys.iter().rposition(matches) else {
+            return false;
+        };
+        self.source.release(keys.remove(index).id);
         tx.request_poll();
+        true
     }
 
     fn cancel_keys(&self) {
-        for id in [self.space.take(), self.enter.take()].into_iter().flatten() {
-            self.source.cancel(id);
+        for held in self.keys.borrow_mut().drain(..) {
+            self.source.cancel(held.id);
         }
     }
 

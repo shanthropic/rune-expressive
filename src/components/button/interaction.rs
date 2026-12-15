@@ -245,6 +245,11 @@ impl ButtonInteractions {
         self.0.source.cancel_all()
     }
 
+    /// Cancel held keys if the host consumes a release before Rune delivers it.
+    pub fn cancel_keyboard(&self, tx: &mut Tx) {
+        self.0.indication.cancel_keyboard(tx);
+    }
+
     /// Overrides automatic measurement and theme indication with an exact inner layout
     /// and resolved policy. Call each build before rendering. `None` disables indication
     /// while keeping input, corner motion and elevation active. Full-round masks from
