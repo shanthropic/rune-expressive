@@ -1,6 +1,31 @@
 # Selected Material 3 Expressive components
 
-Only the 19 components below are in scope. **Wait for an explicit implementation request.** Listing a component does not authorize work. Apply the defaults below to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
+**19 selected** · [4 added](#added) · [1 deferred](#deferred) · [14 planned](#planned)
+
+Only these 19 components are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
+
+## Added
+
+| Component | Public API | Guide |
+| --- | --- | --- |
+| Buttons | [`Button`](src/components/button.rs) | [Styles and sizes](site/content/components/buttons.md) |
+| Icon buttons | [`IconButton`](src/components/icon_button.rs) | [Styles and widths](site/content/components/icon-buttons.md) |
+| Split buttons | [`SplitButtonLayout`](src/components/split_button.rs) | [Independent actions](site/content/components/split-buttons.md) |
+| Button groups | [`ButtonGroup`](src/components/button_group.rs) | [Layout and selection](site/content/components/button-groups.md) |
+
+## Deferred
+
+**Side sheets** remain in scope. The pinned Compose Material3 module has no `SideSheet` API. See the [side sheet specification][side-spec] for presentation and logical edges.
+
+## Planned
+
+| Area | Components |
+| --- | --- |
+| Actions | Floating action buttons (FABs), Extended FABs, FAB menu |
+| Feedback | Loading indicator, Progress indicators |
+| Navigation | App bars, Navigation bar, Navigation rail |
+| Layout | Bottom sheets, Lists, Divider |
+| Input and selection | Menus, Search, Radio button |
 
 ## How to read the sources
 
@@ -13,7 +38,7 @@ Use the latest Expressive or modern API in [AndroidX Material3 `1.6.0-alpha03`][
 
 ## Selected components
 
-The Kotlin names identify the behavior to reproduce with public Rune APIs.
+Component names link to the implementation references. The Kotlin names identify the behavior to reproduce with public Rune APIs.
 
 | Component | Default and source guidance |
 | --- | --- |
