@@ -86,6 +86,13 @@
 //! inside the viewport so the attachment can respond to changes in input.
 //! See [`StretchOverscroll`] for GPU layer cost and clipping limitations.
 //!
+//! For primary mouse dragging, hosts that dispatch input to a `rune::Runtime`
+//! can retain a [`MousePan`] per viewport. Build `pan.bind(viewport)` and pass
+//! mouse events through [`MousePan::handle`] before normal dispatch. On Windows
+//! and macOS, explicitly provide [`OverscrollPolicy::Stretch`] so mouse hover
+//! during rebound keeps the GPU layer. The web playground bridges canvas input
+//! with [`MousePan::translate`].
+//!
 //! # Button actions
 //!
 //! [`Button`] and [`IconButton`] manage their own indication when built with
@@ -163,6 +170,7 @@ pub use interaction::IndicationBinding;
 pub use interaction::InsetFocusRing;
 pub use interaction::InteractionBatch;
 pub use interaction::LocalRippleConfiguration;
+pub use interaction::MousePan;
 pub use interaction::OverscrollPolicy;
 pub use interaction::PressEventBatch;
 pub use interaction::PressId;

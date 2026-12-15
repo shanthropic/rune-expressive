@@ -30,6 +30,9 @@ use std::time::Duration;
 mod binding;
 pub use binding::IndicationBinding;
 
+mod mouse_pan;
+pub use mouse_pan::MousePan;
+
 mod overscroll;
 pub use overscroll::OverscrollPolicy;
 pub use overscroll::ScrollViewport;
