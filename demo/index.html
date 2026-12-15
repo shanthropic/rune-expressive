@@ -3,29 +3,65 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rune Expressive demo</title>
+  <title>Button playground · Rune Expressive</title>
+  <link rel="icon" href="data:,">
   <style>
-    :root { color-scheme: light; font-family: Inter, system-ui, sans-serif; background: #f7f5fb; }
-    html, body { margin: 0; min-height: 100%; background: #f7f5fb; }
-    body { display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
-    main { width: min(760px, 100%); }
-    header { margin: 0 0 14px; color: #25232b; }
-    h1 { margin: 0; font-size: 18px; }
-    p { margin: 6px 0 0; color: #6f6b78; font-size: 13px; }
-    #frame { overflow: hidden; min-height: 460px; border-radius: 28px; background: #fff; box-shadow: 0 16px 45px #2c243c1f; }
-    canvas { display: block; width: 100%; height: auto; }
-    #status { padding: 28px; color: #6f6b78; }
+    @font-face { font-family: Inter; src: url(./Inter-SemiBold.ttf); font-weight: 600; font-display: swap; }
+    :root { color-scheme: light; font-family: Inter, system-ui, sans-serif; background: #f5f3fa; color: #211d30; }
+    body { box-sizing: border-box; height: 100vh; height: 100dvh; margin: 0; padding: clamp(12px, 3vw, 32px); }
+    main { display: grid; grid-template-rows: auto minmax(0, 1fr); width: min(864px, 100%); height: 100%; margin: auto; }
+    header { display: flex; align-items: center; justify-content: space-between; margin: 0 6px 18px; }
+    h1 { margin: 5px 0 0; font-size: clamp(26px, 5vw, 42px); font-weight: 600; letter-spacing: -.055em; }
+    p { margin: 0; color: #5840bf; font-size: 12px; font-weight: 600; letter-spacing: .025em; }
+    svg { width: min(25%, 166px); }
+    #frame { position: relative; min-width: 0; max-height: 600px; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #frame:has(canvas:focus-visible) { outline: 2px solid #5840bf; outline-offset: 4px; border-radius: 8px; }
+    #status { position: absolute; z-index: 1; padding: 20px; color: #5840bf; background: #f5f3fa; }
+    @media (max-width: 430px) { svg { width: 17%; } }
+    @media (max-height: 420px) {
+      body { padding-block: 8px; }
+      header { margin-bottom: 8px; }
+      h1 { font-size: 22px; }
+      svg { height: 44px; }
+    }
   </style>
 </head>
 <body>
   <main>
-    <header><h1>Rune Expressive · interactive preview</h1><p>Built from the Rust components in this repository.</p></header>
-    <section id="frame"><div id="status">Loading Rune…</div><canvas id="rune-expressive-demo"></canvas></section>
+    <header>
+      <div>
+        <p>Rune &nbsp;/&nbsp; Material 3 Expressive</p>
+        <h1>Button playground</h1>
+      </div>
+      <svg viewBox="0 0 174 76" aria-hidden="true">
+        <g fill="#5840bf" transform="translate(38 39) rotate(-12)">
+          <rect x="-11" y="-37" width="22" height="74" rx="11"/>
+          <rect x="-11" y="-37" width="22" height="74" rx="11" transform="rotate(45)"/>
+          <rect x="-11" y="-37" width="22" height="74" rx="11" transform="rotate(90)"/>
+          <rect x="-11" y="-37" width="22" height="74" rx="11" transform="rotate(135)"/>
+          <circle r="9" fill="#ffd6ea"/>
+        </g>
+        <rect x="75" y="3" width="40" height="71" rx="20" fill="#ff98ba" transform="rotate(28 95 39)"/>
+        <path d="M143 4Q148 32 174 36Q148 42 143 70Q138 42 112 36Q138 32 143 4" fill="#fc802f"/>
+      </svg>
+    </header>
+    <section id="frame"><div id="status" role="status">Loading Rune…</div><canvas id="rune-expressive-demo"></canvas></section>
   </main>
   <script type="module">
-    import init from './app.js';
-    try { await init(); document.querySelector('#status')?.remove(); }
-    catch (error) { document.querySelector('#status').textContent = String(error); console.error(error); }
+    const canvas = document.querySelector('#rune-expressive-demo');
+    const status = document.querySelector('#status');
+    canvas.addEventListener('runepresent', () => { status.hidden = true; }, { once: true });
+    canvas.addEventListener('runegpufallback', event => {
+      event.preventDefault();
+      status.textContent = `Rune needs WebGPU to display this playground. ${event.detail.reason}`;
+      status.hidden = false;
+    });
+    try {
+      const { default: init } = await import('./app.js?v=BUILD_ID');
+      await init({ module_or_path: './app_bg.wasm?v=BUILD_ID' });
+    }
+    catch (error) { status.textContent = String(error); status.hidden = false; console.error(error); }
   </script>
 </body>
 </html>
