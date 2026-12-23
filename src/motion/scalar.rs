@@ -112,12 +112,28 @@ impl ScalarMotion {
         now: Duration,
         reduced: bool,
     ) -> Result<Self, MotionError> {
+        self.retarget_with_threshold(target, spec, now, reduced, DEFAULT_VISIBILITY_THRESHOLD)
+    }
+
+    /// Overrides only the Material spring's completion threshold; native curves
+    /// keep Rune's sampling and completion rules.
+    pub(crate) fn retarget_with_threshold(
+        self,
+        target: f32,
+        spec: MotionSpec,
+        now: Duration,
+        reduced: bool,
+        threshold: f32,
+    ) -> Result<Self, MotionError> {
+        if !threshold.is_finite() || threshold <= 0.0 {
+            return Err(MotionError::InvalidThreshold);
+        }
         let (from, velocity) = self.sample(now)?;
         if !reduced && self.target() == target {
             spec.validate()?;
             return Ok(self);
         }
-        Self::start(from, target, velocity, spec, now, reduced)
+        Self::start_with_threshold(from, target, velocity, spec, now, reduced, threshold)
     }
 
     /// Starts a new trajectory, including a reversal with explicit progress and velocity.
@@ -130,7 +146,30 @@ impl ScalarMotion {
         now: Duration,
         reduced: bool,
     ) -> Result<Self, MotionError> {
+        Self::start_with_threshold(
+            from,
+            target,
+            velocity,
+            spec,
+            now,
+            reduced,
+            DEFAULT_VISIBILITY_THRESHOLD,
+        )
+    }
+
+    fn start_with_threshold(
+        from: f32,
+        target: f32,
+        velocity: f32,
+        spec: MotionSpec,
+        now: Duration,
+        reduced: bool,
+        threshold: f32,
+    ) -> Result<Self, MotionError> {
         spec.validate()?;
+        if !threshold.is_finite() || threshold <= 0.0 {
+            return Err(MotionError::InvalidThreshold);
+        }
         if !from.is_finite() || !target.is_finite() {
             return Err(MotionError::InvalidValue);
         }
@@ -145,7 +184,7 @@ impl ScalarMotion {
                 start: now,
                 target,
                 animation: spring
-                    .animation(from, target, velocity, DEFAULT_VISIBILITY_THRESHOLD)
+                    .animation(from, target, velocity, threshold)
                     .ok_or(MotionError::InvalidSpring)?,
             },
             MotionSpec::Curve(curve) => {

@@ -1,6 +1,6 @@
 # Selected Material 3 Expressive components
 
-**19 selected** · [4 added](#added) · [1 deferred](#deferred) · [14 planned](#planned)
+**19 selected** · [7 added](#added) · [1 deferred](#deferred) · [11 planned](#planned)
 
 Only these 19 components are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
 
@@ -12,6 +12,9 @@ Only these 19 components are in scope. **Wait for an explicit implementation req
 | Icon buttons | [`IconButton`](src/components/icon_button.rs) | [Styles and widths](site/content/components/icon-buttons.md) |
 | Split buttons | [`SplitButtonLayout`](src/components/split_button.rs) | [Independent actions](site/content/components/split-buttons.md) |
 | Button groups | [`ButtonGroup`](src/components/button_group.rs) | [Layout and selection](site/content/components/button-groups.md) |
+| Floating action buttons (FABs) | [`MediumFloatingActionButton`](src/components/fab.rs) | [Sizes and defaults](site/content/components/floating-action-buttons.md) |
+| Extended FABs | [`SmallExtendedFloatingActionButton`](src/components/fab.rs), [`MediumExtendedFloatingActionButton`](src/components/fab.rs), [`LargeExtendedFloatingActionButton`](src/components/fab.rs) | [Sizes and content](site/content/components/extended-fabs.md) |
+| FAB menu | [`FloatingActionButtonMenu`](src/components/fab/menu.rs), [`FloatingActionButtonMenuItem`](src/components/fab/menu.rs), [`ToggleFloatingActionButton`](src/components/fab/toggle.rs) | [Items and motion](site/content/components/fab-menu.md) |
 
 ## Deferred
 
@@ -21,7 +24,6 @@ Only these 19 components are in scope. **Wait for an explicit implementation req
 
 | Area | Components |
 | --- | --- |
-| Actions | Floating action buttons (FABs), Extended FABs, FAB menu |
 | Feedback | Loading indicator, Progress indicators |
 | Navigation | App bars, Navigation bar, Navigation rail |
 | Layout | Bottom sheets, Lists, Divider |

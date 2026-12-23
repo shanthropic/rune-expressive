@@ -7,9 +7,12 @@ mod mouse_pan;
 use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el, icon, row, text};
 use rune_expressive::{
     Button, ButtonColors, ButtonGroup, ButtonGroupItem, ButtonInteractions, ButtonSize,
-    ButtonStyle, ColorScheme, IconButton, IconButtonStyle, IconButtonWidthOption,
-    MaterialExpressiveTheme, RippleError, ScrollViewport, SplitButtonAction, SplitButtonLayout,
-    ThemeScope, ThemeValues,
+    ButtonStyle, ColorScheme, FloatingActionButtonMenu, FloatingActionButtonMenuItem, IconButton,
+    IconButtonStyle, IconButtonWidthOption, LargeExtendedFloatingActionButton,
+    MaterialExpressiveTheme, MediumExtendedFloatingActionButton, MediumFloatingActionButton,
+    RippleError, ScrollViewport, SmallExtendedFloatingActionButton, SplitButtonAction,
+    SplitButtonLayout, SurfaceScope, TextStyleScope, ThemeScope, ThemeValues,
+    ToggleFloatingActionButton,
 };
 
 const SIZES: [&str; 5] = ["XS", "S", "M", "L", "XL"];
@@ -22,6 +25,7 @@ struct Examples {
     shuffle: bool,
     period: usize,
     offset: i32,
+    menu_open: bool,
     count: u32,
     last: String,
 }
@@ -46,6 +50,12 @@ struct State {
     icons: [ButtonInteractions; 4],
     split: [ButtonInteractions; 2],
     tools: [ButtonInteractions; 2],
+    fab: ButtonInteractions,
+    extended: [ButtonInteractions; 3],
+    play_mix_text: TextStyleScope,
+    play_mix_surface: SurfaceScope,
+    menu: FloatingActionButtonMenu,
+    toggle: ToggleFloatingActionButton,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -73,6 +83,12 @@ impl State {
             icons: Default::default(),
             split: Default::default(),
             tools: Default::default(),
+            fab: ButtonInteractions::new(),
+            extended: Default::default(),
+            play_mix_text: TextStyleScope::new(),
+            play_mix_surface: SurfaceScope::new(),
+            menu: FloatingActionButtonMenu::new(),
+            toggle: ToggleFloatingActionButton::new("Quick actions").medium(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -84,9 +100,13 @@ impl State {
         for actions in [&self.buttons[..], &self.icons, &self.split, &self.tools] {
             changed |= ButtonInteractions::poll_all(actions, tx)?;
         }
+        changed |= self.fab.poll_button(tx)?;
+        changed |= ButtonInteractions::poll_all(&self.extended, tx)?;
         for group in [&self.sizes, &self.periods, &self.navigation] {
             changed |= group.poll(tx)?;
         }
+        changed |= self.toggle.poll(tx)?;
+        changed |= self.menu.poll(tx)?;
         Ok(changed)
     }
 }
@@ -311,11 +331,147 @@ fn groups(
     )
 }
 
+fn fabs(
+    s: &State,
+    cx: &mut Cx<State>,
+    scheme: &ColorScheme,
+    width: f32,
+) -> Result<El, RippleError> {
+    let medium = MediumFloatingActionButton::new("Favorite")
+        .enabled(s.enabled)
+        .view_with_interactions(
+            cx,
+            &s.fab,
+            |tint, size| icon(&glyphs::ICONS[0][0], size).color(tint),
+            |state| state.demo.record("Favorite FAB"),
+        )?;
+    let small = SmallExtendedFloatingActionButton::new("Play mix")
+        .enabled(s.enabled)
+        .view_with_interactions_and_content_builder(
+            cx,
+            &s.play_mix_text,
+            &s.play_mix_surface,
+            &s.extended[0],
+            |cx| {
+                rune_expressive::text(cx, "Play mix")
+                    .expect("gallery theme")
+                    .expect("valid FAB text")
+            },
+            |state| {
+                state.demo.playing = true;
+                state.demo.record("Play mix");
+            },
+        )?;
+    let medium_extended = MediumExtendedFloatingActionButton::new("New note")
+        .enabled(s.enabled)
+        .view_with_interactions_and_icon(
+            cx,
+            &s.extended[1],
+            |tint, size| icon(&glyphs::EDIT, size).color(tint),
+            |state| state.demo.record("New note"),
+        )?;
+    let large = LargeExtendedFloatingActionButton::new("Archive")
+        .enabled(s.enabled)
+        .view_with_interactions_and_icon(
+            cx,
+            &s.extended[2],
+            |tint, size| icon(&glyphs::ARCHIVE, size).color(tint),
+            |state| state.demo.record("Archive"),
+        )?;
+    let hint = label(
+        "Medium, small, medium and large",
+        13.0,
+        400.0,
+        scheme.on_surface_variant,
+    );
+    Ok(
+        panel(scheme, "05", "Floating action buttons", width, Some(hint)).child(
+            row()
+                .items_center()
+                .gap(16.0)
+                .flex_wrap()
+                .child(medium)
+                .child(small)
+                .child(medium_extended)
+                .child(large),
+        ),
+    )
+}
+
+fn fab_menu(
+    s: &State,
+    cx: &mut Cx<State>,
+    scheme: &ColorScheme,
+    width: f32,
+) -> Result<El, RippleError> {
+    let trigger = s.toggle.view_with_progress(
+        cx,
+        s.demo.menu_open,
+        |tint, size, progress| {
+            let glyph = if progress >= 0.5 {
+                &glyphs::CLOSE
+            } else {
+                &glyphs::CREATE
+            };
+            icon(glyph, size).color(tint)
+        },
+        |state, checked| {
+            state.demo.menu_open = checked;
+            state
+                .demo
+                .record(if checked { "Menu open" } else { "Menu closed" });
+        },
+    )?;
+    // The toggle has no disabled variant. Keep its visual, but suppress input
+    // and focus at the caller boundary along with the menu items below.
+    let trigger = if s.enabled {
+        trigger
+    } else {
+        trigger.disabled(true).inert().opacity(0.38)
+    };
+    let items = [
+        FloatingActionButtonMenuItem::new("Favorite")
+            .icon(&glyphs::ICONS[0][0])
+            .enabled(s.enabled),
+        FloatingActionButtonMenuItem::new("Star")
+            .icon(&glyphs::ICONS[2][0])
+            .enabled(s.enabled),
+        FloatingActionButtonMenuItem::new("Share")
+            .icon(&glyphs::SHARE)
+            .enabled(s.enabled),
+    ];
+    let menu = s
+        .menu
+        .view(cx, s.demo.menu_open, trigger, &items, |state, index| {
+            state.demo.menu_open = false;
+            state.demo.record(format!("Quick action {}", index + 1));
+        })?;
+    let menu = if s.enabled {
+        menu
+    } else {
+        menu.disabled(true).inert()
+    };
+    let hint = label(
+        "Anchored to the end",
+        13.0,
+        400.0,
+        scheme.on_surface_variant,
+    );
+    Ok(panel(scheme, "06", "FAB menu", width, Some(hint)).child(
+        col()
+            .w_full()
+            .h(340.0)
+            .justify_end()
+            .items_end()
+            .child(menu),
+    ))
+}
+
 fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleError> {
     let message = if !s.enabled {
         "Examples disabled"
     } else if s.demo.count == 0 {
-        "Try a button"
+        "Try a button or FAB"
     } else {
         &s.demo.last
     };
@@ -339,7 +495,14 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
         )
         .child(label(message, 14.0, 500.0, scheme.on_surface).shrink());
     let toggle = Button::outlined(if s.enabled { "Disable" } else { "Enable" })
-        .view_with_interactions(cx, &s.tools[0], |state| state.enabled = !state.enabled)?;
+        .view_with_interactions(cx, &s.tools[0], |state| {
+            state.enabled = !state.enabled;
+            if !state.enabled {
+                state.demo.menu_open = false;
+                state.menu.clear();
+                state.toggle.clear();
+            }
+        })?;
     let reset = Button::text("Reset").view_with_interactions(cx, &s.tools[1], |state| {
         state.demo = Examples::default();
         state.enabled = true;
@@ -384,6 +547,14 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, RippleError> {
                 .child(split(s, cx, scheme, half)?),
         )
         .child(groups(s, cx, scheme, width)?)
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .flex_wrap()
+                .child(fabs(s, cx, scheme, half)?)
+                .child(fab_menu(s, cx, scheme, half)?),
+        )
         .child(status(s, cx, scheme)?))
 }
 
@@ -399,7 +570,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .h_full()
             .fill(ThemeValues::current(cx).color_scheme.background)
             .role("region")
-            .label("Button examples")
+            .label("Component examples")
             .focusable(true)
             .keyboard_focus_only()
             .scroll_margin(8.0)

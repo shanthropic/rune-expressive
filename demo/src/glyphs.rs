@@ -45,3 +45,28 @@ pub static SHUFFLE: Icon = Icon {
     view: 24.0,
     body: r#"<path stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" d="M3 6H6L9 9M14 15L17 18H21M18 15L21 18L18 21M3 18H6L17 6H21M18 3L21 6L18 9"/>"#,
 };
+pub static CREATE: Icon = Icon {
+    name: "create",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" d="M12 5V19M5 12H19"/>"#,
+};
+pub static EDIT: Icon = Icon {
+    name: "edit",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" d="M4 20L8.5 19L20 7.5L16.5 4L5 15.5ZM14.5 6L18 9.5"/>"#,
+};
+pub static SHARE: Icon = Icon {
+    name: "share",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" d="M12 16V4M7 9L12 4L17 9M5 20H19"/>"#,
+};
+pub static ARCHIVE: Icon = Icon {
+    name: "archive",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" d="M4 5H20V10H4ZM6 10V20H18V10M10 15H14"/>"#,
+};
+pub static CLOSE: Icon = Icon {
+    name: "close",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" d="M5 5L19 19M5 19L19 5"/>"#,
+};

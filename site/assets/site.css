@@ -109,6 +109,15 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .button-groups span { background: #f3fffa; font-size: clamp(.75rem, 4.7cqi, 1.05rem); border-radius: 50px 8px 8px 50px; padding-inline: .92em; }
 .button-groups span:nth-child(2) { background: #196052; color: white; border-radius: 50px; }
 .button-groups span:last-child { border-radius: 8px 50px 50px 8px; }
+.floating-action-buttons { background: light-dark(#e8ddff, #34275a); }
+.floating-action-buttons span { background: light-dark(#6750a4, #d0bcff); color: light-dark(#fff, #36265d); border-radius: 28px; padding: .95em; }
+.floating-action-buttons span .icon { height: 1.7em; width: 1.7em; }
+.extended-fabs { background: light-dark(#d8f3e7, #173b31); }
+.extended-fabs span { background: light-dark(#196052, #9fd8c2); color: light-dark(#f3fffa, #123329); padding: .62em 1.15em; }
+.fab-menu { background: light-dark(#ffe7dc, #472b21); flex-direction: column; gap: 5px; }
+.fab-menu span { background: light-dark(#94400c, #ffb083); color: light-dark(#fff, #4a2511); border-radius: 14px; padding: .34em; }
+.fab-menu span .icon { height: 1.05em; width: 1.05em; }
+.fab-menu span:last-child { border-radius: 99px; padding: .42em; background: light-dark(#5e2a06, #ffd6bb); }
 
 /* Guides */
 .guide { max-width: 74rem; margin: 0 auto 64px; }

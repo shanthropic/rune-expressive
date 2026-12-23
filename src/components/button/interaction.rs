@@ -625,7 +625,7 @@ impl ButtonInteractions {
         self.0.radius.set(0.0);
     }
 
-    pub(super) fn attach<S: 'static>(&self, target: El, enabled: bool) -> El {
+    pub(crate) fn attach<S: 'static>(&self, target: El, enabled: bool) -> El {
         if !enabled {
             return target;
         }
@@ -681,7 +681,8 @@ impl ButtonInteractions {
                     move |_: &mut S, hits, tx| {
                         tx.live_only();
                         if !tx.window_visible()
-                            || state.motion.borrow().as_ref().is_none_or(|m| !m.enabled)
+                            || state.layout.borrow().is_none()
+                            || state.motion.borrow().as_ref().is_some_and(|m| !m.enabled)
                         {
                             return;
                         }

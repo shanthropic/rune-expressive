@@ -23,11 +23,14 @@ ${cargo.split('[patch.crates-io]')[1].split('\n[')[0].trim()}`
 
 const origin = process.env.SITE_ORIGIN ? new URL(process.env.SITE_ORIGIN).origin : ''
 const icon = (name: string) => `<svg class="icon icon-${name}" aria-hidden="true"><use href="/assets/icons.svg#${name}"></use></svg>`
-const previews = [
-  ['buttons', 'Button', '<span>Save</span>'],
-  ['icon-buttons', 'IconButton', `<span>${icon('heart')}</span>`],
-  ['split-buttons', 'SplitButtonLayout', `<span>${icon('play')} Play</span><span>${icon('shuffle')}</span>`],
-  ['button-groups', 'ButtonGroup', `<span>Day</span><span>${icon('check')}Week</span><span>Month</span>`],
+const previews: [string, string, string, string][] = [
+  ['buttons', 'Button', 'button', '<span>Save</span>'],
+  ['icon-buttons', 'IconButton', 'icon_button', `<span>${icon('heart')}</span>`],
+  ['split-buttons', 'SplitButtonLayout', 'split_button', `<span>${icon('play')} Play</span><span>${icon('shuffle')}</span>`],
+  ['button-groups', 'ButtonGroup', 'button_group', `<span>Day</span><span>${icon('check')}Week</span><span>Month</span>`],
+  ['floating-action-buttons', 'MediumFloatingActionButton', 'fab', `<span>${icon('heart')}</span>`],
+  ['extended-fabs', 'SmallExtendedFloatingActionButton', 'fab', `<span>${icon('play')}Play mix</span>`],
+  ['fab-menu', 'FloatingActionButtonMenu', 'fab', `<span>${icon('heart')}</span><span>${icon('shuffle')}</span><span>${icon('close')}</span>`],
 ]
 const sections = [
   ['/', 'Home', 'home'], ['/get-started/', 'Get started', 'start'],
@@ -56,8 +59,7 @@ const start = guide('get-started', 'rune_expressive', 'index.html')
 const foundations = guide('foundations', 'MaterialExpressiveTheme', 'theme/struct.MaterialExpressiveTheme.html')
 type Guide = ReturnType<typeof guide>
 type Component = Guide & { key: string, preview: string }
-const components: Component[] = previews.map(([key, symbol, preview]) => {
-  const module = key.replaceAll('-', '_').slice(0, -1)
+const components: Component[] = previews.map(([key, symbol, module, preview]) => {
   return { ...guide(`components/${key}`, symbol, `components/${module}/struct.${symbol}.html`), key, preview }
 })
 const guides = [start, ...components, foundations]

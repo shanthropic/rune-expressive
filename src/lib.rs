@@ -10,7 +10,7 @@
 //! memo reuse. Shape paint, child clipping, and shadows have separate renderer
 //! contracts; see [`shape`] before applying a custom outline to a container.
 //! [`components`] provides themed text, surfaces, buttons, icon buttons,
-//! split buttons and button groups.
+//! split buttons, button groups and floating action buttons.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
@@ -120,6 +120,13 @@
 //! from adjacent buttons. Call
 //! [`ButtonGroup::clear`] before replacing or reordering actions so a pending
 //! release cannot activate a different action at the same index.
+//!
+//! [`MediumFloatingActionButton`] and the extended FABs share
+//! [`ButtonInteractions`] for indication and elevation. Retain and poll
+//! [`ToggleFloatingActionButton`] and [`FloatingActionButtonMenu`] separately;
+//! the caller owns their checked and expanded states. Clear retained controls
+//! when removing them. FAB content builders accept retained [`TextStyleScope`]
+//! and [`SurfaceScope`] values to scope foreground, typography and tonal elevation.
 
 pub mod color;
 pub mod components;
@@ -148,6 +155,19 @@ pub use components::button_group::ButtonGroup;
 pub use components::button_group::ButtonGroupDefaults;
 pub use components::button_group::ButtonGroupItem;
 pub use components::button_group::ButtonGroupSlot;
+pub use components::fab::FloatingActionButtonAlignment;
+pub use components::fab::FloatingActionButtonColors;
+pub use components::fab::FloatingActionButtonDefaults;
+pub use components::fab::FloatingActionButtonElevation;
+pub use components::fab::FloatingActionButtonMenu;
+pub use components::fab::FloatingActionButtonMenuItem;
+pub use components::fab::FloatingActionButtonSize;
+pub use components::fab::LargeExtendedFloatingActionButton;
+pub use components::fab::MediumExtendedFloatingActionButton;
+pub use components::fab::MediumFloatingActionButton;
+pub use components::fab::SmallExtendedFloatingActionButton;
+pub use components::fab::ToggleFloatingActionButton;
+pub use components::fab::ToggleFloatingActionButtonDefaults;
 pub use components::icon_button::IconButton;
 pub use components::icon_button::IconButtonColors;
 pub use components::icon_button::IconButtonDefaults;
