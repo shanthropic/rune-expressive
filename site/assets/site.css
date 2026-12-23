@@ -118,6 +118,18 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .fab-menu span { background: light-dark(#94400c, #ffb083); color: light-dark(#fff, #4a2511); border-radius: 14px; padding: .34em; }
 .fab-menu span .icon { height: 1.05em; width: 1.05em; }
 .fab-menu span:last-child { border-radius: 99px; padding: .42em; background: light-dark(#5e2a06, #ffd6bb); }
+.loading-indicators, .wavy-progress { background: var(--tone); }
+.indicator-pair, .indicator-stack { display: flex; align-items: center; justify-content: center; gap: 24px; }
+.indicator-pair { width: 100%; }
+.indicator-pair svg { fill: var(--indicator-primary); flex: none; }
+.indicator-contained rect { fill: var(--indicator-primary-container); }
+.indicator-contained g { fill: var(--indicator-on-primary-container); }
+.indicator-stack { flex-direction: column; width: 80%; }
+.indicator-stack svg { flex: none; max-width: 100%; }
+.indicator-linear { overflow: visible; height: auto; }
+.indicator-active { stroke: var(--indicator-primary); }
+.indicator-track { stroke: var(--indicator-secondary-container); }
+.indicator-stop { fill: var(--indicator-primary); }
 
 /* Guides */
 .guide { max-width: 74rem; margin: 0 auto 64px; }

@@ -7,16 +7,49 @@ mod mouse_pan;
 use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el, icon, row, text};
 use rune_expressive::{
     Button, ButtonColors, ButtonGroup, ButtonGroupItem, ButtonInteractions, ButtonSize,
-    ButtonStyle, ColorScheme, FloatingActionButtonMenu, FloatingActionButtonMenuItem, IconButton,
-    IconButtonStyle, IconButtonWidthOption, LargeExtendedFloatingActionButton,
-    MaterialExpressiveTheme, MediumExtendedFloatingActionButton, MediumFloatingActionButton,
-    RippleError, ScrollViewport, SmallExtendedFloatingActionButton, SplitButtonAction,
-    SplitButtonLayout, SurfaceScope, TextStyleScope, ThemeScope, ThemeValues,
+    ButtonStyle, CircularWavyProgressIndicator, ColorScheme, ContainedLoadingIndicator,
+    FloatingActionButtonMenu, FloatingActionButtonMenuItem, IconButton, IconButtonStyle,
+    IconButtonWidthOption, LargeExtendedFloatingActionButton, LinearWavyProgressIndicator,
+    LoadingIndicator, MaterialExpressiveTheme, MediumExtendedFloatingActionButton,
+    MediumFloatingActionButton, RippleError, ScrollViewport, SmallExtendedFloatingActionButton,
+    SplitButtonAction, SplitButtonLayout, SurfaceScope, TextStyleScope, ThemeScope, ThemeValues,
     ToggleFloatingActionButton,
 };
 
 const SIZES: [&str; 5] = ["XS", "S", "M", "L", "XL"];
 const PERIODS: [&str; 3] = ["Day", "Week", "Month"];
+
+struct FeedbackPreview {
+    progress: f32,
+    indeterminate: bool,
+}
+
+impl Default for FeedbackPreview {
+    fn default() -> Self {
+        Self {
+            progress: 0.4,
+            indeterminate: true,
+        }
+    }
+}
+
+impl FeedbackPreview {
+    fn preview_progress(&self) -> f32 {
+        if self.indeterminate {
+            f32::NAN
+        } else {
+            self.progress
+        }
+    }
+
+    fn preview_label(&self) -> &'static str {
+        if self.indeterminate {
+            "Indeterminate"
+        } else {
+            "Determinate preview"
+        }
+    }
+}
 
 #[derive(Default)]
 struct Examples {
@@ -26,6 +59,8 @@ struct Examples {
     period: usize,
     offset: i32,
     menu_open: bool,
+    loading: FeedbackPreview,
+    wavy: FeedbackPreview,
     count: u32,
     last: String,
 }
@@ -34,6 +69,14 @@ impl Examples {
     fn record(&mut self, action: impl Into<String>) {
         self.count += 1;
         self.last = action.into();
+    }
+
+    fn feedback_mut(&mut self, loading: bool) -> &mut FeedbackPreview {
+        if loading {
+            &mut self.loading
+        } else {
+            &mut self.wavy
+        }
     }
 }
 
@@ -56,6 +99,12 @@ struct State {
     play_mix_surface: SurfaceScope,
     menu: FloatingActionButtonMenu,
     toggle: ToggleFloatingActionButton,
+    loading: [LoadingIndicator; 2],
+    contained_loading: [ContainedLoadingIndicator; 2],
+    linear_progress: [LinearWavyProgressIndicator; 2],
+    circular_progress: [CircularWavyProgressIndicator; 2],
+    loading_controls: [ButtonInteractions; 3],
+    progress_controls: [ButtonInteractions; 3],
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -89,26 +138,72 @@ impl State {
             play_mix_surface: SurfaceScope::new(),
             menu: FloatingActionButtonMenu::new(),
             toggle: ToggleFloatingActionButton::new("Quick actions").medium(),
+            loading: std::array::from_fn(|_| LoadingIndicator::new()),
+            contained_loading: std::array::from_fn(|_| ContainedLoadingIndicator::new()),
+            linear_progress: std::array::from_fn(|_| {
+                LinearWavyProgressIndicator::new().size(200.0, 10.0)
+            }),
+            circular_progress: std::array::from_fn(|_| CircularWavyProgressIndicator::new()),
+            loading_controls: Default::default(),
+            progress_controls: Default::default(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
         }
     }
 
-    fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+    fn poll(&self, tx: &mut Tx) -> Result<bool, String> {
         let mut changed = false;
-        for actions in [&self.buttons[..], &self.icons, &self.split, &self.tools] {
-            changed |= ButtonInteractions::poll_all(actions, tx)?;
+        for actions in [
+            &self.buttons[..],
+            &self.icons,
+            &self.split,
+            &self.tools,
+            &self.loading_controls,
+            &self.progress_controls,
+        ] {
+            changed |= ButtonInteractions::poll_all(actions, tx).map_err(demo_error)?;
         }
-        changed |= self.fab.poll_button(tx)?;
-        changed |= ButtonInteractions::poll_all(&self.extended, tx)?;
+        changed |= self.fab.poll_button(tx).map_err(demo_error)?;
+        changed |= ButtonInteractions::poll_all(&self.extended, tx).map_err(demo_error)?;
         for group in [&self.sizes, &self.periods, &self.navigation] {
-            changed |= group.poll(tx)?;
+            changed |= group.poll(tx).map_err(demo_error)?;
         }
-        changed |= self.toggle.poll(tx)?;
-        changed |= self.menu.poll(tx)?;
+        changed |= self.toggle.poll(tx).map_err(demo_error)?;
+        changed |= self.menu.poll(tx).map_err(demo_error)?;
+        for indicator in &self.loading {
+            changed |= indicator.poll(tx).map_err(demo_error)?;
+        }
+        for indicator in &self.contained_loading {
+            changed |= indicator.poll(tx).map_err(demo_error)?;
+        }
+        for indicator in &self.linear_progress {
+            changed |= indicator.poll(tx).map_err(demo_error)?;
+        }
+        for indicator in &self.circular_progress {
+            changed |= indicator.poll(tx).map_err(demo_error)?;
+        }
         Ok(changed)
     }
+
+    fn clear_feedback(&self) {
+        for indicator in &self.loading {
+            indicator.clear();
+        }
+        for indicator in &self.contained_loading {
+            indicator.clear();
+        }
+        for indicator in &self.linear_progress {
+            indicator.clear();
+        }
+        for indicator in &self.circular_progress {
+            indicator.clear();
+        }
+    }
+}
+
+fn demo_error(error: impl std::fmt::Display) -> String {
+    error.to_string()
 }
 
 fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
@@ -467,6 +562,154 @@ fn fab_menu(
     ))
 }
 
+fn feedback_controls(s: &State, cx: &Cx<State>, loading: bool) -> Result<El, RippleError> {
+    let (preview, interactions) = if loading {
+        (&s.demo.loading, &s.loading_controls)
+    } else {
+        (&s.demo.wavy, &s.progress_controls)
+    };
+    let name = if loading { "Loading" } else { "Wavy progress" };
+    let decrease = Button::outlined("−10%")
+        .enabled(s.enabled && preview.progress > 0.0)
+        .view_with_interactions(cx, &interactions[0], move |state| {
+            let preview = state.demo.feedback_mut(loading);
+            preview.progress = ((preview.progress * 10.0 - 1.0).round() / 10.0).max(0.0);
+            let percent = preview.progress * 100.0;
+            state.demo.record(format!("{name} {percent:.0}%"));
+        })?
+        .label(format!("Decrease {name} by 10 percent"));
+    let increase = Button::outlined("+10%")
+        .enabled(s.enabled && preview.progress < 1.0)
+        .view_with_interactions(cx, &interactions[1], move |state| {
+            let preview = state.demo.feedback_mut(loading);
+            preview.progress = ((preview.progress * 10.0 + 1.0).round() / 10.0).min(1.0);
+            let percent = preview.progress * 100.0;
+            state.demo.record(format!("{name} {percent:.0}%"));
+        })?
+        .label(format!("Increase {name} by 10 percent"));
+    let mode = Button::text(if preview.indeterminate {
+        "Show determinate"
+    } else {
+        "Show indeterminate"
+    })
+    .enabled(s.enabled)
+    .view_with_interactions(cx, &interactions[2], move |state| {
+        let preview = state.demo.feedback_mut(loading);
+        preview.indeterminate = !preview.indeterminate;
+        let mode = preview.preview_label();
+        state.demo.record(format!("{name} · {mode}"));
+    })?
+    .label(format!(
+        "Show {} {name}",
+        if preview.indeterminate {
+            "determinate"
+        } else {
+            "indeterminate"
+        }
+    ));
+    Ok(row()
+        .w_full()
+        .items_center()
+        .flex_wrap()
+        .gap(6.0)
+        .child(decrease)
+        .child(increase)
+        .child(mode))
+}
+
+fn feedback_sample(scheme: &ColorScheme, title: &str, indicator: El) -> El {
+    col()
+        .items_center()
+        .gap(10.0)
+        .child(label(title, 13.0, 500.0, scheme.on_surface_variant))
+        .child(indicator)
+}
+
+fn loading_indicators(
+    s: &State,
+    cx: &Cx<State>,
+    scheme: &ColorScheme,
+    width: f32,
+) -> Result<El, String> {
+    let preview = &s.demo.loading;
+    let mut examples = row().w_full().items_center().flex_wrap().gap(24.0);
+    for (index, progress, mode) in [
+        (0, preview.progress, "Determinate"),
+        (1, preview.preview_progress(), preview.preview_label()),
+    ] {
+        examples = examples
+            .child(feedback_sample(
+                scheme,
+                &format!("Standard · {mode}"),
+                s.loading[index]
+                    .view(cx, progress)
+                    .map_err(demo_error)?
+                    .label(format!("Standard loading · {mode}")),
+            ))
+            .child(feedback_sample(
+                scheme,
+                &format!("Contained · {mode}"),
+                s.contained_loading[index]
+                    .view(cx, progress)
+                    .map_err(demo_error)?
+                    .label(format!("Contained loading · {mode}")),
+            ));
+    }
+    let percent = label(
+        format!("{:.0}%", preview.progress * 100.0),
+        13.0,
+        500.0,
+        scheme.on_surface_variant,
+    );
+    Ok(
+        panel(scheme, "07", "Loading indicators", width, Some(percent))
+            .child(examples)
+            .child(feedback_controls(s, cx, true).map_err(demo_error)?),
+    )
+}
+
+fn wavy_progress(
+    s: &State,
+    cx: &Cx<State>,
+    scheme: &ColorScheme,
+    width: f32,
+) -> Result<El, String> {
+    let preview = &s.demo.wavy;
+    let mut linear = row().w_full().items_center().flex_wrap().gap(24.0);
+    let mut circular = row().w_full().items_center().flex_wrap().gap(24.0);
+    for (index, progress, mode) in [
+        (0, preview.progress, "Determinate"),
+        (1, preview.preview_progress(), preview.preview_label()),
+    ] {
+        linear = linear.child(feedback_sample(
+            scheme,
+            &format!("Linear · {mode}"),
+            s.linear_progress[index]
+                .view(cx, progress)
+                .map_err(demo_error)?
+                .label(format!("Linear progress · {mode}")),
+        ));
+        circular = circular.child(feedback_sample(
+            scheme,
+            &format!("Circular · {mode}"),
+            s.circular_progress[index]
+                .view(cx, progress)
+                .map_err(demo_error)?
+                .label(format!("Circular progress · {mode}")),
+        ));
+    }
+    let percent = label(
+        format!("{:.0}%", preview.progress * 100.0),
+        13.0,
+        500.0,
+        scheme.on_surface_variant,
+    );
+    Ok(panel(scheme, "08", "Wavy progress", width, Some(percent))
+        .child(linear)
+        .child(circular)
+        .child(feedback_controls(s, cx, false).map_err(demo_error)?))
+}
+
 fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleError> {
     let message = if !s.enabled {
         "Examples disabled"
@@ -507,6 +750,7 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
         state.demo = Examples::default();
         state.enabled = true;
         state.size = 1;
+        state.clear_feedback();
     })?;
     // Keep the focused action in place when a longer status replaces a short one.
     let footer = if cx.window_size().0 < 400.0 {
@@ -523,7 +767,7 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
         .child(row().items_center().gap(4.0).child(toggle).child(reset)))
 }
 
-fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, RippleError> {
+fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
     let scheme = &ThemeValues::current(cx).color_scheme;
     let width = cx.window_size().0;
     let half = if width >= 616.0 {
@@ -537,30 +781,32 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, RippleError> {
         .h_fit()
         .gap(12.0)
         .fill(scheme.background)
-        .child(buttons(s, cx, scheme, width)?)
+        .child(buttons(s, cx, scheme, width).map_err(demo_error)?)
         .child(
             row()
                 .w_full()
                 .gap(12.0)
                 .flex_wrap()
-                .child(icons(s, cx, scheme, half)?)
-                .child(split(s, cx, scheme, half)?),
+                .child(icons(s, cx, scheme, half).map_err(demo_error)?)
+                .child(split(s, cx, scheme, half).map_err(demo_error)?),
         )
-        .child(groups(s, cx, scheme, width)?)
+        .child(groups(s, cx, scheme, width).map_err(demo_error)?)
         .child(
             row()
                 .w_full()
                 .gap(12.0)
                 .flex_wrap()
-                .child(fabs(s, cx, scheme, half)?)
-                .child(fab_menu(s, cx, scheme, half)?),
+                .child(fabs(s, cx, scheme, half).map_err(demo_error)?)
+                .child(fab_menu(s, cx, scheme, half).map_err(demo_error)?),
         )
-        .child(status(s, cx, scheme)?))
+        .child(loading_indicators(s, cx, scheme, width)?)
+        .child(wavy_progress(s, cx, scheme, width)?)
+        .child(status(s, cx, scheme).map_err(demo_error)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     MaterialExpressiveTheme::provide(&s.theme, &s.scope, cx, |cx| {
-        let content = gallery(s, cx).expect("valid button gallery geometry");
+        let content = gallery(s, cx).expect("valid component gallery geometry");
         let viewport = s.viewport.view(cx, content);
         #[cfg(target_arch = "wasm32")]
         let viewport = s.mouse_pan.bind(viewport);
@@ -579,7 +825,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 fn spec() -> AppSpec<State> {
     AppSpec {
-        poll: Some(|state, _, tx| state.poll(tx).expect("button interactions")),
+        poll: Some(|state, _, tx| {
+            state
+                .poll(tx)
+                .expect("component interactions and feedback motion")
+        }),
         ..AppSpec::new("Rune Expressive", (820.0, 540.0), State::new, view)
     }
 }

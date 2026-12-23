@@ -1,6 +1,6 @@
 # Selected Material 3 Expressive components
 
-**19 selected** · [7 added](#added) · [1 deferred](#deferred) · [11 planned](#planned)
+**19 selected** · [9 added](#added) · [1 deferred](#deferred) · [9 planned](#planned)
 
 Only these 19 components are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
 
@@ -15,6 +15,8 @@ Only these 19 components are in scope. **Wait for an explicit implementation req
 | Floating action buttons (FABs) | [`MediumFloatingActionButton`](src/components/fab.rs) | [Sizes and defaults](site/content/components/floating-action-buttons.md) |
 | Extended FABs | [`SmallExtendedFloatingActionButton`](src/components/fab.rs), [`MediumExtendedFloatingActionButton`](src/components/fab.rs), [`LargeExtendedFloatingActionButton`](src/components/fab.rs) | [Sizes and content](site/content/components/extended-fabs.md) |
 | FAB menu | [`FloatingActionButtonMenu`](src/components/fab/menu.rs), [`FloatingActionButtonMenuItem`](src/components/fab/menu.rs), [`ToggleFloatingActionButton`](src/components/fab/toggle.rs) | [Items and motion](site/content/components/fab-menu.md) |
+| Loading indicator | [`LoadingIndicator`](src/components/loading_indicator.rs), [`ContainedLoadingIndicator`](src/components/loading_indicator.rs) | [Morphs and progress](site/content/components/loading-indicators.md) |
+| Progress indicators | [`LinearWavyProgressIndicator`](src/components/wavy_progress/linear.rs), [`CircularWavyProgressIndicator`](src/components/wavy_progress/circular.rs) | [Waves and progress](site/content/components/wavy-progress.md) |
 
 ## Deferred
 
@@ -24,7 +26,6 @@ Only these 19 components are in scope. **Wait for an explicit implementation req
 
 | Area | Components |
 | --- | --- |
-| Feedback | Loading indicator, Progress indicators |
 | Navigation | App bars, Navigation bar, Navigation rail |
 | Layout | Bottom sheets, Lists, Divider |
 | Input and selection | Menus, Search, Radio button |

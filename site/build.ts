@@ -23,6 +23,85 @@ ${cargo.split('[patch.crates-io]')[1].split('\n[')[0].trim()}`
 
 const origin = process.env.SITE_ORIGIN ? new URL(process.env.SITE_ORIGIN).origin : ''
 const icon = (name: string) => `<svg class="icon icon-${name}" aria-hidden="true"><use href="/assets/icons.svg#${name}"></use></svg>`
+
+// Static HTML cannot mount retained Rune controllers without WebGPU. Read their
+// constructor defaults for stationary illustrations, never a second frame loop.
+// Fail on a source change rather than silently publishing stale token values.
+function librarySource(path: string) {
+  return readFileSync(`src/${path}.rs`, 'utf8')
+}
+
+function sourceMatch(source: string, pattern: RegExp, label: string) {
+  const match = source.match(pattern)
+  if (!match) throw Error(`Missing ${label} for the static indicator adapter.`)
+  return match
+}
+
+function defaultConfig(path: string) {
+  const source = librarySource(path)
+  const defaults = source.match(/impl Default for Config\s*\{\s*fn default\(\) -> Self\s*\{\s*Self\s*\{([\s\S]*?)\n\s*\}/)
+  return defaults?.[1] ?? sourceMatch(source, /pub fn new\(\) -> Self\s*\{\s*Self\s*\{\s*config: Config\s*\{([\s\S]*?)\n\s*\}/, path)[1]
+}
+
+function defaultNumber(source: string, field: string) {
+  return Number(sourceMatch(source, new RegExp(`\\b${field}:\\s*(?:f32\\s*=\\s*)?([0-9]+(?:\\.[0-9]+)?)(?=\\s*[,;])`), field)[1])
+}
+
+function defaultSize(source: string) {
+  const match = sourceMatch(source, /\bsize:\s*\[([0-9.]+),\s*([0-9.]+)\]/, 'indicator size')
+  return [Number(match[1]), Number(match[2])]
+}
+
+function previewColors() {
+  const source = librarySource('color')
+  const expressive = sourceMatch(source, /pub fn expressive_light\(\) -> Self\s*\{([\s\S]*?)\.\.Self::light\(\)/, 'Expressive colors')[1]
+  return ['primary', 'primary_container', 'on_primary_container', 'secondary_container'].map(role => {
+    const [, light, dark] = sourceMatch(source, new RegExp(`\\b${role}: \\w+ = \\((\\w+), (\\w+)\\)`), role)
+    const override = expressive.match(new RegExp(`\\b${role}: PaletteToken::(\\w+)\\.color\\(\\)`))?.[1]
+    const hex = (token: string) => `#${sourceMatch(source, new RegExp(`\\b${token} = 0xFF([0-9A-Fa-f]{6})`), token)[1]}`
+    return `--indicator-${role.replaceAll('_', '-')}:light-dark(${hex(override || light)},${hex(dark)})`
+  }).join(';')
+}
+
+function loadingPreview() {
+  const source = librarySource('components/loading_indicator')
+  const width = defaultNumber(source, 'CONTAINER_WIDTH_DP')
+  const height = defaultNumber(source, 'CONTAINER_HEIGHT_DP')
+  const active = defaultNumber(source, 'INDICATOR_SIZE_DP')
+  // Original decorative glyph; it is not a sampled frame of the morph sequence.
+  const glyph = `<g transform="translate(${width / 2} ${height / 2}) scale(${active / 40})"><path d="M0-20C5-20 5-11 10-10S20-6 20 0 11 5 10 10 6 20 0 20-5 11-10 10-20 6-20 0-11-5-10-10-6-20 0-20Z"/></g>`
+  return `<div class="indicator-pair" style="${previewColors()}"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${glyph}</svg><svg class="indicator-contained" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="${Math.min(width, height) / 2}"/>${glyph}</svg></div>`
+}
+
+function wavyPreview() {
+  const linear = defaultConfig('components/wavy_progress/linear')
+  const circular = defaultConfig('components/wavy_progress/circular')
+  const stroke = defaultNumber(librarySource('components/wavy_progress'), 'width')
+  const [width, height] = defaultSize(linear)
+  const wavelength = defaultNumber(linear, 'wavelength')
+  const gap = defaultNumber(linear, 'gap')
+  const stop = defaultNumber(linear, 'stop')
+  const end = width * .62
+  const line = Array.from({ length: 73 }, (_, index) => {
+    const x = stroke / 2 + (end - stroke / 2) * index / 72
+    const y = height / 2 + Math.sin(x / wavelength * Math.PI * 2) * (height - stroke) / 2
+    return `${index ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`
+  }).join(' ')
+  const size = defaultNumber(circular, 'size')
+  const ringWavelength = defaultNumber(circular, 'wavelength')
+  const ringGap = defaultNumber(circular, 'gap')
+  const radius = size / 2 - stroke
+  const waves = Math.max(1, Math.round(Math.PI * 2 * radius / ringWavelength))
+  const trackLength = Math.max(0, Math.PI * 2 * radius * .38 - 2 * (ringGap + stroke))
+  const trackStart = 360 * .62 - 90 + (ringGap + stroke) / radius * 180 / Math.PI
+  const ring = Array.from({ length: 97 }, (_, index) => {
+    const angle = -Math.PI / 2 + Math.PI * 2 * .62 * index / 96
+    const r = radius + Math.sin((angle + Math.PI / 2) * waves) * stroke / 2
+    return `${index ? 'L' : 'M'}${(size / 2 + Math.cos(angle) * r).toFixed(2)} ${(size / 2 + Math.sin(angle) * r).toFixed(2)}`
+  }).join(' ')
+  return `<div class="indicator-stack" style="${previewColors()}"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="none" stroke-width="${stroke}" stroke-linecap="round"><circle class="indicator-track" cx="${size / 2}" cy="${size / 2}" r="${radius}" stroke-dasharray="${trackLength} ${Math.PI * 2 * radius}" transform="rotate(${trackStart} ${size / 2} ${size / 2})"/><path class="indicator-active" d="${ring}"/></svg><svg class="indicator-linear" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" fill="none" stroke-width="${stroke}" stroke-linecap="round"><path class="indicator-track" d="M${end + gap + stroke} ${height / 2}H${width - stroke / 2}"/><path class="indicator-active" d="${line}"/><circle class="indicator-stop" cx="${width - stop / 2}" cy="${height / 2}" r="${stop / 2}" stroke="none"/></svg></div>`
+}
+
 const previews: [string, string, string, string][] = [
   ['buttons', 'Button', 'button', '<span>Save</span>'],
   ['icon-buttons', 'IconButton', 'icon_button', `<span>${icon('heart')}</span>`],
@@ -31,6 +110,8 @@ const previews: [string, string, string, string][] = [
   ['floating-action-buttons', 'MediumFloatingActionButton', 'fab', `<span>${icon('heart')}</span>`],
   ['extended-fabs', 'SmallExtendedFloatingActionButton', 'fab', `<span>${icon('play')}Play mix</span>`],
   ['fab-menu', 'FloatingActionButtonMenu', 'fab', `<span>${icon('heart')}</span><span>${icon('shuffle')}</span><span>${icon('close')}</span>`],
+  ['loading-indicators', 'LoadingIndicator', 'loading_indicator', loadingPreview()],
+  ['wavy-progress', 'LinearWavyProgressIndicator', 'wavy_progress', wavyPreview()],
 ]
 const sections = [
   ['/', 'Home', 'home'], ['/get-started/', 'Get started', 'start'],
