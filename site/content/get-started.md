@@ -4,7 +4,7 @@ Run a desktop app with one button that counts presses.
 
 ## Create the app
 
-With Rust 1.99.1, create the app next to your local `rune-expressive` checkout.
+With Rust 1.99.1, create an app. Cargo fetches [Rune Expressive from GitHub](https://github.com/shanthropic/rune-expressive); no local checkout is needed.
 
 ```sh
 cargo new --bin hello-rune --edition 2024

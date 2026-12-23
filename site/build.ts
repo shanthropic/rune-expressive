@@ -15,7 +15,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-rune-expressive = { path = "../rune-expressive" }
+rune-expressive = { git = "${project}" }
 rune = { git = "${git}", rev = "${rev}" }
 
 [patch.crates-io]
