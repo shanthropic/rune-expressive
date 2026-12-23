@@ -10,7 +10,8 @@
 //! memo reuse. Shape paint, child clipping, and shadows have separate renderer
 //! contracts; see [`shape`] before applying a custom outline to a container.
 //! [`components`] provides themed text, surfaces, buttons, icon buttons,
-//! split buttons, button groups and floating action buttons.
+//! split buttons, button groups, floating action buttons, loading indicators and
+//! wavy progress indicators.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
@@ -127,6 +128,12 @@
 //! the caller owns their checked and expanded states. Clear retained controls
 //! when removing them. FAB content builders accept retained [`TextStyleScope`]
 //! and [`SurfaceScope`] values to scope foreground, typography and tonal elevation.
+//!
+//! Retain [`LoadingIndicator`], [`ContainedLoadingIndicator`],
+//! [`LinearWavyProgressIndicator`] and [`CircularWavyProgressIndicator`] per visual.
+//! Their `view` methods accept finite progress or `f32::NAN` for indeterminate
+//! operation. Poll mounted controllers from the application poll hook; live paint
+//! updates do not require a view rebuild. Call `clear` when removing a controller.
 
 pub mod color;
 pub mod components;
@@ -174,6 +181,10 @@ pub use components::icon_button::IconButtonDefaults;
 pub use components::icon_button::IconButtonShapes;
 pub use components::icon_button::IconButtonStyle;
 pub use components::icon_button::IconButtonWidthOption;
+pub use components::loading_indicator::ContainedLoadingIndicator;
+pub use components::loading_indicator::LoadingIndicator;
+pub use components::loading_indicator::LoadingIndicatorDefaults;
+pub use components::loading_indicator::LoadingIndicatorError;
 pub use components::split_button::SplitButtonAction;
 pub use components::split_button::SplitButtonDefaults;
 pub use components::split_button::SplitButtonLayout;
@@ -181,6 +192,11 @@ pub use components::surface::surface;
 pub use components::text::text;
 pub use components::text::with_override as text_with_override;
 pub use components::text::with_style as text_with_style;
+pub use components::wavy_progress::CircularWavyProgressIndicator;
+pub use components::wavy_progress::LinearWavyProgressIndicator;
+pub use components::wavy_progress::ProgressIndicatorError;
+pub use components::wavy_progress::WavyProgressStroke;
+pub use components::wavy_progress::default_wavy_amplitude;
 pub use elevation::AbsoluteTonalElevation;
 pub use elevation::AnimatedElevation;
 pub use elevation::Elevation;
