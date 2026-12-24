@@ -37,4 +37,4 @@ Retain one `ScrollViewport` for each bounded scroll area. Use `view_x` for horiz
 state.viewport.view(cx, content).key("feed").w_full().h(600.0)
 ```
 
-Touch can stretch overflowing content. Reduced motion and CPU rendering use native feedback. Browser wheels stop at the edge. The [playground](/playground/) also routes mouse drags through `MousePan`. That adapter needs host input access.
+Touch can stretch overflowing content. Reduced motion and CPU rendering use native feedback. Browser wheels stop at the edge. Add `.scroll_mouse_drag(true)` to enable Rune's native mouse dragging, as in the [playground](/playground/). Rune handles click cancellation and momentum without a browser input bridge.

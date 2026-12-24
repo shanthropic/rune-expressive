@@ -16,10 +16,7 @@ edition = "2024"
 
 [dependencies]
 rune-expressive = { git = "${project}" }
-rune = { git = "${git}", rev = "${rev}" }
-
-[patch.crates-io]
-${cargo.split('[patch.crates-io]')[1].split('\n[')[0].trim()}`
+rune = { git = "${git}", rev = "${rev}" }`
 
 const origin = process.env.SITE_ORIGIN ? new URL(process.env.SITE_ORIGIN).origin : ''
 const icon = (name: string) => `<svg class="icon icon-${name}" aria-hidden="true"><use href="/assets/icons.svg#${name}"></use></svg>`

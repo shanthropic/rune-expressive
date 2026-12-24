@@ -13,7 +13,7 @@ cd hello-rune
 
 ## Cargo.toml
 
-Replace `hello-rune/Cargo.toml` with this manifest. In an existing workspace, put all nine patches in the workspace root. Keep Rune on the same Git revision everywhere.
+Replace `hello-rune/Cargo.toml` with this manifest. Keep Rune on the same Git source and revision throughout the dependency graph. No dependency patches are required.
 
 ```toml
 {{manifest}}
