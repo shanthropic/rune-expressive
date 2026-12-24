@@ -11,5 +11,5 @@ Follow the [root guidance](../AGENTS.md) and [component selection](../COMPONENTS
 
 ## Build and verify
 
-- Run `bash demo/build-web.sh` from the repository root. Edit `src/`, `index.html` or the build script directly. `demo/web/` and `demo/target/` are generated.
+- Run `bash demo/build-web.sh` from the repository root. Because `demo/Cargo.toml` fetches `rune-expressive` from GitHub, apply a temporary local-crate Cargo override to both build and metadata commands when running against unpublished library changes (see [site/README.md](../site/README.md)). Edit `src/`, `index.html` or the build script directly. `demo/web/` and `demo/target/` are generated.
 - Rebuild the [site](../site/README.md) to refresh its playground. Verify the affected examples and controls with keyboard and pointer input, including disabled states, scrolling and narrow layouts.

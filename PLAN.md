@@ -10,8 +10,19 @@ The scope covers the Expressive theme and its shared tokens, shapes, motion, lay
 | --- | --- |
 | [AndroidX Material3][m3] `1.6.0-alpha03` at `eb1a68925b0b9759246783c594a7533e600dbc8c` | `MaterialExpressiveTheme`, its scheme factories, the shared [tokens][tokens] and their consumers define parity. The light and dark tables carry `v0_210`. Other shared tables carry `41.1.19`. |
 | [Material3 dependencies][deps] | Use the declared `graphics-shapes:1.1.0` and `animation-core:1.13.0-alpha03`. Their monorepo tip versions differ. Use [Material3 ripple][ripple] and Compose Foundation from that checkout where Gradle uses project dependencies. |
-| [Rune][rune] `40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767` | Use the public API pinned in [Cargo.toml](Cargo.toml). Implement in this crate and preserve upstream attribution. |
+| [Rune][rune] `6e57ad774e94b3409cd24ba138678b43e7e9ff5a` | Use the public API pinned in [Cargo.toml](Cargo.toml). Implement in this crate and preserve upstream attribution. |
 | [floor/material][js] `fb3661eede1011286667f4943f5fd3d8b812dd9e` | Third-party web library `material` 3.18.0. Its 47 color roles, CSS springs and older shape sources differ from the AndroidX pin. Use it for comparison only. |
+
+### Rune migration
+
+The current revision was shallow-cloned from upstream `dev` and compared with the previous `40da3c0` checkout. Both references remain read-only.
+
+- Remove the nine dependency patches: upstream now owns the windowing, accessibility, GPU, shader and text implementations that replaced those packages. Consumers no longer need a patch table.
+- Select the library's semantic-tree, CPU capture, grid, icon, layer, selection and custom-shader (including Metal WGSL) capabilities explicitly; these imply the full runtime and text stack without redundant feature entries. Apps still select platform accessibility, fonts and backends; Rune's default features provide them for the demo and setup example.
+- Replace the removed `MousePan` API and browser touch bridge with native `El::scroll_mouse_drag(true)`. The stretch layer is available before the first mouse or touch gesture, not installed after detecting touch.
+- Observe passive `on_pressing_change` ownership instead of repeatedly inspecting capture state. Keep only the Material touch-feedback delay, the one-time viewport lookup, and the mount-time focus check (`read_elements_erased` remains in `on_mount_handler`, while key preview uses `tx.key_on_focused()`); Rune owns cancellation and scroll arbitration.
+- Use exact visual layout callbacks, compact native text inputs, fallible spring construction, allocation-free line segments, and the public runtime environment accessor. Native curve overrides follow current timing and coefficient rules, while the Material reference evaluator remains independent.
+- Keep arbitrary-shape snapshot masks and indexed wavy-path segmentation: upstream still lacks a documented live arbitrary-path clip or reusable contour segment extractor. Preserve logical corners for Rune RTL mirroring and final-size Material cubic conversion. Renderer improvements do not establish pixel equivalence.
 
 ## Architecture
 
@@ -134,8 +145,8 @@ The [crate docs](src/lib.rs) describe the default setup. The demo overrides the 
 **Consumer setup**
 
 1. Add `rune-expressive` to the app. For example, a sibling checkout can use `rune-expressive = { path = "../rune-expressive" }` in `[dependencies]`.
-2. Copy the `rune` dependency from [Cargo.toml](Cargo.toml). Public Rune types require the same Git URL and `rev`. Keep `default-features = false` in this library. The app selects platform features and fonts.
-3. Copy all nine `[patch.crates-io]` entries to the consuming **workspace root**. Cargo ignores patches in dependencies. Check for a single Rune source and revision with `cargo tree -i rune`. Some platform patches can be unused.
+2. Use the same Rune Git URL and `rev` as [Cargo.toml](Cargo.toml) so public Rune types agree. Keep `default-features = false` and explicit required capabilities in this library (including `metal-wgsl-compiler` so lean Apple consumers with `metal-backend` can compile `stretch.wgsl`). The app selects its remaining platform features and fonts, or enables Rune's defaults.
+3. No dependency patches are required. Rune now owns its windowing, accessibility, GPU and text implementations. Check for a single Rune source and revision with `cargo tree -i rune`.
 
 **Current API example**
 
@@ -176,15 +187,15 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
 
 **Earlier consumer check at the baseline.** A separate clean Cargo workspace resolved Rune at one source and revision with `cargo tree -i rune`. The documented view reported body-large metrics and foreground correctly. Runtime checks passed for a light-to-dark change, nested style override, inherited shapes, restored sibling values and a live animation reaching idle. This was a headless consumer/API check, not a GPU rendering comparison.
 
-**Repeat** the check in an ordinary consuming app without `sources/`. Exercise the public setup after every export or dependency change. A [Rune CLI starter][rune-cli] can generate the pinned Git dependency and root patch block when used by the app, but the app still has to resolve the same Rune source.
+**Repeat** the check in an ordinary consuming app without `sources/`. Exercise the public setup after every export or dependency change. When using a [Rune CLI starter][rune-cli], align its generated Rune dependency with the library's source and revision. No root patch block is required.
 
 ## What still depends on Rune or the host
 
 | Area | Boundary at the pinned revision |
 | --- | --- |
 | Drawing | Fill, clipping, shadow casting and hit testing are independent. Native rounded clips clamp at half the shorter side. Mixed radii quantize in 0.5 or 2 px increments and saturate at 254 px. `CompositorClip` masks pixels or CPU snapshots. Guaranteed live path clipping and matching shadows require host rendering. Shader fallback can draw unmasked content. Return explicit errors for unsupported geometry. The common ripple renderer differs from Android’s native `RippleDrawable`. |
-| Input and layout | The host supplies visibility, layering and expanded candidates. `on_any_press` observes window-wide downs and cannot identify the eventual winner or supply passive release-outside and scroll cancellation. A drag recognizer changes arbitration. Rune lacks Compose's automatic alignment-line propagation and parent measure policy. |
-| Text rendering | Rune and Parley can differ from Android in font metrics, paragraph-wide fixed baselines, trimming, font padding, minimum-line reservation and mixed spans. Height-driven ellipsis needs an available height and line measurement. Keep unsupported combinations explicit. |
+| Input and layout | The host supplies visibility, layering and expanded candidates. `on_any_press` observes window-wide downs and cannot identify the eventual winner; use passive `on_pressing_change` for ownership changes, including release outside and scroll cancellation. A drag recognizer changes arbitration. Rune lacks Compose's automatic alignment-line propagation and parent measure policy. |
+| Text rendering | Rune's text stack can differ from Android in font metrics, paragraph-wide fixed baselines, trimming, font padding, minimum-line reservation and mixed spans. Height-driven ellipsis needs an available height and line measurement. Keep unsupported combinations explicit. |
 | Platform services | A host can supply a complete `ColorScheme`. Acquiring Android dynamic colors is outside the portable scope. Rune lacks Android system tonal resources, original wide-gamut color-space identity and per-element native selection handle tint. AndroidX precision-pointer sizing is disabled by default at this revision. |
 | Motion | The public scaled `Tx` clock lacks a resume subscription. An unfinished animation keeps a wake during pause. Completed motion stops scheduling. Platform rounding can affect the spring duration estimator in extreme cases. |
 
@@ -192,7 +203,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
 
 The acceptance cases in this plan specify behavior. Follow [AGENTS.md](AGENTS.md): do not create, write or modify tests, fixtures, snapshots or benchmarks unless the user explicitly asks.
 
-The integrated implementation passed formatting, the locked offline library build, all 10 existing library tests, strict Clippy and rustdoc, and `git diff --check`. The documented view type-checked against the library. The demo compiled with a single pinned Rune revision. The suite exercises press pairing, touch arbitration, ripple timing, mask pixels and text layout. It does not independently verify the new overflow replay, keyboard lifecycle, theme identity, all motion samples or the full catalog.
+The Rune migration passed formatting, the locked offline library build, all 28 existing library tests, strict library and demo Clippy, strict rustdoc, the WebAssembly release build, the site build and `git diff --check`. The generated setup example type-checked with a temporary local override of the unpublished library Git dependency; the demo used the same override and a single pinned Rune revision. Browser checks covered GPU startup without warnings, pointer and keyboard activation, native vertical mouse dragging with click cancellation, and setup documentation at 360 and 1280 px in both themes. Read-only review checked focus reattachment, inline-link exclusion and press pairing. The suite exercises press pairing, touch arbitration, ripple timing, mask pixels, text layout and indicator behavior; it does not independently verify every keyboard lifecycle, theme identity, motion sample or catalog geometry. Native device rendering and cross-platform visual parity remain unverified.
 
 Earlier external comparisons covered all 35 polygons, all 1,225 ordered morph pairs and reference spring trajectories. Those historical results support the existing algorithms. They do not verify the new work or guarantee pixel parity.
 
@@ -220,8 +231,8 @@ Close the portable foundation work when the acceptance cases pass and a clean co
 [springs]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/ExpressiveMotionTokens.kt
 [deps]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/build.gradle#L45-L59
 [ripple]: https://github.com/androidx/androidx/tree/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3-ripple/src/commonMain/kotlin/androidx/compose/material3/ripple
-[rune]: https://github.com/anomalyco/rune/tree/40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767
-[provided]: https://github.com/anomalyco/rune/blob/40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767/crates/rune/src/runtime/cx/provided.rs
+[rune]: https://github.com/anomalyco/rune/tree/6e57ad774e94b3409cd24ba138678b43e7e9ff5a
+[provided]: https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/crates/rune-el/src/runtime/cx/provided.rs
 [js]: https://github.com/floor/material/tree/fb3661eede1011286667f4943f5fd3d8b812dd9e
 [values]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/MaterialTheme.kt#L123-L190
 [optical]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/HorizontalCenterOptically.kt#L42-L93
@@ -242,4 +253,4 @@ Close the portable foundation work when the acceptance cases pass and a clean co
 [motion-keys]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/MotionScheme.kt#L269-L277
 [border-flag]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3-ripple/src/commonMain/kotlin/androidx/compose/material3/ripple/ComposeMaterial3RippleFlags.kt#L40-L56
 [min-size]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/InteractiveComponentSize.kt#L98-L166
-[rune-cli]: https://github.com/anomalyco/rune/blob/40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767/crates/rune-cli
+[rune-cli]: https://github.com/anomalyco/rune/blob/6e57ad774e94b3409cd24ba138678b43e7e9ff5a/crates/rune-cli

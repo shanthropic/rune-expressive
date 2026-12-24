@@ -6,7 +6,7 @@
 - Implement Material behavior in `src/` through the public API of the framework version pinned in `Cargo.toml`. Document any limitations in the affected adapter.
 - Default to production-code-only implementation. Do not create, write, or modify tests, fixtures, snapshots, or benchmarks unless the user explicitly asks for test work. Existing tests may be run for verification, but their source files remain untouched without that request.
 - `src/lib.rs` is the library entry point. Keep module declarations and re-exports sorted, one per line. Follow the Material versions in the crate and module headers and preserve attribution.
-- Keep Rune's Git dependency (`default-features = false`) and all nine `[patch.crates-io]` entries on the same revision. Unused platform patch notices are expected. Consumers need the same Rune source and revision for type identity and must repeat patches at their workspace root.
+- Keep Rune's Git dependency at the validated revision with `default-features = false` and explicit required capabilities. Consumers need the same Rune source and revision for type identity. Current Rune needs no `[patch.crates-io]` overrides; do not restore obsolete vendored-dependency patches.
 
 ## Component scope and authorization
 
@@ -15,7 +15,7 @@
 - When a component, feature, layout or design token becomes available, review both [site](site/AGENTS.md) and [demo](demo/AGENTS.md) in the same change. Replace or refactor every matching custom implementation to use the public API and remove superseded code.
 - Keep implementation source URLs in `COMPONENTS.md`. Exclude design reference names, URLs, screenshots and copied assets from the site, docs, demo and their generated output. Preserve upstream code attribution.
 - Use the documented Expressive or current modern overload at the pinned AndroidX revision, including experimental APIs. Check the implementation and defaults. Skip deprecated and hidden overloads. Never add baseline, old, or legacy variants, even as fallbacks.
-- Local references under `sources/` are gitignored and read-only. Use the pinned links in [COMPONENTS.md](COMPONENTS.md) when the checkouts are absent. Use `sources/androidx` for Material behavior, `sources/rune` for public framework capabilities, and `sources/material` for web comparisons only.
+- Local references under `sources/` are gitignored and read-only. Use the pinned links in [COMPONENTS.md](COMPONENTS.md) when the checkouts are absent. Use `sources/androidx` for Material behavior, `sources/rune-latest-20261223` for current public framework capabilities (`sources/rune` preserves the previous revision), and `sources/material` for web comparisons only.
 
 ## Library checks
 
@@ -42,7 +42,7 @@ git diff --check
 - `Button::view` activates without a press ripple. For ripple and corner motion, retain one `ButtonInteractions` per button, use `view_with_interactions`, and call `poll_button` or `poll_all` from the app poll hook. Only geometry changes require a view rebuild; ripple layers redraw directly.
 - For shared indication use one retained `IndicationBinding` per visual. Attach on build, pass the measured layout when available, poll for live updates and detach on removal. Supply a separate receiver to `AnimatedElevation::poll_interactions`.
 - Default button ripple geometry is estimated. For exact clipping, call `ButtonInteractions::sync` with the measured inner visual size on each build. Keep semantics and activation on the outer 48 dp minimum target; layout reservation alone does not expand hit testing.
-- Rune owns activation. `on_any_press` observes window-wide downs, not the winning target or cancellation. Account for release outside and scroll handoff; adding `on_drag` just to watch presses changes gesture arbitration.
+- Rune owns activation. Use passive `on_pressing_change` ownership notifications for cancellation and scroll handoff; `on_any_press` observes window-wide downs (button, pointer coordinates, element size, and `touch()`), not target arbitration. Adding `on_drag` just to watch presses changes gesture arbitration. Use `scroll_mouse_drag(true)` instead of synthesizing touch input for mouse panning.
 
 ## Motion and rendering
 
