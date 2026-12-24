@@ -299,12 +299,7 @@ macro_rules! palette_tokens {
             /// Decodes the source sRGB value into a Rune color with straight alpha.
             pub fn color(self) -> Color {
                 let [a, r, g, b] = self.argb().to_be_bytes();
-                Color {
-                    r: srgb_decode(f32::from(r) / 255.0),
-                    g: srgb_decode(f32::from(g) / 255.0),
-                    b: srgb_decode(f32::from(b) / 255.0),
-                    a: f32::from(a) / 255.0,
-                }
+                Color::srgba_u8(r, g, b, a)
             }
         }
     };

@@ -14,7 +14,7 @@
 //! each quarter-circle with one cubic (maximum radial error about 0.0273% of the
 //! radius), then Rune flattens it to line segments; it is not an exact arc.
 //!
-//! Renderer contract at Rune `40da3c0`:
+//! Renderer contract at Rune `6e57ad7`:
 //!
 //! | Outline | Fill | Child and bounded-ripple clip | Shadow caster |
 //! | --- | --- | --- | --- |
@@ -32,14 +32,19 @@
 //! radii are packed at 0.5 or 2 device-pixel steps, capped at 254 device pixels;
 //! uniform clip radii retain float precision. Re-resolve after resizing, keep
 //! fill/clip geometry in sync during animation, and do not set `continuous_corners`.
+//! A visible Rune border insets descendant clipping to its padding box; use a
+//! borderless clipped visual when descendants must follow the full outer outline.
 //!
 //! [`CompositorClip`] carries resolved geometry and can mask an existing image
 //! or Rune CPU-captured subtree snapshot. It does not replace or clip a live
 //! subtree in the current Rune frame.
-//! `capture_subtree` masks a CPU-rendered snapshot; Rune may degrade or omit
-//! some GPU-only effects in that source snapshot. It never presents that result
-//! as the still-live subtree. `El::shader(ElementShader)` also draws the subtree
-//! **unmasked** on CPU, when layer isolation is unavailable, or on shader failure. Rune's
+//! `capture_subtree` masks a CPU-rendered snapshot; Rune degrades or omits
+//! degradable GPU-only effects in that snapshot (custom shaders draw unshaded)
+//! and rejects non-degradable features (`SlugText`, `OutlineGlyph`,
+//! `UnknownKind`, or invalid/oversized targets). It never
+//! presents that result as the still-live subtree. `El::shader(ElementShader)`
+//! also draws the subtree **unmasked** on CPU, when layer isolation is unavailable,
+//! or on shader failure. Rune's
 //! `Compositor`, `Frame::paint_subtree_at_scale` and `Frame::draw_scaled_range_with`
 //! can render into an application-owned texture for custom masking. Both routes
 //! require application rendering work; neither is a built-in arbitrary-path clip
@@ -55,8 +60,11 @@
 //! layer intersections and coordinated layout/transforms. The single-element
 //! clip helper reports `UnsupportedRadius` for this case; the fill adapter keeps
 //! its cubic fallback. Neither route establishes Skia edge-pixel equivalence.
-//! These constraints follow Rune's `el/visuals/paint.rs`, `el/shader.rs`,
-//! `compose.rs`, `render/instance.rs` and `shaders/clip.wgsl` at the pinned revision.
+//! These constraints follow Rune's `rune-el` paint/shader adapters, `rune-runtime-paint`
+//! paint composition, `rune-paint` clip packing and rounded-clip shaders at the
+//! pinned revision. `Path::arc` adds standalone flattened circular arcs, not a
+//! native path clip or a composable arc command for an existing outline; the
+//! oversized-corner fallback therefore keeps its connected cubic contour.
 //!
 //! Accessible input remains rectangular and independent of decorative outlines.
 //! Rune rounded clips restrict hit testing to their rectangle, including clipped
@@ -607,7 +615,8 @@ impl CornerBasedShape {
 }
 
 fn rounded_rect_path([left, top, right, bottom]: [f32; 4], [tl, tr, br, bl]: [f32; 4]) -> Path {
-    // shortcut: Rune paths flatten polynomial cubics (SVG arcs too); replace when exact arcs are supported.
+    // Rune's standalone Path::arc cannot append to this connected contour.
+    // Keep one cubic per quarter-circle; SVG arc commands also become cubics.
     const KAPPA: f32 = 0.552_284_8;
     Path::new()
         .move_to([left + tl, top])
@@ -714,6 +723,7 @@ impl Shape {
     /// logical-point size; resolve again after resizing. This sets only the
     /// clip; use [`Self::rune_element_corners`] for fill and shadow corners.
     /// Keep outer shadows and accessible targets outside this clipped element.
+    /// A visible border on the element insets Rune's descendant clip to the padding box.
     /// See the module contract for clip precision and animation constraints.
     pub fn clip_children(&self, element: El, size: [f32; 2]) -> Result<El, ShapeConversionError> {
         let corners = self.rune_element_corners(size).map_err(|error| {

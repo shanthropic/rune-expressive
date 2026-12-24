@@ -158,6 +158,12 @@ impl IndicationBinding {
     ///
     /// The gesture owner supplies pointer presses, release outside, drag starts
     /// and scroll handoff. Set `suppress_default_ring` for Material focus visuals.
+    /// A private zero-size child preserves caller keys while identifying direct
+    /// focus. On mount it inspects the presented elements once (excluding
+    /// focused inline links, which Rune exposes separately) when the marker is
+    /// already presented. Activation-key down checks Rune's direct-focus flag
+    /// directly without scanning the tree. No element inspection runs while
+    /// idle or on animation-only polls.
     pub fn bind_input(&self, target: El, suppress_default_ring: bool) -> El {
         let slot = self.0.borrow();
         let Some(attachment) = slot.as_ref() else {
@@ -169,7 +175,33 @@ impl IndicationBinding {
         let physical = input();
         let down = input();
         let up = input();
+        let mounted = input();
+        let marker = format!("material-indication-input-{}", attachment.overlay_id);
+        let mount_marker = marker.clone();
         let target = target
+            // A private, layout-neutral child identifies its parent without
+            // taking the caller's key or using Rune's hidden path-bind API.
+            .child(
+                rune::el()
+                    .key(marker)
+                    .absolute(0.0, 0.0)
+                    .size(0.0, 0.0)
+                    .inert()
+                    .a11y_hidden()
+                    .on_mount_handler(TxHandler::any(move |tx| {
+                        let weak = mounted.clone();
+                        let marker = mount_marker.clone();
+                        tx.live_only();
+                        tx.read_elements_erased(move |_, elements, tx| {
+                            tx.live_only();
+                            if let Some(input) = weak.upgrade()
+                                && let Some(focused) = owns_focus(elements, &marker)
+                            {
+                                input.sync_focus(focused, tx);
+                            }
+                        });
+                    })),
+            )
             .chain_on_hover_change_handler(BoolHandler::any(move |inside, tx| {
                 if let Some(input) = hover.upgrade() {
                     if inside && input.hover.get().is_none() {
@@ -210,17 +242,24 @@ impl IndicationBinding {
             .chain_on_key_preview_handler(KeyHandler::any(move |event, tx| {
                 if tx.window_visible()
                     && tx.key_on_focused()
+                    && !tx.text_focused()
                     && !tx.key_repeat()
                     && event.mods == Mods::default()
+                    && (event.key == Key::Enter
+                        || matches!(&event.key, Key::Text(text) if text == " "))
                     && let Some(input) = down.upgrade()
                 {
-                    input.key_event(&event.key, true, tx);
+                    // Both key phases bubble through ancestors and inline-link
+                    // hosts. Check current focus, not transition-only state:
+                    // reattaching an indication need not move Rune's focus.
+                    input.sync_focus(true, tx);
+                    input.key_event(&event.key, true, tx.physical_key(), tx);
                 }
                 false
             }))
             .chain_on_key_up_handler(KeyHandler::any(move |event, tx| {
                 if let Some(input) = up.upgrade() {
-                    input.key_event(&event.key, false, tx);
+                    input.key_event(&event.key, false, tx.physical_key(), tx);
                 }
                 false
             }));
@@ -263,6 +302,27 @@ impl IndicationBinding {
     pub fn detach(&self) {
         self.0.borrow_mut().take();
     }
+}
+
+// ElementInfo publishes inline links as separate focused entries and clears
+// their text host's focused flag. The marker's immediate parent therefore
+// distinguishes direct control focus from descendant and inline-link focus,
+// including duplicate keys and keys requiring Rune's canonical path encoding.
+// Returns None when the marker is not yet presented so mount checks never
+// falsely blur a focused control during deliver_mounts before step_motion.
+fn owns_focus(elements: &[rune::ElementInfo], marker: &str) -> Option<bool> {
+    let target = elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some(marker) && !element.exiting)
+        .and_then(|element| element.parent)
+        .and_then(|parent| elements.get(parent))?;
+    Some(
+        target.focused
+            && !target.inert
+            && !target.disabled
+            && !target.exiting
+            && target.role != "textbox",
+    )
 }
 
 impl Attachment {
@@ -336,6 +396,16 @@ enum ActivationKey {
 }
 
 impl Input {
+    fn sync_focus(&self, focused: bool, tx: &mut Tx) {
+        if focused && self.focus.get().is_none() {
+            self.focus.set(Some(self.source.focus()));
+            tx.request_poll();
+        } else if !focused && self.focus.get().is_some() {
+            self.blur();
+            tx.request_poll();
+        }
+    }
+
     // IDs belong to the old source. Reissue only this target's starts on the
     // new source in their original order so the newest eligible layer wins.
     fn enter_from(&self, old: &Self) {
@@ -352,13 +422,12 @@ impl Input {
         }
     }
 
-    fn key_event(&self, key: &Key, down: bool, tx: &mut Tx) {
+    fn key_event(&self, key: &Key, down: bool, physical: Option<PhysicalKeyCode>, tx: &mut Tx) {
         let logical = match key {
             Key::Enter => ActivationKey::Enter,
             Key::Text(text) if text == " " => ActivationKey::Space,
             _ => return,
         };
-        let physical = tx.physical_key();
         if !down {
             // A paired up still carries the physical code. Never fall back to
             // the other Enter after the physical observer released this one.

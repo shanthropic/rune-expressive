@@ -5,8 +5,12 @@
 //!
 //! Circular motion is clockwise in both layout directions. Geometry uses the
 //! matching-vertex normalized circle/star morph, not a sinusoidal radial wave.
-//! Rune has no public path measure; the adapter measures final-size polylines
-//! with Rune's cubic subdivision rule. Rasterization is not Skia-identical.
+//! The adapter measures final-size polylines with Rune's cubic subdivision rule.
+//! Rune provides `Path::length` and `Path::sample_at`, but each query walks the
+//! flattened contour and neither extracts a segment or exposes its vertices.
+//! Local indexed segmentation preserves every final-size cubic sample, validates
+//! nonfinite geometry rather than skipping it, and avoids quadratic rescanning
+//! when extracting a moving stroke. Rasterization is not Skia-identical.
 //! Shapes are bounded to 256 waves and 1,048,576 flattened points; unsupported
 //! configurations return an error rather than attempting unbounded allocation.
 //! Stroke widths must be positive (Rune does not implement hairline strokes).
@@ -670,8 +674,8 @@ fn wake_after_build() -> El {
         .transition(rune::Transition::none())
         .inert()
         .a11y_hidden()
-        .on_mount_handler(rune::TxHandler::any(|tx| {
+        .on_mount_any(|tx| {
             tx.live_only();
             tx.request_poll();
-        }))
+        })
 }

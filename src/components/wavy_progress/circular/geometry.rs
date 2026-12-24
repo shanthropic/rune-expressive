@@ -184,6 +184,11 @@ struct Measure {
 
 impl Measure {
     fn new(cubics: &[Cubic], size: Point, width: f32) -> Result<Self, ProgressIndicatorError> {
+        // Keep the Material circle/star cubics, their start-angle transform and
+        // final-size flattening together. Path::arc would change that geometry.
+        // Rune's documented Path::sample_at scans all segments per call and
+        // exposes no vertex iterator or indexed extractor; resampling it here
+        // would lose original vertices or take quadratic work for a full stroke.
         let first = cubics
             .first()
             .ok_or(ProgressIndicatorError::UnrepresentableSample)?

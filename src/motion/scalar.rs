@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use rune::Curve;
+use rune::{Curve, Spring};
 
 use super::{DEFAULT_VISIBILITY_THRESHOLD, MotionError, MotionSpec, SpringAnimation};
 
@@ -74,6 +74,7 @@ impl ScalarMotion {
                             spring.sample(from, velocity, target, elapsed.as_secs_f32())
                         }
                         Curve::Tween { duration, easing } => {
+                            let duration = duration.min(120.0);
                             // Rune multiplies by the f32 reciprocal. Division can round
                             // below a step or piecewise stop at the exact boundary.
                             let inv = 1.0 / duration;
@@ -82,14 +83,22 @@ impl ScalarMotion {
                             let offset = from - target;
                             (target + offset * (1.0 - progress), -offset * slope * inv)
                         }
-                        Curve::Hermite { end_velocity, .. } => {
-                            let t = elapsed.as_secs_f32();
-                            let d = duration.as_secs_f32();
+                        Curve::Hermite {
+                            duration,
+                            end_velocity,
+                        } => {
+                            // Rune bounds native timed segments to 120 seconds and computes
+                            // Hermite coefficients in f64 before storing f32 lanes.
+                            let d = f64::from(duration).min(120.0);
+                            let t = elapsed.as_secs_f32().min(d as f32);
                             let delta = from - target;
-                            let c = (-3.0 * delta - (2.0 * velocity + end_velocity) * d) / (d * d);
-                            let e = (2.0 * delta + (end_velocity + velocity) * d) / (d * d * d);
+                            let a = f64::from(delta);
+                            let b = f64::from(velocity);
+                            let v1 = f64::from(end_velocity);
+                            let c = ((-3.0 * a - (2.0 * b + v1) * d) / (d * d)) as f32;
+                            let e = ((2.0 * a + (v1 + b) * d) / (d * d * d)) as f32;
                             (
-                                target + delta + t * (velocity + t * (c + t * e)),
+                                target + (delta + t * (velocity + t * (c + t * e))),
                                 velocity + t * (2.0 * c + t * 3.0 * e),
                             )
                         }
@@ -188,17 +197,29 @@ impl ScalarMotion {
                     .ok_or(MotionError::InvalidSpring)?,
             },
             MotionSpec::Curve(curve) => {
+                if let Curve::Spring(spring) = curve
+                    && spring != Spring::NONE
+                {
+                    validate_native_spring(spring, from, velocity, target)?;
+                }
                 let seconds = match curve {
-                    Curve::Spring(spring) if spring == rune::Spring::NONE => 0.0,
+                    Curve::Spring(spring) if spring == Spring::NONE => 0.0,
                     Curve::Spring(spring) => {
                         spring.settling_duration_from(from, velocity, target, 0.001)
                     }
-                    _ => curve.logical_duration(),
+                    _ => curve.logical_duration().min(120.0),
                 };
                 let mut duration =
                     Duration::try_from_secs_f32(seconds).map_err(|_| MotionError::InvalidTime)?;
-                if matches!(curve, Curve::Tween { .. }) {
-                    if from == target || !seconds.recip().is_finite() {
+                if matches!(curve, Curve::Tween { .. } | Curve::Hermite { .. }) {
+                    let is_rest = match curve {
+                        Curve::Tween { .. } => from == target || !seconds.recip().is_finite(),
+                        Curve::Hermite { end_velocity, .. } => {
+                            from == target && velocity == 0.0 && end_velocity == 0.0
+                        }
+                        _ => false,
+                    };
+                    if is_rest {
                         duration = Duration::ZERO;
                     } else if duration.as_secs_f64() < f64::from(seconds) {
                         // Settle on the first clock tick at or past Rune's deadline.
@@ -208,6 +229,11 @@ impl ScalarMotion {
                 if duration.is_zero() {
                     Self::Rest(target)
                 } else {
+                    // Rune sanitizes an overflowing displacement by landing immediately.
+                    // Reject it instead so a failed request preserves its trajectory.
+                    if !(from - target).is_finite() {
+                        return Err(MotionError::UnrepresentableSample);
+                    }
                     Self::Native {
                         start: now,
                         duration,
@@ -221,5 +247,55 @@ impl ScalarMotion {
         };
         next.sample(now)?;
         Ok(next)
+    }
+}
+
+/// Rune's public spring sampling and settling helpers sanitize invalid coefficients to rest.
+/// Check their coefficient construction first so a numerical failure cannot become a successful
+/// zero-duration retarget. Keep the native f32 operations and f64 overdamped roots: validating
+/// only inputs, or computing all coefficients in f64, would miss native intermediate overflow.
+fn validate_native_spring(
+    spring: Spring,
+    from: f32,
+    velocity: f32,
+    target: f32,
+) -> Result<(), MotionError> {
+    let a = from - target;
+    if !a.is_finite() {
+        return Err(MotionError::UnrepresentableSample);
+    }
+    if a == 0.0 && velocity == 0.0 {
+        return Ok(());
+    }
+    let omega = spring.omega();
+    let zeta = spring.zeta();
+    let coefficients = if (zeta - 1.0).abs() < 1e-4 {
+        let b = velocity + omega * a;
+        [a, b, b - omega * a, -omega * b, omega, 0.0]
+    } else if zeta < 1.0 {
+        let sigma = zeta * omega;
+        let wd = omega * (1.0 - zeta * zeta).sqrt();
+        let b = (velocity + sigma * a) / wd;
+        [a, b, b * wd - sigma * a, -a * wd - sigma * b, sigma, wd]
+    } else {
+        let w = f64::from(omega);
+        let z = f64::from(zeta);
+        let sum = z + (z * z - 1.0).sqrt();
+        let r1 = -w / sum;
+        let r2 = -w * sum;
+        let inv_diff = 1.0 / (r1 - r2);
+        let c1 = (f64::from(velocity) - r2 * f64::from(a)) * inv_diff;
+        let c2 = (r1 * f64::from(a) - f64::from(velocity)) * inv_diff;
+        [c1 as f32, c2 as f32, r1 as f32, r2 as f32, 0.0, 0.0]
+    };
+    if omega.is_finite()
+        && omega > 0.0
+        && zeta.is_finite()
+        && zeta > 0.0
+        && coefficients.into_iter().all(f32::is_finite)
+    {
+        Ok(())
+    } else {
+        Err(MotionError::UnrepresentableSample)
     }
 }

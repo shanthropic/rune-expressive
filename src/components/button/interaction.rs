@@ -6,9 +6,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rune::{Anim, Cx, El, Pick, PointerButton, Transition, Tx, TxHandler};
+use rune::{
+    BoolHandler, Cx, El, KeyHandler, Pick, PointerButton, Transition, Tx, TxHandler, WakeKey,
+};
 
 use super::{
     ButtonDefaults, ButtonElevation, ButtonFace, ButtonShapes, ButtonSize, ButtonSizing,
@@ -33,16 +36,15 @@ use motion::ButtonMotion;
 /// poll hook. Call [`Self::clear`] when removing the action. Rune owns activation.
 /// In a [`crate::ScrollViewport`], touch feedback waits up to 100 ms for a
 /// possible pan. A quick tap emits a paired press and release. Mouse feedback
-/// normally starts immediately. A covering handler that accepts only secondary
-/// clicks can delay confirmation until the next capture check.
+/// starts immediately. Rune's passive press-ownership observer confirms the
+/// winning target and reports cancellation, scroll takeover, disabling and
+/// unmount without polling the element tree or registering a drag handler.
 ///
-/// Rune turns a stationary touch into a secondary click at the host's long-press
-/// timeout. This cancels the primary action even if there is no context menu.
-/// Rune has no passive pointer-cancel event, so the adapter checks the presented
-/// press state every 50 ms while held. A cancellation, scroll handoff or release
-/// outside can take another interval and a frame to reach the indication. Rune's
-/// element inspection visits the whole window. Hidden windows suspend polling
-/// until Rune reports them visible again.
+/// The observer exposes neither coordinates nor a release/cancel distinction.
+/// The window-wide down observer supplies coordinates only; Rune's activation
+/// callback confirms successful release before the next poll cancels any
+/// unactivated terminal. Touches query the hit chain once to discover an
+/// Expressive scroll viewport. Raw Rune viewports do not carry that marker.
 #[derive(Clone)]
 pub struct ButtonInteractions(Rc<State>);
 
@@ -54,17 +56,37 @@ struct State {
     layout: RefCell<Option<ButtonLayout>>,
     measured: Cell<Option<[f32; 2]>>,
     radius: Cell<f32>,
-    pointer: RefCell<Option<PointerPress>>,
+    pointer: RefCell<PointerState>,
+    down: Cell<Option<PointerDown>>,
     hit: Arc<()>,
+    wake_key: WakeKey,
+}
+
+#[derive(Clone, Copy)]
+struct PointerDown {
+    position: [f32; 2],
+    window: [f32; 2],
+    time: Duration,
+    touch: bool,
+}
+
+#[derive(Default)]
+enum PointerState {
+    #[default]
+    Idle,
+    Held(PointerPress),
+    // Rune queues ownership loss before on_press on a successful release.
+    // Keep the contact until activation runs, then cancel it at the next poll
+    // only if Rune did not activate this target.
+    Ended(PointerPress),
 }
 
 struct PointerPress {
     contact: TouchPressAdapter,
-    path: Rc<str>,
-    next_check: Duration,
+    due: Option<Duration>,
+    identity: Rc<()>,
 }
 
-const CAPTURE_INTERVAL: Duration = Duration::from_millis(50);
 // Foundation Clickable.kt's TapIndicationDelay uses ViewConfiguration.getTapTimeout().
 const TAP_DELAY: Duration = Duration::from_millis(100);
 
@@ -122,122 +144,113 @@ impl ButtonLayout {
     }
 }
 
+fn next_wake_key() -> WakeKey {
+    // High-bit prefix avoids colliding with small app-chosen WakeKey IDs in the same runtime.
+    static NEXT: AtomicU64 = AtomicU64::new(0x4D42_544E_0000_0001);
+    WakeKey::new(NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
 impl State {
-    fn begin_pointer(
-        &self,
-        path: &str,
-        position: [f32; 2],
-        down_at: Duration,
-        delay: Duration,
-        tx: &mut Tx,
-    ) {
-        let mut contact = TouchPressAdapter::pending(&self.source, position, 0);
-        let wait = if delay.is_zero() {
+    fn begin_pointer(&self, down: PointerDown, tx: &mut Tx) -> Rc<()> {
+        let mut contact = TouchPressAdapter::pending(&self.source, down.position, 0);
+        let due = if down.touch {
+            let due = down.time.saturating_add(TAP_DELAY);
+            tx.wake_at_key(self.wake_key, due.as_secs_f64());
+            Some(due)
+        } else {
             if contact.press_timeout_elapsed().is_none() {
-                return;
+                return Rc::new(());
             }
             tx.request_poll();
-            CAPTURE_INTERVAL
-        } else {
-            delay
+            None
         };
-        self.pointer.replace(Some(PointerPress {
+        let identity = Rc::new(());
+        let previous = self.pointer.replace(PointerState::Held(PointerPress {
             contact,
-            path: Rc::from(path),
-            next_check: down_at.saturating_add(wait),
+            due,
+            identity: identity.clone(),
         }));
-        tx.wake_after(wait);
+        if due.is_none()
+            && let PointerState::Held(prev) | PointerState::Ended(prev) = previous
+            && prev.due.is_some()
+        {
+            tx.cancel_wake(self.wake_key);
+        }
+        identity
     }
 
-    // Rune updates its press track after input and polling. Start on a later
-    // frame and use the unscaled clock, even if shape motion is paused. Reading
-    // ElementInfo visits the whole tree, so do it only for a held pointer.
-    fn check_capture(self: &Rc<Self>, tx: &mut Tx) {
-        let (id, path) = {
-            let mut held = self.pointer.borrow_mut();
-            let Some(pointer) = held.as_mut() else {
-                return;
-            };
-            let id = pointer.contact.active_id();
-            if id.is_some_and(|id| !self.source.has_press(id)) {
-                *held = None;
-                return;
-            }
-            let Ok(now) = Duration::try_from_secs_f64(tx.clock()) else {
-                return;
-            };
-            if now < pointer.next_check {
-                return;
-            }
-            pointer.next_check = now.saturating_add(CAPTURE_INTERVAL);
-            (id, Rc::clone(&pointer.path))
-        };
-        let state = Rc::downgrade(self);
-        tx.read_elements_erased(move |_, elements, tx| {
-            tx.live_only();
-            let Some(state) = state.upgrade() else { return };
-            // A release or a new down can precede this deferred read.
-            let mut pointer = state.pointer.borrow_mut();
-            let Some(press) = pointer.as_mut().filter(|p| p.contact.active_id() == id) else {
-                return;
-            };
-            // Each down and keyed rebind allocates a fresh path. Never use an
-            // older frame to confirm or cancel its replacement, even at the same key.
-            if !Rc::ptr_eq(&press.path, &path) {
-                tx.wake_after(CAPTURE_INTERVAL);
-                return;
-            }
-            if !tx.window_visible()
-                || !elements
-                    .iter()
-                    .any(|e| e.path == *path && !e.inert && !e.exiting && e.press > 0.0)
+    // Only Material's tap-indication delay needs a timer. Ownership terminals
+    // arrive directly from Rune, including cancellation and scroll takeover.
+    fn poll_pointer(&self, tx: &mut Tx) {
+        // A covered target can see a window-wide down without winning it. Its
+        // coordinates belong only to this input batch, never a later key press.
+        self.down.set(None);
+        let mut pointer = self.pointer.borrow_mut();
+        let PointerState::Held(press) = &mut *pointer else {
+            if let PointerState::Ended(press) = std::mem::take(&mut *pointer)
+                && press.due.is_some()
             {
-                // Dropping a pending contact is silent. An active one cancels
-                // just its own press, preserving any concurrent keyboard input.
-                *pointer = None;
-                if id.is_some() && tx.window_visible() {
-                    tx.request_poll();
-                    tx.wake_after(Duration::ZERO);
-                }
-                return;
+                tx.cancel_wake(self.wake_key);
             }
-            if id.is_none() {
-                if press.contact.press_timeout_elapsed().is_none() {
-                    *pointer = None;
-                    return;
-                }
-                // A deferred read can run after the frame's final poll.
-                tx.request_poll();
-                tx.wake_after(Duration::ZERO);
+            return;
+        };
+        if press
+            .contact
+            .active_id()
+            .is_some_and(|id| !self.source.has_press(id))
+        {
+            if press.due.is_some() {
+                tx.cancel_wake(self.wake_key);
             }
-            tx.wake_after(CAPTURE_INTERVAL);
-        });
+            *pointer = PointerState::Idle;
+            return;
+        }
+        let Some(due) = press.due else { return };
+        let Ok(now) = Duration::try_from_secs_f64(tx.clock()) else {
+            return;
+        };
+        if now < due {
+            tx.wake_at_key(self.wake_key, due.as_secs_f64());
+            return;
+        }
+        press.due = None;
+        press.contact.press_timeout_elapsed();
     }
 
-    fn end_capture(&self) -> bool {
-        self.pointer
-            .take()
-            .is_some_and(|p| p.contact.active_id().is_some())
+    fn end_capture(&self) -> (bool, bool) {
+        self.down.set(None);
+        match self.pointer.take() {
+            PointerState::Held(press) | PointerState::Ended(press) => {
+                (press.contact.active_id().is_some(), press.due.is_some())
+            }
+            PointerState::Idle => (false, false),
+        }
     }
 
     fn cancel_pointer(&self, tx: &mut Tx) {
-        if self.end_capture() {
+        let (had_press, had_due) = self.end_capture();
+        if had_due {
+            tx.cancel_wake(self.wake_key);
+        }
+        if had_press {
             tx.request_poll();
         }
     }
 
-    fn suspended(&self, tx: &Tx) -> bool {
+    fn suspended(&self, tx: &mut Tx) -> bool {
         if tx.window_visible() {
             return false;
         }
         // Rune freezes Tx::t while hidden and wakes poll on visibility changes.
-        self.end_capture();
+        if self.end_capture().1 {
+            tx.cancel_wake(self.wake_key);
+        }
         self.indication.cancel_held_keys();
         true
     }
 
     fn detach(&self) {
-        self.pointer.take();
+        self.end_capture();
         self.source.cancel_all();
         self.indication.detach();
         self.elevation_receiver.borrow_mut().poll_interactions();
@@ -261,8 +274,10 @@ impl ButtonInteractions {
             layout: RefCell::new(None),
             measured: Cell::new(None),
             radius: Cell::new(0.0),
-            pointer: RefCell::new(None),
+            pointer: RefCell::new(PointerState::Idle),
+            down: Cell::new(None),
             hit: Arc::new(()),
+            wake_key: next_wake_key(),
         }))
     }
 
@@ -285,7 +300,7 @@ impl ButtonInteractions {
 
     pub fn cancel_all(&self) -> usize {
         let count = self.0.source.cancel_all();
-        self.0.pointer.take();
+        self.0.end_capture();
         count
     }
 
@@ -461,7 +476,7 @@ impl ButtonInteractions {
             return layout.size;
         }
         // Group widths are already resolved for this frame. Rune reports the
-        // preceding layout and can skip a change of half a point or less.
+        // preceding layout; exact measurement follows fractional-size changes.
         self.0.measured.get().map_or(fallback, |[w, h]| {
             [if exact_width { fallback[0] } else { w }, h]
         })
@@ -498,7 +513,7 @@ impl ButtonInteractions {
             visual
         };
         let state = Rc::downgrade(&self.0);
-        visual.on_layout_any(move |[_, _, w, h], tx| {
+        visual.on_layout_any_exact(move |[_, _, w, h], tx| {
             let Some(state) = state.upgrade() else {
                 return tx.live_only();
             };
@@ -539,7 +554,7 @@ impl ButtonInteractions {
         if self.0.suspended(tx) {
             return Ok(false);
         }
-        self.0.check_capture(tx);
+        self.0.poll_pointer(tx);
         self.0.indication.poll(tx)
     }
 
@@ -548,7 +563,7 @@ impl ButtonInteractions {
         if self.0.suspended(tx) {
             return Ok(false);
         }
-        self.0.check_capture(tx);
+        self.0.poll_pointer(tx);
         let mut motion = self.0.motion.borrow_mut();
         let Some(motion) = motion.as_mut() else {
             return Ok(false);
@@ -637,29 +652,24 @@ impl ButtonInteractions {
         let focus_ring = layout.configuration.is_some_and(|c| c.focus.is_some());
         let target = self.0.indication.bind_input(target, focus_ring);
         let down = Rc::downgrade(&self.0);
-        let moved = down.clone();
+        let ownership = down.clone();
+        let keyboard = down.clone();
         let up = down.clone();
         target
             .data(ButtonHit(Arc::clone(&self.0.hit)))
-            // Rune can rebind a held keyed target when an ancestor moves.
-            .bind_path(move |path, _| {
-                if let Some(state) = moved.upgrade()
-                    && let Some(press) = state.pointer.borrow_mut().as_mut()
-                    && press.path.as_ref() != path
-                {
-                    press.path = Rc::from(path);
+            .chain_on_key_preview_handler(KeyHandler::any(move |_, _| {
+                // Space-release ownership runs on_pressing_change(true) without
+                // a physical key, so clear any covered pointer candidate from
+                // an earlier input batch before Space can claim ownership.
+                if let Some(state) = keyboard.upgrade() {
+                    state.down.set(None);
                 }
-            })
-            // A neutral press style exposes capture through ElementInfo::press
-            // without taking drags or context menus from the surrounding UI.
-            .press_brightness(1.0)
-            .press_motion(Anim::INSTANT, Anim::INSTANT)
+                false
+            }))
             .on_any_press(move |_: &mut S, button, point, tx| {
                 tx.live_only();
                 let Some(state) = down.upgrade() else { return };
-                // Rune only reports the first down of a gesture. Secondary
-                // and middle presses can also light up the native press track.
-                state.cancel_pointer(tx);
+                state.down.set(None);
                 if !tx.window_visible()
                     || button != PointerButton::Primary
                     || !(0.0..=point.w).contains(&point.x)
@@ -667,54 +677,98 @@ impl ButtonInteractions {
                 {
                     return;
                 }
-                // Rune runs the deferred pick on the frame's merged Tx, which
-                // doesn't carry the original handler's clock.
-                let Ok(down_at) = Duration::try_from_secs_f64(tx.clock()) else {
+                let Ok(time) = Duration::try_from_secs_f64(tx.clock()) else {
                     return;
                 };
-                // A hover or secondary-only overlay can be the first interactive
-                // hit while Rune gives the primary press to the button beneath it.
+                // This observer supplies coordinates, never target arbitration.
+                state.down.set(Some(PointerDown {
+                    position: [
+                        point.x - (point.w - size[0]).max(0.0) * 0.5,
+                        point.y - (point.h - size[1]).max(0.0) * 0.5,
+                    ],
+                    window: [point.window_x, point.window_y],
+                    time,
+                    touch: point.touch(),
+                }));
+            })
+            .chain_on_pressing_change_handler(BoolHandler::any(move |pressing, tx| {
+                tx.live_only();
+                let Some(state) = ownership.upgrade() else {
+                    return;
+                };
+                if !pressing {
+                    let previous = state.pointer.take();
+                    match previous {
+                        PointerState::Held(mut press) => {
+                            if press.due.take().is_some() {
+                                tx.cancel_wake(state.wake_key);
+                            }
+                            state.pointer.replace(PointerState::Ended(press));
+                            tx.request_poll();
+                        }
+                        // Rune pairs ownership callbacks, but a concurrent
+                        // keyboard terminal must not discard this pointer's
+                        // pending release before its activation callback runs.
+                        ended @ PointerState::Ended(_) => {
+                            state.pointer.replace(ended);
+                        }
+                        PointerState::Idle => {}
+                    }
+                    return;
+                }
+                let Some(down) = state.down.take() else {
+                    return;
+                };
+                if !tx.window_visible() {
+                    return;
+                }
+                let identity = state.begin_pointer(down, tx);
+                if !down.touch {
+                    return;
+                }
+                // Ownership is already confirmed. Only discover whether this
+                // target inherits Material's scroll-indication delay.
+                let weak = Rc::downgrade(&state);
                 tx.elements_at_with(
-                    point.window_x,
-                    point.window_y,
+                    down.window[0],
+                    down.window[1],
                     Pick::new().interactive(true),
                     move |_: &mut S, hits, tx| {
                         tx.live_only();
-                        if !tx.window_visible()
-                            || state.layout.borrow().is_none()
-                            || state.motion.borrow().as_ref().is_some_and(|m| !m.enabled)
-                        {
+                        let Some(state) = weak.upgrade() else { return };
+                        let mut pointer = state.pointer.borrow_mut();
+                        let PointerState::Held(press) = &mut *pointer else {
+                            return;
+                        };
+                        if !Rc::ptr_eq(&press.identity, &identity) {
                             return;
                         }
-                        let Some((index, hit)) = hits.iter().enumerate().find(|(_, hit)| {
+                        let Some(hit) = hits.iter().find(|hit| {
                             hit.data::<ButtonHit>()
                                 .is_some_and(|target| Arc::ptr_eq(&state.hit, &target.0))
                         }) else {
                             return;
                         };
-                        let delay = if point.touch() && in_scroll_container(hit) {
-                            TAP_DELAY
-                        } else if index > 0 {
-                            CAPTURE_INTERVAL
-                        } else {
-                            Duration::ZERO
-                        };
-                        // Expanded hits can start outside the visual. The bounded
-                        // ripple clips its paint while preserving that origin.
-                        let position = [
-                            point.x - (point.w - size[0]).max(0.0) * 0.5,
-                            point.y - (point.h - size[1]).max(0.0) * 0.5,
-                        ];
-                        state.begin_pointer(hit.path(), position, down_at, delay, tx);
+                        if !in_scroll_container(hit) && press.due.take().is_some() {
+                            press.contact.press_timeout_elapsed();
+                            tx.cancel_wake(state.wake_key);
+                            tx.request_poll();
+                        }
                     },
                 );
-            })
-            .chain_on_press_tx(move |_: &mut S, tx| {
+            }))
+            .chain_on_press(move |_: &mut S, tx: &mut Tx| {
                 if tx.press_point().is_some()
                     && let Some(state) = up.upgrade()
-                    && let Some(mut pointer) = state.pointer.take()
                     && tx.window_visible()
                 {
+                    let mut pointer = match state.pointer.take() {
+                        PointerState::Held(press) | PointerState::Ended(press) => press,
+                        PointerState::Idle => return,
+                    };
+                    if pointer.due.take().is_some() {
+                        tx.cancel_wake(state.wake_key);
+                    }
                     if pointer
                         .contact
                         .active_id()

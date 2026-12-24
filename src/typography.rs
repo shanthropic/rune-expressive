@@ -40,7 +40,7 @@ impl TypefaceTokens {
 
 /// Descriptive AndroidX paragraph metadata, separate from Rune's executable controls.
 ///
-/// The default Rune application path uses [`LineHeightMode::Absolute`]: Parley distributes
+/// The default Rune application path uses [`LineHeightMode::Absolute`]: Rune distributes
 /// half-leading above and below each run, keeps first/last-line leading, and has no Android
 /// font-padding mechanism. [`TextLayoutOptions::line_height_mode`] can select Rune's other
 /// run-resolution modes, but AndroidX alignment, trimming, padding and minimum/fixed modes
@@ -239,7 +239,7 @@ impl TextStyleOverride {
         if font.line_height > 0.0 {
             let pixels = (font.line_height * scale * device_scale).ceil().max(1.0);
             font.line_height = pixels / device_scale;
-            // Avoid a one-pixel baseline shift when Parley floors half-leading after scaling back.
+            // Avoid a one-pixel baseline shift when Rune floors half-leading after scaling back.
             if font.line_height * device_scale < pixels {
                 font.line_height = font.line_height.next_up();
             }

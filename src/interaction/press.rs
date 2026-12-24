@@ -123,7 +123,7 @@ struct PressInteractionState {
 /// Pair each terminal with its start ID on the same source.
 ///
 /// Emit events from component input handlers and share this source with the indication. The
-/// standard button adapter uses Rune's passive press observer plus activation callback; custom
+/// standard button adapter uses Rune's passive press-ownership observer plus activation callback; custom
 /// gesture hosts can use `handle_drag` or the explicit input methods.
 // Rune's retained handle gives each source a stable ID even after its storage
 // is reused. A delayed terminal must never match the next source's first press.
@@ -577,7 +577,8 @@ struct PendingTouch {
 /// `press_timeout_elapsed`; on a scroll handoff call `scroll_claimed`; then call `release` or
 /// `cancel` at termination. A quick tap before the delay emits Pressed and Released together;
 /// cancellation before the delay emits nothing. Keep one adapter per contact. Dropping it cancels
-/// an emitted press. Rune itself does not expose these ordinary click-cancellation notifications.
+/// an emitted press. Standard buttons use Rune's `on_pressing_change` notifications;
+/// this explicit adapter remains available for host-owned gestures and target arbitration.
 #[derive(Default)]
 pub struct TouchPressAdapter {
     pending: Option<PendingTouch>,

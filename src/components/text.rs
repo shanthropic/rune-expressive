@@ -1,6 +1,6 @@
 //! Static Material text backed by Rune's selectable text element.
 
-use rune::{Cx, El};
+use rune::{Cx, El, IntoTextStr};
 
 use crate::theme::MaterialExpressiveTheme;
 use crate::typography::{TextLayoutError, TextLayoutOptions, TextStyleOverride, TypographyStyle};
@@ -9,9 +9,12 @@ use crate::typography::{TextLayoutError, TextLayoutOptions, TextStyleOverride, T
 ///
 /// Returns `None` outside a [`MaterialExpressiveTheme`] scope. Invalid runtime text metrics are
 /// returned as `Some(Err(_))`.
+/// Rune's compact text storage preserves `TextStr::Static` and `Rc<str>` without copying and
+/// stores short strings inline (up to 22 UTF-8 bytes on 64-bit, 10 on 32-bit/`wasm32`); longer
+/// `&str` slices allocate `TextStr::Owned`.
 pub fn text<S: 'static>(
     cx: &Cx<S>,
-    content: impl Into<String>,
+    content: impl IntoTextStr,
 ) -> Option<Result<El, TextLayoutError>> {
     MaterialExpressiveTheme::apply_body_large_with_layout(
         cx,
@@ -26,7 +29,7 @@ pub fn text<S: 'static>(
 /// `Some(Err(_))`; no layout options are silently discarded.
 pub fn with_override<S: 'static>(
     cx: &Cx<S>,
-    content: impl Into<String>,
+    content: impl IntoTextStr,
     style: TextStyleOverride,
     options: TextLayoutOptions,
 ) -> Option<Result<El, TextLayoutError>> {
@@ -39,7 +42,7 @@ pub fn with_override<S: 'static>(
 /// its unspecified color still uses the current content color.
 pub fn with_style<S: 'static>(
     cx: &Cx<S>,
-    content: impl Into<String>,
+    content: impl IntoTextStr,
     style: TypographyStyle,
     options: TextLayoutOptions,
 ) -> Option<Result<El, TextLayoutError>> {

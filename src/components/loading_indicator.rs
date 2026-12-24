@@ -813,8 +813,8 @@ fn wake_after_build() -> El {
         .transition(rune::Transition::none())
         .inert()
         .a11y_hidden()
-        .on_mount_handler(rune::TxHandler::any(|tx| {
+        .on_mount_any(|tx| {
             tx.live_only();
             tx.request_poll();
-        }))
+        })
 }

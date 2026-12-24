@@ -378,7 +378,7 @@ impl ToggleFloatingActionButton {
             .keyboard_focus_only()
             .press_on_return()
             .motion(Spring::NONE)
-            .on_press_tx(move |s: &mut S, _tx: &mut Tx| on_checked_change(s, !checked));
+            .on_press(move |s: &mut S| on_checked_change(s, !checked));
         target = state.interactions.attach::<S>(target, true);
 
         let aligned = match config.content_alignment {
@@ -445,10 +445,10 @@ fn wake_after_build() -> El {
         .transition(rune::Transition::none())
         .inert()
         .a11y_hidden()
-        .on_mount_handler(rune::TxHandler::any(|tx| {
+        .on_mount_any(|tx| {
             tx.live_only();
             tx.request_poll();
-        }))
+        })
 }
 
 fn current_corners(size: f32, radius: f32) -> [f32; 4] {

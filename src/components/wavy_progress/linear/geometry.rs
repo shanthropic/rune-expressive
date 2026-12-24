@@ -207,7 +207,7 @@ impl DrawingCache {
             if end_track > adjusted_head + spacing {
                 let target = cap.max(adjusted_head + spacing);
                 if track_cursor != target {
-                    shape = shape.line(
+                    shape = shape.segment(
                         transform([track_cursor, half], size, rtl),
                         transform([target, half], size, rtl),
                         config.track.width,
@@ -223,7 +223,7 @@ impl DrawingCache {
             }
         }
         if end_track > cap && track_cursor != cap {
-            shape = shape.line(
+            shape = shape.segment(
                 transform([track_cursor, half], size, rtl),
                 transform([cap, half], size, rtl),
                 config.track.width,

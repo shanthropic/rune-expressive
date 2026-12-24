@@ -8,9 +8,14 @@
 //! poll hook. Finite progress is clamped to `0..=1`; non-finite progress selects
 //! indeterminate operation. Call `clear` when removing a controller.
 //!
-//! Rune exposes Butt and Round stroke caps and round polyline joints. Adjacent
-//! translucent stroke segments can overlap. Arc-length segmentation is performed
-//! locally because the pinned public API has no path-measure abstraction.
+//! Rune exposes Butt, Round, and Square stroke caps; `Shape::stroke_with` uses
+//! round polyline joints for Round caps and bevel joints for expanded Butt and
+//! Square strokes. Translucent multi-segment polylines and Square-cap strokes
+//! use Rune's non-overlapping stroke expansion, avoiding alpha accumulation at
+//! joints. Rune provides `Path::length` and `Path::sample_at`,
+//! but no documented contour extraction or reusable segment table. Arc-length
+//! segmentation remains local so moving waves retain every flattened vertex
+//! without repeatedly scanning or resampling the complete contour.
 //! Stroke widths must be finite and positive; Rune cannot paint zero-width
 //! hairlines, so both indicators reject them instead of silently omitting paint.
 //! Rune cannot inflate just the semantics bounds vertically by 10 dp; callers

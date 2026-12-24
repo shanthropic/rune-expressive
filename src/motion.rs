@@ -69,8 +69,8 @@ impl SpringSpec {
     /// Approximates these AndroidX parameters with Rune's duration/bounce spring.
     ///
     /// Rune derives duration as `2π / sqrt(stiffness)` and bounce from the
-    /// damping ratio. Rune requires bounce strictly between -1 and 1; the f32
-    /// conversion rejects values that round to either excluded endpoint.
+    /// damping ratio. Rune requires duration in `[1e-6, 1e4)` and bounce strictly
+    /// between -1 and 1; its fallible constructor validates the converted values.
     /// Returns `None` for parameters outside Rune's range. Use [`Self::animation`]
     /// when the exact AndroidX parameters and sampling behavior matter.
     /// This conversion does not promise matching sampled values or a matching
@@ -86,19 +86,15 @@ impl SpringSpec {
         } else {
             1.0 / self.damping_ratio - 1.0
         };
-        valid_rune_spring(duration, bounce).then(|| Spring::new(duration, bounce))
+        Spring::try_new(duration, bounce)
     }
-}
-
-fn valid_rune_spring(duration: f32, bounce: f32) -> bool {
-    duration > 0.0 && duration < 1e4 && bounce > -1.0 && bounce < 1.0
 }
 
 fn valid_native_curve(curve: Curve) -> bool {
     match curve {
         Curve::Instant => true,
         Curve::Decay(_) => false,
-        Curve::Spring(spring) => valid_rune_spring(spring.duration, spring.bounce),
+        Curve::Spring(spring) => Spring::try_new(spring.duration, spring.bounce).is_some(),
         Curve::Tween { duration, easing } => {
             duration.is_finite() && duration >= 0.0 && valid_easing(easing)
         }

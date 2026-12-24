@@ -19,10 +19,9 @@
 //! # Using the foundations
 //!
 //! Add `rune-expressive` as a path or Git dependency. Use the same direct
-//! `rune` dependency at revision `40da3c0d2b0d8a1bb8f34e13a39c4f874a0d0767`
-//! with the platform features and fonts your app needs. Copy all nine
-//! `[patch.crates-io]` entries to the workspace root. `cargo tree -i rune`
-//! should show a single source and revision.
+//! `rune` dependency at revision `6e57ad774e94b3409cd24ba138678b43e7e9ff5a`
+//! with the platform features and fonts your app needs. No dependency patches
+//! are required. `cargo tree -i rune` should show a single source and revision.
 //!
 //! Retain a `Provided<MaterialExpressiveTheme>` and one [`ThemeScope`] per
 //! boundary. Build memoized content inside the providers. The first boundary
@@ -80,19 +79,14 @@
 //! })
 //! ```
 //!
-//! The built-in viewports avoid a shader on mouse-first Windows, macOS and
-//! web hosts until touch input. If enabling Rune's optional trackpad momentum
-//! on those platforms, explicitly provide [`OverscrollPolicy::Stretch`]. Build
-//! the viewport after applying any reduced-motion override. Memoize the content
-//! inside the viewport so the attachment can respond to changes in input.
+//! GPU viewports install the stretch layer before input so both touch and
+//! opted-in mouse dragging can deform on their first gesture. Build the viewport
+//! after applying any reduced-motion override. Memoize content inside the viewport.
 //! See [`StretchOverscroll`] for GPU layer cost and clipping limitations.
 //!
-//! For primary mouse dragging, hosts that dispatch input to a `rune::Runtime`
-//! can retain a [`MousePan`] per viewport. Build `pan.bind(viewport)` and pass
-//! mouse events through [`MousePan::handle`] before normal dispatch. On Windows
-//! and macOS, explicitly provide [`OverscrollPolicy::Stretch`] so mouse hover
-//! during rebound keeps the GPU layer. The web playground bridges canvas input
-//! with [`MousePan::translate`].
+//! Enable primary mouse dragging with Rune's `El::scroll_mouse_drag(true)` on
+//! the viewport. Rune arbitrates clicks, selection and competing drags and owns
+//! cancellation, capture, momentum and pointer timestamps; no host bridge is needed.
 //!
 //! # Button actions
 //!
@@ -134,6 +128,8 @@
 //! Their `view` methods accept finite progress or `f32::NAN` for indeterminate
 //! operation. Poll mounted controllers from the application poll hook; live paint
 //! updates do not require a view rebuild. Call `clear` when removing a controller.
+
+#![deny(deprecated)]
 
 pub mod color;
 pub mod components;
@@ -207,7 +203,6 @@ pub use interaction::IndicationBinding;
 pub use interaction::InsetFocusRing;
 pub use interaction::InteractionBatch;
 pub use interaction::LocalRippleConfiguration;
-pub use interaction::MousePan;
 pub use interaction::OverscrollPolicy;
 pub use interaction::PressEventBatch;
 pub use interaction::PressId;

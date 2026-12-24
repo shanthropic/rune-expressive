@@ -21,9 +21,11 @@ static STRETCH_SHADER: LazyLock<ShaderSpec> =
 /// to override a subtree, including across nested Expressive themes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OverscrollPolicy {
-    /// Stretch the content on GPU when motion is enabled. Providing this value
-    /// explicitly also enables the layer for hosts that opt into elastic
-    /// trackpad input on platforms where Rune clamps wheels by default.
+    /// Stretch the content on GPU when reduced motion is off. Installed by
+    /// default without waiting for a touch or wheel event so mouse dragging and
+    /// trackpad input stretch from the first pull. Provide
+    /// [`OverscrollPolicy::Native`] on mouse-only viewports that do not need
+    /// the offscreen stretch layer.
     #[default]
     Stretch,
     /// Keep Rune's native feedback, including its rubber-band translation.
@@ -54,8 +56,6 @@ pub(crate) fn in_scroll_container(hit: &rune::Picked) -> bool {
 #[derive(Debug, Default)]
 pub struct ScrollViewport {
     stretch: StretchOverscroll,
-    #[cfg(target_arch = "wasm32")]
-    touched: Rc<RefCell<rune::Tracked<bool>>>,
 }
 
 impl ScrollViewport {
@@ -65,8 +65,8 @@ impl ScrollViewport {
 
     /// A vertical scroll column. Give the returned element a bounded height.
     /// The content root's offset and viewport shader are reserved for stretch.
-    /// On the web, the built-in viewports use [`El::on_any_press`] to detect
-    /// the first touch on a device whose primary pointer is a mouse.
+    /// Add [`El::scroll_mouse_drag`] to the returned viewport to enable native
+    /// mouse panning. Stretch is ready before either mouse or touch panning.
     #[must_use]
     pub fn view<S>(&self, cx: &Cx<S>, content: El) -> El {
         self.build(
@@ -94,46 +94,14 @@ impl ScrollViewport {
         // Rune reports the target range throughout a frame resize. Keep the
         // presented viewport in sync without changing motion on descendants.
         let viewport = viewport.frame_motion(Anim::INSTANT);
-        let policy = cx.provided::<OverscrollPolicy>();
-        // On these hosts Rune clamps wheels by default and automatically
-        // rebuilds a view reading touch_controls when a finger takes over.
-        if cfg!(any(target_os = "windows", target_os = "macos"))
-            && policy.is_none()
-            && !cx.touch_controls()
-        {
-            return viewport.data(ScrollContainer).child(content);
-        }
-        // Browser media queries keep reporting the primary mouse on hybrid
-        // devices. Install the layer at the first touch down, before the pan.
-        #[cfg(target_arch = "wasm32")]
-        if policy.is_none()
-            && !cx.touch_controls()
-            && !**self.touched.borrow()
-            && !cx.is_reduced_motion()
-            && cx.renderer_kind().is_gpu()
-        {
-            let touched = self.touched.clone();
-            let watch = rune::AnyPressHandler::any(move |_, point, tx| {
-                if point.touch()
-                    && (0.0..=point.w).contains(&point.x)
-                    && (0.0..=point.h).contains(&point.y)
-                {
-                    **touched.borrow_mut() = true;
-                    tx.local_only();
-                } else {
-                    tx.live_only();
-                }
-            });
-            return viewport
-                .data(ScrollContainer)
-                .on_any_press_handler(watch)
-                .child(content);
-        }
+        // Native mouse drag-to-scroll preserves the mouse pointer kind rather
+        // than simulating touch. Install feedback before any pan, independent
+        // of the device's primary-pointer media query or prior touch input.
         self.stretch.attach_with(
             cx,
             viewport,
             content,
-            policy.map(|p| *p).unwrap_or_default(),
+            OverscrollPolicy::current(cx),
             Some(axes),
         )
     }
@@ -158,9 +126,8 @@ impl ScrollViewport {
 /// Keep one instance per viewport and call [`Self::attach`] on each build
 /// after any [`Cx::reduced_motion`] override. Rune owns gestures, nested
 /// scrolling, flings and spring-back. Stretch follows the reported displacement
-/// without an app poll hook or animation clock. When a finger catches a returning
-/// edge, Rune `40da3c0` can apply resistance again on the first pan and briefly
-/// weaken the stretch. [`rune::ScrollPos`] cannot distinguish this from reversal.
+/// without an app poll hook or animation clock. Rune rebases a caught rebound
+/// through its inverse rubber-band curve, preserving the existing displacement.
 ///
 /// In a bottom-pinned growth stack, Rune includes temporary layout space in
 /// the reported vertical offset. Stretch discounts previously observed space
@@ -172,11 +139,11 @@ impl ScrollViewport {
 /// On the CPU renderer or with reduced motion enabled, the viewport uses
 /// Rune's native scroll behavior. On GPU the viewport keeps an offscreen
 /// shader layer so the first pull and its compensating offset draw together.
-/// In Rune `40da3c0` this prevents partial GPU redraws while the layer is
-/// visible, even when scrolling in bounds. If shader compilation or layer
-/// isolation fails, the content stays pinned at the edge without distortion.
-/// A rounded viewport can lose its corner mask during WebGPU layer validation
-/// or on isolation failure. Use an independent ancestor clip if required.
+/// The shader requires an offscreen layer even when scrolling in bounds. If
+/// shader compilation or layer isolation fails, the content stays pinned at
+/// the edge without distortion.
+/// Rounded viewport clipping is supplied by Rune's shader-layer composite;
+/// retain an independent ancestor clip when isolation failure must remain clipped.
 /// If an ancestor clips the pulled edge, the nearest captured edge anchors
 /// the stretch. Hit tests follow the compensated content geometry, so they
 /// can differ slightly from stretched pixels.

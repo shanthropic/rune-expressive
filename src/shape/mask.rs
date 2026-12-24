@@ -3,8 +3,9 @@
 //! Rune has no native arbitrary-path descendant clip. These APIs either mask an
 //! existing image or mask Rune's CPU-captured keyed-subtree snapshot. They do
 //! not replace or clip the live subtree in Rune's current frame; the caller
-//! displays and refreshes the returned Pixels handle. Rune may degrade or omit
-//! GPU-only effects in that CPU snapshot.
+//! displays and refreshes the returned Pixels handle. Rune degrades or omits
+//! degradable GPU-only effects in that CPU snapshot (including custom shaders,
+//! which draw unshaded) and rejects non-degradable features.
 
 use super::{LayoutDirection, Shape, ShapeConversionError, ShapeOutline, validate_rect};
 use rune::{Area, Color, Cx, El, Env, FillRule, Pixels, Runtime, Shape as RuneShape, canvas};
@@ -161,9 +162,12 @@ impl CompositorClip {
     /// Applies this mask to Rune's CPU-captured snapshot of a keyed subtree.
     ///
     /// The returned Pixels are a raster snapshot, not a replacement for the live
-    /// subtree. Rune may degrade or omit GPU-only effects in CPU captures; this
-    /// method guarantees the mask only on the pixels the capture returned. The
-    /// caller must display and refresh the image itself. The runtime's physical
+    /// subtree. Rune degrades or omits degradable GPU-only effects in CPU
+    /// captures (including custom shaders, which draw unshaded) and rejects
+    /// non-degradable features (`SlugText`, `OutlineGlyph`, `UnknownKind`, or
+    /// invalid/oversized targets); this method masks only the pixels capture
+    /// returns. The caller must display and refresh the image itself. The
+    /// runtime's physical
     /// scale is used for the mask. Captures with different snapped dimensions
     /// (for example, a transformed subtree) are rejected.
     pub fn capture_subtree<S: 'static>(
@@ -174,7 +178,7 @@ impl CompositorClip {
         if self.bounds[0] != 0.0 || self.bounds[1] != 0.0 {
             return Err(ShapeMaskError::UnsupportedOrigin);
         }
-        let scale = runtime.env.scale;
+        let scale = runtime.env().scale;
         expected_size(self.bounds, scale)?;
         let captured = runtime
             .capture_subtree_pixels(key)
