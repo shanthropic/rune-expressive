@@ -32,7 +32,7 @@ button, summary { cursor: pointer; }
 button, input { background: none; border: none; color: inherit; font: inherit; padding: 0; }
 button, summary, .pill { display: inline-flex; align-items: center; justify-content: center; border-radius: 100px; }
 button, summary { min-width: 48px; min-height: 48px; }
-button:hover, summary:hover, dialog a:hover { background: var(--tone); }
+button:hover, summary:hover { background: var(--tone); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 main:focus { outline: none; }
 .icon { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
@@ -46,16 +46,32 @@ header { position: fixed; inset: 0 auto 0 0; width: var(--rail); display: flex; 
 #search:hover, .pill:not(.outline):hover { filter: brightness(1.09); }
 #theme { margin-top: auto; flex: none; }
 #theme[aria-pressed=true] .icon-moon, #theme[aria-pressed=false] .icon-sun { display: none; }
-header nav { display: grid; gap: 4px; }
-header nav a { display: grid; justify-items: center; gap: 3px; font-size: .75rem; line-height: 1.35; font-weight: 500; padding: 6px 0; color: var(--muted); border-radius: 12px; }
-header nav a span { display: grid; place-items: center; width: 56px; height: 32px; border-radius: 2rem; }
-header nav a:hover span { background: var(--panel); }
-header nav [aria-current] { color: var(--ink); font-weight: 600; }
-header nav [aria-current] span { background: var(--tone); color: var(--accent); }
+header > nav { display: grid; gap: 4px; }
+header > nav a { display: grid; justify-items: center; gap: 3px; font-size: .75rem; line-height: 1.35; font-weight: 500; padding: 6px 0; color: var(--muted); border-radius: 12px; }
+header > nav a span { display: grid; place-items: center; width: 56px; height: 32px; border-radius: 2rem; }
+header > nav a:hover span { background: var(--panel); }
+header > nav [aria-current] { color: var(--ink); font-weight: 600; }
+header > nav [aria-current] span { background: var(--tone); color: var(--accent); }
 footer { border-top: 1px solid var(--edge); padding: 1.6rem .6rem; display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; font-size: .875rem; color: var(--muted); }
 footer span { margin-right: auto; }
 footer small { margin-left: 4px; }
 footer a:hover, aside a:hover, .intro a:not(.pill):hover { text-decoration: underline; }
+
+/* Segmented list defaults are emitted by build.ts. */
+.segments { display: grid; gap: var(--list-gap); }
+.segments > * {
+  display: flex; align-items: center; gap: var(--list-spacing); overflow-wrap: anywhere;
+  min-height: var(--list-height); padding-inline: var(--list-inline); padding-block: var(--list-block);
+  border-radius: var(--list-inner); background: var(--list-surface); color: var(--list-on-surface);
+}
+.segments > :first-child { border-start-start-radius: var(--list-outer); border-start-end-radius: var(--list-outer); }
+.segments > :last-child { border-end-start-radius: var(--list-outer); border-end-end-radius: var(--list-outer); }
+.segments > a:where(:hover):not([aria-current]) { border-radius: var(--list-hover); background: var(--tone); }
+.segments > a:is(:focus-visible, :active) { border-radius: var(--list-outer); }
+.segments > a:focus-visible { outline-offset: -3px; }
+.segments > :is([aria-current], .selected) { border-radius: var(--list-outer); background: var(--list-secondary-container); color: var(--list-on-secondary-container); }
+.segments > :not([aria-current], .selected) .icon { color: var(--list-on-surface-variant); }
+.segments > a span { display: grid; place-items: center; width: 26px; }
 
 /* Overview */
 h1, h2 { letter-spacing: -.052em; font-weight: 500; line-height: 1.08; }
@@ -130,6 +146,11 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .indicator-active { stroke: var(--indicator-primary); }
 .indicator-track { stroke: var(--indicator-secondary-container); }
 .indicator-stop { fill: var(--indicator-primary); }
+.lists { background: light-dark(#cdc8ef, #383058); padding-block: .875rem; }
+.lists .segments { width: min(82%, 16em); font-size: clamp(.75rem, 4.5cqi, .8125rem); }
+.lists .icon-check { margin-inline-start: auto; }
+.launch .lists { padding-block: 1.5rem 5rem; }
+.launch .segments { font-size: clamp(.875rem, 3.6cqi, 1rem); }
 
 /* Guides */
 .guide { max-width: 74rem; margin: 0 auto 64px; }
@@ -171,8 +192,8 @@ dialog { top: 10dvh; margin: 0 auto; background: var(--surface); color: var(--in
 dialog::backdrop { background: #16112980; }
 dialog form { display: flex; gap: 10px; align-items: center; padding: 0 4px 8px 14px; border-bottom: 1px solid var(--edge); }
 dialog input { width: 100%; min-width: 0; font-size: 1.125rem; padding: 8px; border-radius: .4em; }
-dialog nav { max-height: 56dvh; overflow-y: auto; margin-top: 6px; padding: 6px; }
-dialog a { display: block; padding: 12px 16px; border-radius: 18px; }
+dialog nav { max-height: 56dvh; overflow-y: auto; margin-top: 6px; padding: 6px; border-radius: 22px; background: var(--panel); }
+dialog nav:empty { display: none; }
 dialog p { padding: 16px; text-align: center; }
 
 @media (max-width: 70rem) {
@@ -190,10 +211,7 @@ dialog p { padding: 16px; text-align: center; }
   details { display: block; }
   summary { list-style: none; }
   summary::-webkit-details-marker { display: none; }
-  details nav { position: absolute; top: 60px; left: 12px; width: min(18rem, 92vw); border-radius: 24px; padding: 12px; background: var(--surface); box-shadow: 0 8px 40px #15003426; max-height: calc(100dvh - 76px); overflow: auto; }
-  details nav a { display: flex; align-items: center; font-size: 1rem; min-height: 48px; border-radius: 24px; }
-  details nav a[aria-current], details nav a:hover { background: var(--tone); }
-  details nav a:hover span { background: transparent; }
+  details nav { position: absolute; top: 60px; left: 12px; width: min(18rem, 92vw); border-radius: 24px; padding: 12px; background: var(--panel); box-shadow: 0 8px 40px #15003426; max-height: calc(100dvh - 76px); overflow: auto; }
   .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; font-weight: 600; letter-spacing: -.04em; font-size: 1.125rem; }
   #theme { margin: 0; }
   #search { background: none; width: 48px; }
@@ -219,6 +237,8 @@ dialog p { padding: 16px; text-align: center; }
   .preview { min-height: 9.5rem; }
   .intro .actions { gap: 4px 16px; }
   .intro .actions .pill { display: inline-flex; padding-inline: 14px; }
+  .launch:has(.lists) { display: block; }
+  .intro:has(.lists) .actions .pill { display: none; }
   .intro .actions a { gap: 6px; }
   .intro .actions a:not(.pill) svg { display: none; }
 }

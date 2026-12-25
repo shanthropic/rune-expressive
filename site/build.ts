@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 process.chdir(join(import.meta.dir, '..'))
@@ -30,7 +30,7 @@ function librarySource(path: string) {
 
 function sourceMatch(source: string, pattern: RegExp, label: string) {
   const match = source.match(pattern)
-  if (!match) throw Error(`Missing ${label} for the static indicator adapter.`)
+  if (!match) throw Error(`Missing ${label} for the static site adapter.`)
   return match
 }
 
@@ -49,15 +49,54 @@ function defaultSize(source: string) {
   return [Number(match[1]), Number(match[2])]
 }
 
-function previewColors() {
+function previewColors(prefix = 'indicator', roles = ['primary', 'primary_container', 'on_primary_container', 'secondary_container']) {
   const source = librarySource('color')
   const expressive = sourceMatch(source, /pub fn expressive_light\(\) -> Self\s*\{([\s\S]*?)\.\.Self::light\(\)/, 'Expressive colors')[1]
-  return ['primary', 'primary_container', 'on_primary_container', 'secondary_container'].map(role => {
+  return roles.map(role => {
     const [, light, dark] = sourceMatch(source, new RegExp(`\\b${role}: \\w+ = \\((\\w+), (\\w+)\\)`), role)
     const override = expressive.match(new RegExp(`\\b${role}: PaletteToken::(\\w+)\\.color\\(\\)`))?.[1]
     const hex = (token: string) => `#${sourceMatch(source, new RegExp(`\\b${token} = 0xFF([0-9A-Fa-f]{6})`), token)[1]}`
-    return `--indicator-${role.replaceAll('_', '-')}:light-dark(${hex(override || light)},${hex(dark)})`
+    return `--${prefix}-${role.replaceAll('_', '-')}:light-dark(${hex(override || light)},${hex(dark)})`
   }).join(';')
+}
+
+// Native links keep browser navigation and focus. Share the resting geometry
+// and palette with the static illustration, scaling the artwork with its type.
+function listStyles() {
+  const defaults = librarySource('components/list_item/defaults')
+  const layout = librarySource('layout')
+  const shape = librarySource('shape')
+  const [, size, weight, line] = sourceMatch(librarySource('typography'), /body_large: BodyLarge = style\(([\d.]+), ([\d.]+), ([\d.]+)/, 'body large')
+  const em = (value: string | number) => `${Number(value) / Number(size)}em`
+  const space = (token: string) => em(sourceMatch(layout, new RegExp(`Self::${token} => ([0-9.]+)`), token)[1])
+  const spacing = (field: string) => space(sourceMatch(defaults, new RegExp(`${field}: f32 = MeasurementToken::(Space\\d+)`), field)[1])
+  const corner = (token: string) => em(sourceMatch(shape, new RegExp(`\\b${token}: Self = Self::Dp\\(([0-9.]+)\\)`), token)[1])
+  const padding = sourceMatch(defaults, /CONTENT_PADDING_DP: [^=]+=\s*\[([^\]]+)\]/, 'list padding')[1]
+  const [start, top, end, bottom] = Array.from(padding.matchAll(/MeasurementToken::(Space\d+)/g), ([, token]) => space(token))
+  if (!bottom) throw Error('Expected four list padding tokens.')
+  const colors = previewColors('list', ['surface', 'on_surface', 'on_surface_variant', 'secondary_container', 'on_secondary_container'])
+  return `\n.segments {
+  ${colors};
+  font-weight: ${Number(weight)};
+  line-height: ${Number(line) / Number(size)};
+  --list-gap: ${spacing('SEGMENTED_GAP_DP')};
+  --list-inline: ${start} ${end};
+  --list-block: ${top} ${bottom};
+  --list-spacing: ${spacing('INTERNAL_SPACING_DP')};
+  --list-height: ${em(defaultNumber(defaults, 'ONE_LINE_MIN_HEIGHT_DP'))};
+  --list-inner: ${corner('EXTRA_SMALL')};
+  --list-hover: ${corner('MEDIUM')};
+  --list-outer: ${corner('LARGE')};
+}\n`
+}
+
+function listPreview() {
+  const rows = ['Leisurely', 'Steady', 'Brisk'].map((pace, i) => {
+    const steps = Array.from({ length: i + 1 }, (_, j) => `M${9 - i * 3 + j * 6} 6l5 6-5 6`).join('')
+    const glyph = `<svg class="icon" viewBox="0 0 24 24"><path d="${steps}"/></svg>`
+    return `<div${i === 1 ? ' class="selected"' : ''}>${glyph}${pace}${i === 1 ? icon('check') : ''}</div>`
+  })
+  return `<div class="segments">${rows.join('')}</div>`
 }
 
 function loadingPreview() {
@@ -109,6 +148,7 @@ const previews: [string, string, string, string][] = [
   ['fab-menu', 'FloatingActionButtonMenu', 'fab', `<span>${icon('heart')}</span><span>${icon('shuffle')}</span><span>${icon('close')}</span>`],
   ['loading-indicators', 'LoadingIndicator', 'loading_indicator', loadingPreview()],
   ['wavy-progress', 'LinearWavyProgressIndicator', 'wavy_progress', wavyPreview()],
+  ['lists', 'SegmentedListItem', 'list_item', listPreview()],
 ]
 const sections = [
   ['/', 'Home', 'home'], ['/get-started/', 'Get started', 'start'],
@@ -180,7 +220,7 @@ function page(url: string, title: string, description: string, main: string, raw
 <body>
   <a class="skip" href="#content">Skip to content</a>
   <header>
-    <details><summary aria-label="Menu">${icon('menu')}</summary><nav aria-label="Menu">${links}</nav></details>
+    <details><summary aria-label="Menu">${icon('menu')}</summary><nav class="segments" aria-label="Menu">${links}</nav></details>
     <a class="brand" href="/"><img src="/assets/mark.svg" width="30" height="30" alt="">Rune Expressive</a>
     <button id="search" aria-label="Search docs" aria-haspopup="dialog" title="Search docs (/)" hidden>${icon('search')}</button>
     <nav aria-label="Main">${links}</nav>
@@ -193,7 +233,7 @@ function page(url: string, title: string, description: string, main: string, raw
   </footer>
   <dialog aria-label="Search docs">
     <form method="dialog">${icon('search')}<input aria-label="Search docs" placeholder="Search docs" type="search" autofocus autocomplete="off"><button type="button" aria-label="Close search">${icon('close')}</button></form>
-    <nav aria-label="Search results"></nav><p role="status" hidden>No matches</p>
+    <nav class="segments" aria-label="Search results"></nav><p role="status" hidden>No matches</p>
   </dialog>
 </body>
 </html>\n`)
@@ -239,8 +279,10 @@ function article(g: Guide | Component) {
 }
 
 if (!existsSync('demo/web/app_bg.wasm')) throw Error('Run bash demo/build-web.sh first.')
+const segments = listStyles()
 rmSync(out, { recursive: true, force: true })
 cpSync('site/assets', `${out}/assets`, { recursive: true })
+appendFileSync(`${out}/assets/site.css`, segments)
 cpSync('target/doc', `${out}/api`, { recursive: true, filter: path => !path.endsWith('.lock') })
 for (const file of ['app.js', 'app_bg.wasm', 'snippets', 'Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf']) {
   cpSync(`demo/web/${file}`, `${out}/playground/${file}`, { recursive: true })
