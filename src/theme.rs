@@ -367,7 +367,7 @@ impl MaterialExpressiveTheme {
     }
 }
 
-fn retained_value<T: PartialEq + 'static>(
+pub(crate) fn retained_value<T: PartialEq + 'static>(
     slot: &RefCell<Option<Provided<T>>>,
     value: T,
 ) -> Provided<T> {

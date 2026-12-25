@@ -10,7 +10,7 @@
 //! memo reuse. Shape paint, child clipping, and shadows have separate renderer
 //! contracts; see [`shape`] before applying a custom outline to a container.
 //! [`components`] provides themed text, surfaces, buttons, icon buttons,
-//! split buttons, button groups, floating action buttons, loading indicators and
+//! split buttons, button groups, floating action buttons, segmented lists, loading indicators and
 //! wavy progress indicators.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
@@ -128,6 +128,23 @@
 //! Their `view` methods accept finite progress or `f32::NAN` for indeterminate
 //! operation. Poll mounted controllers from the application poll hook; live paint
 //! updates do not require a view rebuild. Call `clear` when removing a controller.
+//!
+//! # Lists
+//!
+//! Retain one [`ListItemState`] per logical row, including passive rows. Recompute
+//! [`ListItemDefaults::segmented_shapes`] from the visible order and separate rows
+//! by [`ListItemDefaults::SEGMENTED_GAP_DP`]. The caller owns selection.
+//!
+//! ```text
+//! let shapes = ListItemDefaults::segmented_shapes(cx, index, count, None);
+//! SegmentedListItem::toggleable(shapes, checked, |cx| {
+//!     text(cx, "Offline access").expect("theme").expect("text layout")
+//! })
+//! .view_with_state(cx, &state.rows[index], move |s| s.toggle(index))?
+//! ```
+//!
+//! Use [`ListItemState::poll_all`] in the application poll hook. Rebuild when
+//! it returns `true` and call [`ListItemState::clear`] before reusing a row.
 
 #![deny(deprecated)]
 
@@ -177,6 +194,13 @@ pub use components::icon_button::IconButtonDefaults;
 pub use components::icon_button::IconButtonShapes;
 pub use components::icon_button::IconButtonStyle;
 pub use components::icon_button::IconButtonWidthOption;
+pub use components::list_item::ListItemColors;
+pub use components::list_item::ListItemDefaults;
+pub use components::list_item::ListItemElevation;
+pub use components::list_item::ListItemShapes;
+pub use components::list_item::ListItemState;
+pub use components::list_item::ListItemVerticalAlignment;
+pub use components::list_item::SegmentedListItem;
 pub use components::loading_indicator::ContainedLoadingIndicator;
 pub use components::loading_indicator::LoadingIndicator;
 pub use components::loading_indicator::LoadingIndicatorDefaults;
