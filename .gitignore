@@ -1,2 +1,13 @@
 /out/
 /sources
+
+# Cargo and playground build output
+/Cargo.lock
+/target/
+/demo/Cargo.lock
+/demo/target/
+/demo/web/
+
+# Windows cache and shell redirection artifacts
+/%SystemDrive%/ProgramData/Microsoft/Windows/Caches/
+/nul
