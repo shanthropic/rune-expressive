@@ -70,3 +70,53 @@ pub static CLOSE: Icon = Icon {
     view: 24.0,
     body: r#"<path stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" d="M5 5L19 19M5 19L19 5"/>"#,
 };
+
+pub static RIDGE: Icon = Icon {
+    name: "ridge",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round" d="M2 19L10 5L15 14L18 10L22 19ZM7 10L10 12L13 10"/>"#,
+};
+pub static ROUTE: Icon = Icon {
+    name: "route",
+    view: 24.0,
+    body: r#"<g stroke="currentColor" stroke-width="1.8" fill="none"><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M7.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7H16.5"/></g>"#,
+};
+pub static EXPAND: Icon = Icon {
+    name: "expand",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" d="M6 9L12 15L18 9"/>"#,
+};
+pub static COLLAPSE: Icon = Icon {
+    name: "collapse",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" d="M6 15L12 9L18 15"/>"#,
+};
+pub static PACE: [Icon; 2] = [
+    Icon {
+        name: "pace",
+        view: 24.0,
+        body: r#"<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/>"#,
+    },
+    Icon {
+        name: "pace-selected",
+        view: 24.0,
+        body: r#"<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="5" fill="currentColor"/>"#,
+    },
+];
+pub static GRIP: Icon = Icon {
+    name: "packing-grip",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="3.2" stroke-linecap="round" d="M9 6h0M15 6h0M9 12h0M15 12h0M9 18h0M15 18h0"/>"#,
+};
+pub static PACK: [Icon; 2] = [
+    Icon {
+        name: "pack",
+        view: 24.0,
+        body: r#"<rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" stroke-width="2" fill="none"/>"#,
+    },
+    Icon {
+        name: "packed",
+        view: 24.0,
+        body: r#"<g stroke="currentColor" stroke-width="2" fill="none"><rect x="4" y="4" width="16" height="16" rx="3"/><path stroke-linecap="round" stroke-linejoin="round" d="M8 12L11 15L16 9"/></g>"#,
+    },
+];

@@ -2,6 +2,7 @@
 #![deny(deprecated)]
 
 mod glyphs;
+mod lists;
 
 use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el, icon, row, text};
 use rune_expressive::{
@@ -17,6 +18,7 @@ use rune_expressive::{
 
 const SIZES: [&str; 5] = ["XS", "S", "M", "L", "XL"];
 const PERIODS: [&str; 3] = ["Day", "Week", "Month"];
+const PANEL_INSET: f32 = 18.0;
 
 struct FeedbackPreview {
     progress: f32,
@@ -60,6 +62,7 @@ struct Examples {
     menu_open: bool,
     loading: FeedbackPreview,
     wavy: FeedbackPreview,
+    plan: lists::Plan,
     count: u32,
     last: String,
 }
@@ -102,6 +105,7 @@ struct State {
     circular_progress: [CircularWavyProgressIndicator; 2],
     loading_controls: [ButtonInteractions; 3],
     progress_controls: [ButtonInteractions; 3],
+    lists: lists::Lists,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -141,6 +145,7 @@ impl State {
             circular_progress: std::array::from_fn(|_| CircularWavyProgressIndicator::new()),
             loading_controls: Default::default(),
             progress_controls: Default::default(),
+            lists: lists::Lists::new(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -166,6 +171,7 @@ impl State {
         }
         changed |= self.toggle.poll(tx).map_err(demo_error)?;
         changed |= self.menu.poll(tx).map_err(demo_error)?;
+        changed |= self.lists.poll(&self.demo.plan, tx).map_err(demo_error)?;
         for indicator in &self.loading {
             changed |= indicator.poll(tx).map_err(demo_error)?;
         }
@@ -226,7 +232,7 @@ fn panel(scheme: &ColorScheme, number: &str, title: &str, width: f32, header: Op
     col()
         .w(width)
         .h_fit()
-        .px(18.0)
+        .px(PANEL_INSET)
         .py(16.0)
         .radius(24.0)
         .gap(12.0)
@@ -709,7 +715,7 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
     let message = if !s.enabled {
         "Examples disabled"
     } else if s.demo.count == 0 {
-        "Try a button or FAB"
+        "Try a button or list item"
     } else {
         &s.demo.last
     };
@@ -739,12 +745,14 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
                 state.demo.menu_open = false;
                 state.menu.clear();
                 state.toggle.clear();
+                state.lists.clear();
             }
         })?;
     let reset = Button::text("Reset").view_with_interactions(cx, &s.tools[1], |state| {
         state.demo = Examples::default();
         state.enabled = true;
         state.size = 1;
+        state.lists.clear();
         state.clear_feedback();
     })?;
     // Keep the focused action in place when a longer status replaces a short one.
@@ -796,6 +804,7 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         )
         .child(loading_indicators(s, cx, scheme, width)?)
         .child(wavy_progress(s, cx, scheme, width)?)
+        .child(lists::view(s, cx, scheme, width).map_err(demo_error)?)
         .child(status(s, cx, scheme).map_err(demo_error)?))
 }
 
