@@ -352,7 +352,10 @@ appendFileSync(`${out}/assets/site.css`, styles)
 const styleVersion = Bun.hash(readFileSync(`${out}/assets/site.css`)).toString(36)
 const scriptVersion = Bun.hash(readFileSync(`${out}/assets/site.js`)).toString(36)
 cpSync('target/doc', `${out}/api`, { recursive: true, filter: path => !path.endsWith('.lock') })
-for (const file of ['app.js', 'app_bg.wasm', 'snippets', 'Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf']) {
+for (const file of [
+  'app.js', 'app_bg.wasm', 'snippets', 'Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf',
+  'LICENSE', 'NOTICE', 'Inter-LICENSE.txt',
+]) {
   cpSync(`demo/web/${file}`, `${out}/playground/${file}`, { recursive: true })
 }
 write('playground/index.html', readFileSync('demo/web/index.html', 'utf8')

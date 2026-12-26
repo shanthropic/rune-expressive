@@ -14,6 +14,8 @@ rune = next(p for p in json.load(sys.stdin)["packages"] if p["name"] == "rune")
 print((pathlib.Path(rune["manifest_path"]).parent / "assets/web").as_posix(), end="")
 ')
 cp "$assets"/Inter-{Regular,Medium,SemiBold}.ttf web/
+cp "$assets/../Inter-LICENSE.txt" web/
+cp ../LICENSE ../NOTICE web/
 # Keep the loader and WebAssembly on the same version across browser reloads.
 build=$(python -c 'import uuid; print(uuid.uuid4().hex, end="")')
 sed "s/BUILD_ID/$build/g" index.html > web/index.html

@@ -1,0 +1,33 @@
+Rune Expressive
+Copyright 2026 Shanto Islam
+
+Original Rune Expressive code and modifications are licensed under the
+Apache License, Version 2.0. See LICENSE.
+
+AndroidX
+--------
+Copyright 2019-2026 The Android Open Source Project
+Apache License, Version 2.0
+
+Rune Expressive adapts AndroidX Compose Material3 components and tokens,
+Compose animation and interaction behavior, and Graphics Shapes geometry
+to Rust and Rune. The original copyright years are preserved in the
+individual source files.
+
+AndroidX revision: eb1a68925b0b9759246783c594a7533e600dbc8c
+
+Android framework
+-----------------
+Copyright (C) 2010 The Android Open Source Project
+Copyright (C) 2021 The Android Open Source Project
+Apache License, Version 2.0
+
+The overscroll implementation adapts EdgeEffect.java to Rust and ports
+the stretch effect from StretchEffect.cpp to WGSL (android-15.0.0_r1).
+
+Web playground fonts
+--------------------
+Inter
+Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+SIL Open Font License, Version 1.1 (Inter-LICENSE.txt in the playground
+distribution)
