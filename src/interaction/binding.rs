@@ -159,10 +159,9 @@ impl IndicationBinding {
     /// The gesture owner supplies pointer presses, release outside, drag starts
     /// and scroll handoff. Set `suppress_default_ring` for Material focus visuals.
     /// A private zero-size child preserves caller keys while identifying direct
-    /// focus. On mount it inspects the presented elements once (excluding
-    /// focused inline links, which Rune exposes separately) when the marker is
-    /// already presented. Activation-key down checks Rune's direct-focus flag
-    /// directly without scanning the tree. No element inspection runs while
+    /// focus. If focus exists on mount, inspect the presented elements once to
+    /// find the marker's parent, excluding focused inline links. Activation-key
+    /// down checks Rune's direct-focus flag. No element inspection runs while
     /// idle or on animation-only polls.
     pub fn bind_input(&self, target: El, suppress_default_ring: bool) -> El {
         let slot = self.0.borrow();
@@ -189,9 +188,17 @@ impl IndicationBinding {
                     .inert()
                     .a11y_hidden()
                     .on_mount_handler(TxHandler::any(move |tx| {
+                        tx.live_only();
+                        // Mounts receive Rune's current focus snapshot. Avoid
+                        // requesting a tree read for every row on first display.
+                        if tx.focused_path().is_none() {
+                            if let Some(input) = mounted.upgrade() {
+                                input.sync_focus(false, tx);
+                            }
+                            return;
+                        }
                         let weak = mounted.clone();
                         let marker = mount_marker.clone();
-                        tx.live_only();
                         tx.read_elements_erased(move |_, elements, tx| {
                             tx.live_only();
                             if let Some(input) = weak.upgrade()

@@ -441,6 +441,11 @@ impl PressInteractionSource {
 }
 
 impl PressInteractionReceiver {
+    // A replacement indication can inherit focus or hover with an empty queue.
+    pub(super) fn has_pending(&self) -> bool {
+        self.seed_pending || self.next_sequence.get() != self.source.0.borrow().next_sequence
+    }
+
     /// Polls only press events. All interaction kinds share the bounded queue.
     pub fn poll(&mut self) -> PressEventBatch {
         let (batch, cursor) = self.snapshot(0);

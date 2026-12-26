@@ -377,6 +377,9 @@ impl RippleState {
         offset: [f32; 2],
         tx: &mut Tx,
     ) -> Result<bool, RippleError> {
+        if !receiver.has_pending() {
+            return self.poll(tx);
+        }
         let now = timestamp(tx)?;
         let mut next = self.state.borrow().clone();
         next.check_time(now)?;
@@ -409,6 +412,12 @@ impl RippleState {
         let now = timestamp(tx)?;
         let mut state = self.state.borrow_mut();
         state.check_time(now)?;
+        // Check the last published frame so a long gap still draws the final
+        // sample. Keep time current for configuration changes on the next build.
+        if !state.is_animating(state.now) {
+            state.now = now;
+            return Ok(false);
+        }
         let shapes = state.shapes(now)?;
         state.advance(now);
         if state.is_animating(now) {
