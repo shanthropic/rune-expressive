@@ -49,16 +49,79 @@ function defaultSize(source: string) {
   return [Number(match[1]), Number(match[2])]
 }
 
-function previewColors(prefix = 'indicator', roles = ['primary', 'primary_container', 'on_primary_container', 'secondary_container']) {
-  const source = librarySource('color')
-  const expressive = sourceMatch(source, /pub\s+fn\s+expressive_light\(\)\s*->\s*Self\s*\{([\s\S]*?)\.\.Self::light\(\)/, 'Expressive colors')[1]
-  return roles.map(role => {
-    const [, light, dark] = sourceMatch(source, new RegExp(`\\b${role}:\\s*\\w+\\s*=\\s*\\(\\s*(\\w+),\\s*(\\w+)\\s*,?\\s*\\)`), role)
-    const override = expressive.match(new RegExp(`\\b${role}:\\s*PaletteToken::(\\w+)\\s*\\.color\\(\\)`))?.[1]
-    const hex = (token: string) => `#${sourceMatch(source, new RegExp(`\\b${token}\\s*=\\s*0xFF([0-9A-Fa-f]{6})`), token)[1]}`
-    return `--${prefix}-${role.replaceAll('_', '-')}:light-dark(${hex(override || light)},${hex(dark)})`
+const palette = librarySource('color')
+const expressive = sourceMatch(palette, /pub\s+fn\s+expressive_light\(\)\s*->\s*Self\s*\{([\s\S]*?)\.\.Self::light\(\)/, 'Expressive colors')[1]
+
+function schemeColor(role: string) {
+  const [, light, dark] = sourceMatch(palette, new RegExp(`\\b${role}:\\s*\\w+\\s*=\\s*\\(\\s*(\\w+),\\s*(\\w+)\\s*,?\\s*\\)`), role)
+  const override = expressive.match(new RegExp(`\\b${role}:\\s*PaletteToken::(\\w+)\\s*\\.color\\(\\)`))?.[1]
+  const hex = (token: string) => `#${sourceMatch(palette, new RegExp(`\\b${token}\\s*=\\s*0xFF([0-9A-Fa-f]{6})`), token)[1]}`
+  return `light-dark(${hex(override || light)},${hex(dark)})`
+}
+
+function previewColors(prefix = 'indicator', fields = ['primary', 'primary_container', 'on_primary_container', 'secondary_container'], source?: string) {
+  return fields.map(field => {
+    const role = source ? sourceMatch(source, new RegExp(`\\b${field}:\\s*\\w+\\.(\\w+)\\s*,`), `${prefix} ${field}`)[1] : field
+    return `--${prefix}-${field.replaceAll('_', '-')}:${schemeColor(role)}`
   }).join(';')
 }
+
+function typeStyle(field: string) {
+  const pattern = new RegExp(`\\b${field}:\\s*\\w+\\s*=\\s*style\\(\\s*([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)`)
+  const [, size, weight, line] = sourceMatch(librarySource('typography'), pattern, field)
+  return { size: Number(size), weight: Number(weight), lineHeight: Number(line) / Number(size) }
+}
+
+const bodyLarge = typeStyle('body_large')
+const radio = librarySource('components/radio_button')
+const radioIcon = defaultNumber(radio, 'ICON_SIZE_DP')
+const radioSize = radioIcon + 2 * defaultNumber(radio, 'PADDING_DP')
+const toggle = librarySource('components/switch')
+
+function controlStyles() {
+  const divider = librarySource('components/divider')
+  const thickness = defaultNumber(divider, 'THICKNESS_DP')
+  const role = sourceMatch(divider, /color_scheme\.(\w+)/, 'divider color')[1]
+  const target = defaultNumber(librarySource('layout'), 'MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP')
+  const label = typeStyle('body_medium')
+  return `\n:root {
+  ${previewColors('radio', ['selected', 'unselected'], radio)};
+  ${previewColors('switch', ['checked_track', 'checked_thumb', 'unchecked_track', 'unchecked_thumb', 'unchecked_border'], toggle)};
+  --divider: ${thickness}px solid ${schemeColor(role)};
+  --control-target: ${target}px;
+}
+.control-sample {
+  background: ${schemeColor('surface_container_lowest')};
+  color: ${schemeColor('on_surface')};
+  font-size: ${label.size / bodyLarge.size}rem;
+  font-weight: ${label.weight};
+  line-height: ${label.lineHeight};
+}\n`
+}
+
+function radioGlyph(selected: boolean) {
+  const stroke = defaultNumber(radio, 'STROKE_WIDTH_DP')
+  const dot = defaultNumber(radio, 'DOT_SIZE_DP')
+  const center = `cx="${radioSize / 2}" cy="${radioSize / 2}"`
+  const ring = `<circle ${center} r="${(radioIcon - stroke) / 2}" fill="none" stroke="currentColor" stroke-width="${stroke}"/>`
+  const mark = selected ? `<circle ${center} r="${(dot - stroke) / 2}" fill="currentColor"/>` : ''
+  return `<svg class="radio${selected ? ' selected' : ''}" width="${radioSize}" height="${radioSize}" viewBox="0 0 ${radioSize} ${radioSize}">${ring}${mark}</svg>`
+}
+
+// The theme button keeps native activation; its resting states match the preview.
+function switchGlyph(checked: boolean) {
+  const width = defaultNumber(toggle, 'TRACK_WIDTH_DP')
+  const height = defaultNumber(toggle, 'TRACK_HEIGHT_DP')
+  const outline = checked ? 0 : defaultNumber(toggle, 'TRACK_OUTLINE_WIDTH_DP')
+  const thumb = defaultNumber(toggle, checked ? 'CHECKED_THUMB_DIAMETER_DP' : 'UNCHECKED_THUMB_DIAMETER_DP')
+  const x = checked ? width - height / 2 : height / 2
+  const y = height / 2
+  const track = `<rect x="${outline / 2}" y="${outline / 2}" width="${width - outline}" height="${height - outline}" rx="${(height - outline) / 2}" stroke-width="${outline}"/>`
+  return `<svg class="switch-${checked ? 'on' : 'off'}" aria-hidden="true" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${track}<circle cx="${x}" cy="${y}" r="${thumb / 2}"/></svg>`
+}
+
+const switchOff = switchGlyph(false)
+const switchOn = switchGlyph(true)
 
 // Native links keep browser navigation and focus. Share the resting geometry
 // and palette with the static illustration, scaling the artwork with its type.
@@ -66,8 +129,7 @@ function listStyles() {
   const defaults = librarySource('components/list_item/defaults')
   const layout = librarySource('layout')
   const shape = librarySource('shape')
-  const [, size, weight, line] = sourceMatch(librarySource('typography'), /body_large:\s*BodyLarge\s*=\s*style\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)/, 'body large')
-  const em = (value: string | number) => `${Number(value) / Number(size)}em`
+  const em = (value: string | number) => `${Number(value) / bodyLarge.size}em`
   const space = (token: string) => em(sourceMatch(layout, new RegExp(`Self::${token}\\s*=>\\s*([0-9.]+)`), token)[1])
   const spacing = (field: string) => space(sourceMatch(defaults, new RegExp(`${field}:\\s*f32\\s*=\\s*MeasurementToken::(Space\\d+)`), field)[1])
   const corner = (token: string) => em(sourceMatch(shape, new RegExp(`\\b${token}:\\s*Self\\s*=\\s*Self::Dp\\(\\s*([0-9.]+)\\s*\\)`), token)[1])
@@ -78,13 +140,14 @@ function listStyles() {
   const colors = previewColors('list', ['surface', 'on_surface', 'on_surface_variant', 'secondary_container', 'on_secondary_container'])
   return `\n.segments {
   ${colors};
-  font-weight: ${Number(weight)};
-  line-height: ${Number(line) / Number(size)};
+  font-weight: ${bodyLarge.weight};
+  line-height: ${bodyLarge.lineHeight};
   --list-gap: ${spacing('SEGMENTED_GAP_DP')};
   --list-inline: ${start} ${end};
   --list-block: ${top} ${bottom};
   --list-spacing: ${spacing('INTERNAL_SPACING_DP')};
   --list-height: ${em(defaultNumber(defaults, 'ONE_LINE_MIN_HEIGHT_DP'))};
+  --list-radio: ${em(radioSize)};
   --list-inner: ${corner('EXTRA_SMALL')};
   --list-hover: ${corner('MEDIUM')};
   --list-outer: ${corner('LARGE')};
@@ -93,9 +156,7 @@ function listStyles() {
 
 function listPreview() {
   const rows = ['Leisurely', 'Steady', 'Brisk'].map((pace, i) => {
-    const dot = i === 0 ? '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>' : ''
-    const glyph = `<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/>${dot}</svg>`
-    return `<div${i === 0 ? ' class="selected"' : ''}>${glyph}${pace}</div>`
+    return `<div${i === 0 ? ' class="selected"' : ''}>${radioGlyph(i === 0)}${pace}</div>`
   })
   return `<div class="segments">${rows.join('')}</div>`
 }
@@ -150,6 +211,9 @@ const previews: [string, string, string, string][] = [
   ['loading-indicators', 'LoadingIndicator', 'loading_indicator', loadingPreview()],
   ['wavy-progress', 'LinearWavyProgressIndicator', 'wavy_progress', wavyPreview()],
   ['lists', 'SegmentedListItem', 'list_item', listPreview()],
+  ['radio-buttons', 'RadioButton', 'radio_button', `<div class="control-sample"><div>${radioGlyph(true)}Terrain</div><div>${radioGlyph(false)}Street</div></div>`],
+  ['dividers', 'HorizontalDivider', 'divider', '<div class="control-sample"><div>Map summary</div><div>Map style<br>Terrain</div><div>Layers visible<br>2 of 4</div></div>'],
+  ['switches', 'Switch', 'switch', `<div class="control-sample"><div>Trails${switchOn}</div><div>Bike routes${switchOff}</div></div>`],
 ]
 const sections = [
   ['/', 'Home', 'home'], ['/get-started/', 'Get started', 'start'],
@@ -214,9 +278,9 @@ function page(url: string, title: string, description: string, main: string, raw
   ${origin ? `<link rel="canonical" href="${origin}${url}">` : ''}
   ${raw ? `<link rel="alternate" type="text/markdown" href="${raw}">` : ''}
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/assets/site.css?v=${styleVersion}">
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||''}catch{}</script>
-  <script src="/assets/site.js" defer></script>
+  <script src="/assets/site.js?v=${scriptVersion}" defer></script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -225,7 +289,7 @@ function page(url: string, title: string, description: string, main: string, raw
     <a class="brand" href="/"><img src="/assets/mark.svg" width="30" height="30" alt="">Rune Expressive</a>
     <button id="search" aria-label="Search docs" aria-haspopup="dialog" title="Search docs (/)" hidden>${icon('search')}</button>
     <nav aria-label="Main">${links}</nav>
-    <button id="theme" aria-label="Dark theme" title="Toggle theme" hidden>${icon('moon')}${icon('sun')}</button>
+    <button id="theme" role="switch" aria-checked="false" aria-label="Dark theme" title="Toggle theme" hidden>${icon('moon')}${switchOff}${switchOn}<span>Dark theme</span></button>
   </header>
   <main id="content" tabindex="-1">${main}</main>
   <footer>
@@ -280,10 +344,13 @@ function article(g: Guide | Component) {
 }
 
 if (!existsSync('demo/web/app_bg.wasm')) throw Error('Run bash demo/build-web.sh first.')
-const segments = listStyles()
+const styles = controlStyles() + listStyles()
 rmSync(out, { recursive: true, force: true })
 cpSync('site/assets', `${out}/assets`, { recursive: true })
-appendFileSync(`${out}/assets/site.css`, segments)
+appendFileSync(`${out}/assets/site.css`, styles)
+// Keep cached theme controls in sync with the generated markup and palette.
+const styleVersion = Bun.hash(readFileSync(`${out}/assets/site.css`)).toString(36)
+const scriptVersion = Bun.hash(readFileSync(`${out}/assets/site.js`)).toString(36)
 cpSync('target/doc', `${out}/api`, { recursive: true, filter: path => !path.endsWith('.lock') })
 for (const file of ['app.js', 'app_bg.wasm', 'snippets', 'Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf']) {
   cpSync(`demo/web/${file}`, `${out}/playground/${file}`, { recursive: true })

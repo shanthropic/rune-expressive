@@ -4,12 +4,13 @@ Group related rows into a segmented list of details, choices or settings.
 
 ## Example
 
-Store `pace: usize` and `rows: [ListItemState; 3]` in `State`. Initialize `rows` with `std::array::from_fn(|_| ListItemState::new())`. Build the list inside the [theme](/foundations/#theme):
+Store `pace: usize`, `rows: [ListItemState; 3]` and `radios: [RadioButtonState; 3]` in `State`. Initialize each array with `Default::default()`. Build the list inside the [theme](/foundations/#theme):
 
 ```rust
 use rune::{Cx, El, col};
 use rune_expressive::{
-    ListItemDefaults, ListItemState, RippleError, SegmentedListItem, text,
+    ListItemDefaults, ListItemState, RadioButton, RadioButtonState, RippleError,
+    SegmentedListItem, text,
 };
 
 fn walking_pace(state: &State, cx: &mut Cx<State>) -> Result<El, RippleError> {
@@ -24,11 +25,14 @@ fn walking_pace(state: &State, cx: &mut Cx<State>) -> Result<El, RippleError> {
         .focus_follows();
     for (i, label) in labels.into_iter().enumerate() {
         let shapes = ListItemDefaults::segmented_shapes(cx, i, labels.len(), None);
+        let selected = state.pace == i;
+        let radio = RadioButton::new(selected).view(cx, &state.radios[i])?;
         let row = SegmentedListItem::selectable(
             shapes,
-            state.pace == i,
+            selected,
             move |cx: &mut Cx<State>| text(cx, label).expect("theme").expect("layout"),
         )
+        .leading(move |_| radio)
         .label(label)
         .view_with_state(cx, &state.rows[i], move |s| s.pace = i)?;
         list = list.child(row);
@@ -51,7 +55,7 @@ To change the background, start from `ListItemDefaults::segmented_colors(cx)`, s
 
 Use `SegmentedListItem::new(shapes, slot).view(cx, &row_state)` for information. `clickable` gives the row button semantics, `selectable` a radio role and `toggleable` a checkbox role. Pass the selected or checked value on each build and update it on activation.
 
-Keep decorative icons and checkmarks in `.leading` or `.trailing`. They share the row's activation target. Use `.label(...)` to override its accessible name and `.enabled(false)` to disable it.
+Use `.leading` or `.trailing` for decorative icons, checkmarks and passive indicators. The [radio button](/components/radio-buttons/) above and a [switch in a settings row](/components/switches/#settings-rows) each share the row's activation target. Use `.label(...)` to override the row's accessible name and `.enabled(false)` to disable it.
 
 For a second action, use `.leading_action` or `.trailing_action`. The closure returns `Result<El, RippleError>`, so it can return an [icon button](/components/icon-buttons/) built with `view_with_interactions`. Give the button its own label, enabled state and retained interactions. Poll and clear those interactions alongside the row. With action slots the returned element groups sibling controls. Set the stable key on that group and use `.configure_primary(|row| row.description("Saturday at 9 am"))` for the main target.
 
@@ -63,11 +67,15 @@ Keep one `ListItemState` per logical item across builds and reorders. Passive ro
 
 ```rust
 poll: Some(|state, _, tx| {
-    ListItemState::poll_all(&state.rows, tx).expect("list update")
+    let mut rebuild = ListItemState::poll_all(&state.rows, tx).expect("list update");
+    for radio in &state.radios {
+        rebuild |= radio.poll(tx).expect("radio update");
+    }
+    rebuild
 }),
 ```
 
-Call `clear()` before removing a row or reusing its state for another item.
+Call `clear()` on the row and its indicator before removing them or reusing their state for another item.
 
 ## Large collections
 

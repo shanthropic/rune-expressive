@@ -3,13 +3,13 @@ const system = matchMedia('(prefers-color-scheme: dark)')
 const root = document.documentElement
 function setTheme() {
   const dark = (root.dataset.theme || (system.matches ? 'dark' : 'light')) === 'dark'
-  theme.setAttribute('aria-pressed', String(dark))
+  theme.setAttribute('aria-checked', String(dark))
 }
 setTheme()
 theme.hidden = false
 system.addEventListener('change', setTheme)
 theme.onclick = () => {
-  root.dataset.theme = theme.getAttribute('aria-pressed') === 'true' ? 'light' : 'dark'
+  root.dataset.theme = theme.getAttribute('aria-checked') === 'true' ? 'light' : 'dark'
   try { localStorage.setItem('theme', root.dataset.theme) } catch {}
   setTheme()
 }
