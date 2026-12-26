@@ -4,14 +4,12 @@
 //! Interactive `ListItem.kt` transitions, AndroidX Material3 1.6.0-alpha03
 //! at `eb1a68925b0b9759246783c594a7533e600dbc8c`.
 
-use std::{rc::Rc, time::Duration};
+use std::time::Duration;
 
 use rune::{Color, Cx, Live, Tx};
 
 use crate::interaction::RippleError;
-use crate::motion::{
-    AnimatedValue, MaterialValue, MotionError, MotionRole, MotionSpec, ScalarMotion, ValueSample,
-};
+use crate::motion::{ColorLane, MotionError, MotionRole, MotionSpec, ScalarMotion};
 use crate::shape::{AnimatedShape, Shape};
 use crate::theme::ThemeValues;
 
@@ -114,7 +112,7 @@ impl ListMotion {
         self.shape.target() != target.shape
             || self.elevation.target() != target.elevation
             || self.lanes.iter().enumerate().any(|(i, lane)| {
-                lane.as_ref().map(|lane| lane.target)
+                lane.as_ref().map(ColorLane::target)
                     != target.present[i].then_some(target.colors[i])
             })
     }
@@ -186,7 +184,7 @@ impl ListMotion {
             let color = target.colors[i];
             let lane = lane.get_or_insert_with(|| ColorLane::rest(color));
             colors[i] = lane.advance(color, self.effects, now, self.reduced)?;
-            running |= lane.motion.is_some();
+            running |= lane.needs_frame();
             changed |= i != 0 && colors[i] != self.colors[i];
         }
 
@@ -209,93 +207,5 @@ impl ListMotion {
             tx.wake_after(Duration::ZERO);
         }
         Ok(changed)
-    }
-}
-
-// Share immutable running trajectories across candidate frames. Each retarget
-// captures its own sampled value and velocity; settled slots only keep a color.
-#[derive(Clone)]
-struct ColorLane {
-    target: Color,
-    motion: Option<Rc<ColorMotion>>,
-}
-
-enum ColorMotion {
-    Spring(AnimatedValue<Color, 4>),
-    // AnimatedValue only supports Material springs. Sample finite Rune overrides
-    // in the same alpha/Oklab space so slots and the live fill stay in sync.
-    Curve([ScalarMotion; 4]),
-}
-
-impl ColorLane {
-    fn rest(target: Color) -> Self {
-        Self {
-            target,
-            motion: None,
-        }
-    }
-
-    fn sample(&mut self, now: Duration) -> Result<ValueSample<Color, 4>, MotionError> {
-        match self.motion.as_deref() {
-            Some(ColorMotion::Spring(motion)) if motion.is_running(now) => motion.sample(now),
-            Some(ColorMotion::Curve(lanes)) if lanes.iter().any(|lane| lane.running(now)) => {
-                let mut vector = [0.0; 4];
-                let mut velocity = [0.0; 4];
-                for (i, lane) in lanes.iter().enumerate() {
-                    (vector[i], velocity[i]) = lane.sample(now)?;
-                }
-                Ok(ValueSample {
-                    value: Color::from_vector(vector),
-                    velocity,
-                })
-            }
-            _ => {
-                self.motion = None;
-                Ok(ValueSample {
-                    value: self.target,
-                    velocity: [0.0; 4],
-                })
-            }
-        }
-    }
-
-    fn advance(
-        &mut self,
-        target: Color,
-        spec: MotionSpec,
-        now: Duration,
-        reduced: bool,
-    ) -> Result<Color, MotionError> {
-        if reduced {
-            *self = Self::rest(target);
-        } else if self.target != target {
-            let from = self.sample(now)?;
-            let motion = match spec {
-                MotionSpec::Spring(_) => {
-                    let motion = AnimatedValue::new(from.value)?;
-                    motion.animate_to_with_velocity(target, spec, now, from.velocity)?;
-                    ColorMotion::Spring(motion)
-                }
-                MotionSpec::Curve(_) => {
-                    let start = from.value.to_vector();
-                    let end = target.to_vector();
-                    let mut lanes = [ScalarMotion::Rest(0.0); 4];
-                    for (i, lane) in lanes.iter_mut().enumerate() {
-                        *lane = ScalarMotion::start(
-                            start[i],
-                            end[i],
-                            from.velocity[i],
-                            spec,
-                            now,
-                            false,
-                        )?;
-                    }
-                    ColorMotion::Curve(lanes)
-                }
-            };
-            self.target = target;
-            self.motion = Some(Rc::new(motion));
-        }
-        Ok(self.sample(now)?.value)
     }
 }

@@ -89,6 +89,33 @@ pub(crate) fn material_copy_alpha(color: Color, alpha: f32) -> Color {
     }
 }
 
+/// Compose's `color.copy(alpha).compositeOver(surface)` in packed sRGB.
+pub(crate) fn material_composite_over(color: Color, opacity: f32, surface: Color) -> Color {
+    let foreground_alpha = packed_channel(opacity);
+    let background_alpha = packed_channel(surface.a);
+    let remaining = 1.0 - foreground_alpha;
+    let result_alpha = foreground_alpha + background_alpha * remaining;
+
+    let composite = |foreground: f32, background: f32| {
+        let foreground = packed_channel(srgb_encode(foreground));
+        let background = packed_channel(srgb_encode(background));
+        let channel = if result_alpha == 0.0 {
+            0.0
+        } else {
+            (foreground * foreground_alpha + (background * background_alpha) * remaining)
+                / result_alpha
+        };
+        srgb_decode(packed_channel(channel))
+    };
+
+    Color {
+        r: composite(color.r, surface.r),
+        g: composite(color.g, surface.g),
+        b: composite(color.b, surface.b),
+        a: packed_channel(result_alpha),
+    }
+}
+
 macro_rules! color_roles {
     ($($field:ident: $role:ident = ($light:ident, $dark:ident)),+ $(,)?) => {
         /// A semantic color role, including surface and fixed color roles.

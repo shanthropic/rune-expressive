@@ -304,6 +304,12 @@ impl ButtonInteractions {
         count
     }
 
+    /// End only this target's pointer feedback on drag takeover. Concurrent
+    /// keyboard and externally supplied presses retain their own lifetimes.
+    pub(in crate::components) fn cancel_pointer(&self, tx: &mut Tx) {
+        self.0.cancel_pointer(tx);
+    }
+
     /// Cancel held keys if the host consumes a release before Rune delivers it.
     pub fn cancel_keyboard(&self, tx: &mut Tx) {
         self.0.indication.cancel_keyboard(tx);
@@ -486,7 +492,10 @@ impl ButtonInteractions {
     // Each reversal needs a fresh mount even if the previous observer is still
     // present. Keep the visual and its measured content on stable paths.
     pub(in crate::components) fn poll_after_build() -> El {
-        let generation = rune::commit_generation();
+        Self::poll_after_build_at(rune::commit_generation())
+    }
+
+    pub(in crate::components) fn poll_after_build_at(generation: u64) -> El {
         rune::el()
             .key(format!("material-button-wake-{generation}"))
             .absolute(0.0, 0.0)
@@ -638,6 +647,21 @@ impl ButtonInteractions {
         self.0.layout.take();
         self.0.measured.take();
         self.0.radius.set(0.0);
+    }
+
+    /// Components that own the entire source also end externally supplied
+    /// hover, focus and drag interactions before reusing their state.
+    pub(in crate::components) fn clear_with_source(&self) {
+        self.clear();
+        let source = self.press_source();
+        for start in source.active_interactions() {
+            match start {
+                RippleInteraction::DragStarted(id) => source.drag_cancel(id),
+                RippleInteraction::HoverEntered(id) => source.hover_exit(id),
+                RippleInteraction::Focused(id) => source.unfocus(id),
+                _ => continue,
+            };
+        }
     }
 
     pub(crate) fn attach<S: 'static>(&self, target: El, enabled: bool) -> El {

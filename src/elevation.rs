@@ -20,10 +20,9 @@
 //! opacity follows `ColorScheme.surfaceColorAtElevation`; surface-container color
 //! roles remain independent of shadow elevation.
 
-use rune::color::{srgb_decode, srgb_encode};
 use rune::{Color, Cx};
 
-use crate::color::{packed_channel, same_material_color};
+use crate::color::{material_composite_over, same_material_color};
 use crate::theme::ThemeValues;
 
 mod interaction;
@@ -148,27 +147,5 @@ pub fn surface_color_at_elevation(
         return surface;
     }
 
-    let foreground_alpha = packed_channel(overlay_opacity);
-    let background_alpha = packed_channel(surface.a);
-    let remaining = 1.0 - foreground_alpha;
-    let result_alpha = foreground_alpha + background_alpha * remaining;
-
-    let composite = |foreground: f32, background: f32| {
-        let foreground = packed_channel(srgb_encode(foreground));
-        let background = packed_channel(srgb_encode(background));
-        let channel = if result_alpha == 0.0 {
-            0.0
-        } else {
-            (foreground * foreground_alpha + (background * background_alpha) * remaining)
-                / result_alpha
-        };
-        srgb_decode(packed_channel(channel))
-    };
-
-    rune::Color {
-        r: composite(surface_tint.r, surface.r),
-        g: composite(surface_tint.g, surface.g),
-        b: composite(surface_tint.b, surface.b),
-        a: packed_channel(result_alpha),
-    }
+    material_composite_over(surface_tint, overlay_opacity, surface)
 }

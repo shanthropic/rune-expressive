@@ -15,8 +15,7 @@ use super::{ListItemColors, ListItemElevation, ListItemShapes};
 use crate::color::material_copy_alpha;
 use crate::components::button::{ButtonInteractions, button_direction};
 use crate::interaction::{
-    PressInteractionSource, RippleError, RippleInteraction, RippleLayout, RippleParameters,
-    StateLayer,
+    PressInteractionSource, RippleError, RippleLayout, RippleParameters, StateLayer,
 };
 use crate::theme::ThemeValues;
 
@@ -163,18 +162,7 @@ impl ListItemState {
         self.0.active.take();
         self.0.released_in.set(None);
         if let Some(input) = self.0.interactions.get() {
-            input.clear();
-            let source = input.press_source();
-            // ButtonInteractions cancels owned input. Also end hoisted states,
-            // which otherwise survive an item being removed during a drag.
-            for start in source.active_interactions() {
-                match start {
-                    RippleInteraction::DragStarted(id) => source.drag_cancel(id),
-                    RippleInteraction::HoverEntered(id) => source.hover_exit(id),
-                    RippleInteraction::Focused(id) => source.unfocus(id),
-                    _ => continue,
-                };
-            }
+            input.clear_with_source();
         }
     }
 
@@ -205,7 +193,12 @@ impl ListItemState {
             return Err(RippleError::InvalidSize);
         }
         let mut overlay = None;
-        let mut visual = col().motion(Spring::NONE).items_stretch();
+        // A temporary poll observer can precede this child. Keep the slots and
+        // their live tracks mounted when that observer comes and goes.
+        let mut visual = col()
+            .key("material-list-visual")
+            .motion(Spring::NONE)
+            .items_stretch();
         let (corners, colors, elevation) = if interactive {
             let input = self.interactions();
             if !style.enabled

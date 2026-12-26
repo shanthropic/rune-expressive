@@ -26,6 +26,8 @@
 
 use rune::{Anim, Blend, Curve, Easing, Spring, Velocity};
 
+mod color;
+pub(crate) use color::ColorLane;
 mod runtime;
 pub use runtime::*;
 mod scalar;
