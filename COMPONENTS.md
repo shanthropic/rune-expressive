@@ -1,8 +1,8 @@
 # Selected Material 3 Expressive components
 
-**19 selected** · [10 added](#added) · [1 deferred](#deferred) · [8 planned](#planned)
+**20 selected** · [13 added](#added) · [1 deferred](#deferred) · [6 planned](#planned)
 
-Only these 19 components are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
+Only these 20 components are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
 
 ## Added
 
@@ -18,6 +18,9 @@ Only these 19 components are in scope. **Wait for an explicit implementation req
 | Loading indicator | [`LoadingIndicator`](src/components/loading_indicator.rs), [`ContainedLoadingIndicator`](src/components/loading_indicator.rs) | [Morphs and progress](site/content/components/loading-indicators.md) |
 | Progress indicators | [`LinearWavyProgressIndicator`](src/components/wavy_progress/linear.rs), [`CircularWavyProgressIndicator`](src/components/wavy_progress/circular.rs) | [Waves and progress](site/content/components/wavy-progress.md) |
 | Lists | [`SegmentedListItem`](src/components/list_item.rs) | [Segmented rows](site/content/components/lists.md) |
+| Radio button | [`RadioButton`](src/components/radio_button.rs) | [Single selection](site/content/components/radio-buttons.md) |
+| Divider | [`HorizontalDivider`](src/components/divider.rs), [`VerticalDivider`](src/components/divider.rs) | [Dividers](site/content/components/dividers.md) |
+| Switches | [`Switch`](src/components/switch.rs) | [Independent settings](site/content/components/switches.md) |
 
 ## Deferred
 
@@ -28,8 +31,8 @@ Only these 19 components are in scope. **Wait for an explicit implementation req
 | Area | Components |
 | --- | --- |
 | Navigation | App bars, Navigation bar, Navigation rail |
-| Layout | Bottom sheets, Divider |
-| Input and selection | Menus, Search, Radio button |
+| Layout | Bottom sheets |
+| Input and selection | Menus, Search |
 
 ## How to read the sources
 
@@ -37,7 +40,7 @@ Use the latest Expressive or modern API in [AndroidX Material3 `1.6.0-alpha03`][
 
 - Check the exact overload, its defaults, the [tokens][tokens] it consumes, and the [samples][samples]. Prefer current `@material3expressive` declarations. Use an experimental API when it provides the current design. Skip deprecated, hidden, and legacy overloads even if they carry an Expressive annotation.
 - Follow the component's actual behavior. For example, the Expressive FAB menu uses `FabMenuBaselineTokens` internally. A shared token name does not authorize a baseline variant. Never expose a baseline or old design as a default, option, or fallback.
-- Use the current shared APIs identified below for bottom sheets, divider, and radio button. These have no separate Expressive overload at this pin. Use the [Expressive theme][theme] and the component's own defaults.
+- Use the current shared APIs identified below for bottom sheets, divider, radio button and switches. These have no separate Expressive overload at this pin. Use the [Expressive theme][theme] and the component's own defaults.
 - A slot, sample, or internal dependency does not expand the selection. Reuse existing foundations or accept caller content. For example, a split button can expose a trailing action without implementing a menu. Apply the vertical menu rule to overflow menus too, even where an upstream sample or component uses `DropdownMenu`.
 
 ## Selected components
@@ -65,6 +68,7 @@ Component names link to the implementation references. The Kotlin names identify
 | [Menus][menus] | **Vertical menus by default.** Use `DropdownMenuPopup` with `DropdownMenuGroup` and [position-dependent group and item shapes][menu-shapes]. Use the `shape` overload of `DropdownMenuItem` for actions, `CheckableDropdownMenuItem` for checks, and `SelectableDropdownMenuItem` for selection. Exclude baseline `DropdownMenu` and legacy items, including in overflow. |
 | [Search][search] | Share `SearchBarState` and the input field between the collapsed `SearchBar` and expanded results. Pair `ExpandedFullScreenContainedSearchBar` with `rememberContainedSearchBarState`, or [ExpandedDockedSearchBarWithGap][docked] with `rememberSearchBarWithGapState`. Exclude divided and deprecated search APIs. |
 | [Radio button][radio] | Use `RadioButton` with caller-owned selection. Animate the dot with `FastSpatial` and enabled color with `DefaultEffects`. When the parent row handles selection, pass no click handler to the indicator so there is one interactive target. |
+| [Switches][switch] | Use `Switch` for [independent on/off settings][switch-overview]. The caller owns the checked state. Default to a plain thumb with optional icon content. Follow the [thumb geometry and colors][switch-defaults], `FastSpatial` motion and horizontal drag anchors. Omit the change handler when the parent owns activation. |
 
 [m3]: https://github.com/androidx/androidx/tree/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3
 [tokens]: https://github.com/androidx/androidx/tree/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens
@@ -108,3 +112,6 @@ Component names link to the implementation references. The Kotlin names identify
 [search]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/SearchBar.kt#L612-L632
 [docked]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/SearchBar.kt#L790-L805
 [radio]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/RadioButton.kt#L76-L149
+[switch]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Switch.kt#L112-L326
+[switch-defaults]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Switch.kt#L422-L609
+[switch-overview]: https://m3.material.io/components/switch/overview

@@ -10,8 +10,8 @@
 //! memo reuse. Shape paint, child clipping, and shadows have separate renderer
 //! contracts; see [`shape`] before applying a custom outline to a container.
 //! [`components`] provides themed text, surfaces, buttons, icon buttons,
-//! split buttons, button groups, floating action buttons, segmented lists, loading indicators and
-//! wavy progress indicators.
+//! split buttons, button groups, floating action buttons, segmented lists, radio
+//! buttons, switches, dividers, loading indicators and wavy progress indicators.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
@@ -145,6 +145,25 @@
 //!
 //! Use [`ListItemState::poll_all`] in the application poll hook. Rebuild when
 //! it returns `true` and call [`ListItemState::clear`] before reusing a row.
+//!
+//! # Selection and dividers
+//!
+//! Use [`RadioButton`] for one choice in a group and [`Switch`] for an independent
+//! setting. Keep the value in your model. Retain and poll one [`RadioButtonState`]
+//! or [`SwitchState`] per control, and clear it on removal. Use `view_with_state`
+//! for a standalone control or `view` for an indicator in an interactive row so
+//! the row provides the only activation target.
+//!
+//! ```text
+//! Switch::new(state.sync_enabled)
+//!     .label("Sync over cellular")
+//!     .view_with_state(cx, &state.sync_switch, |s: &mut State, value| {
+//!         s.sync_enabled = value;
+//!     })?
+//! ```
+//!
+//! Use [`HorizontalDivider`] in a column or [`VerticalDivider`] in a row.
+//! Give the parent a bounded width or height along the line.
 
 #![deny(deprecated)]
 
@@ -175,6 +194,9 @@ pub use components::button_group::ButtonGroup;
 pub use components::button_group::ButtonGroupDefaults;
 pub use components::button_group::ButtonGroupItem;
 pub use components::button_group::ButtonGroupSlot;
+pub use components::divider::DividerDefaults;
+pub use components::divider::HorizontalDivider;
+pub use components::divider::VerticalDivider;
 pub use components::fab::FloatingActionButtonAlignment;
 pub use components::fab::FloatingActionButtonColors;
 pub use components::fab::FloatingActionButtonDefaults;
@@ -205,10 +227,18 @@ pub use components::loading_indicator::ContainedLoadingIndicator;
 pub use components::loading_indicator::LoadingIndicator;
 pub use components::loading_indicator::LoadingIndicatorDefaults;
 pub use components::loading_indicator::LoadingIndicatorError;
+pub use components::radio_button::RadioButton;
+pub use components::radio_button::RadioButtonColors;
+pub use components::radio_button::RadioButtonDefaults;
+pub use components::radio_button::RadioButtonState;
 pub use components::split_button::SplitButtonAction;
 pub use components::split_button::SplitButtonDefaults;
 pub use components::split_button::SplitButtonLayout;
 pub use components::surface::surface;
+pub use components::switch::Switch;
+pub use components::switch::SwitchColors;
+pub use components::switch::SwitchDefaults;
+pub use components::switch::SwitchState;
 pub use components::text::text;
 pub use components::text::with_override as text_with_override;
 pub use components::text::with_style as text_with_style;

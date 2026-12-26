@@ -2,11 +2,14 @@
 
 pub mod button;
 pub mod button_group;
+pub mod divider;
 pub mod fab;
 pub mod icon_button;
 pub mod list_item;
 pub mod loading_indicator;
+pub mod radio_button;
 pub mod split_button;
 pub mod surface;
+pub mod switch;
 pub mod text;
 pub mod wavy_progress;
