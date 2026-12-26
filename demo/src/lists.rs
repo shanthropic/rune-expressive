@@ -1,7 +1,7 @@
 use rune::{Cursor, Cx, El, Icon, Key, Mods, PayloadDragOutcome, Tx, col, icon, row};
 use rune_expressive::{
-    ColorScheme, ContentColor, ListItemDefaults, ListItemState, RippleError, SegmentedListItem,
-    ThemeValues, text, text_with_style,
+    ButtonInteractions, ColorScheme, ContentColor, IconButton, ListItemDefaults, ListItemState,
+    RippleError, SegmentedListItem, ThemeValues, text, text_with_style,
 };
 
 use super::{PANEL_INSET, State, glyphs, panel};
@@ -41,6 +41,7 @@ struct PackingDrag {
 
 pub(super) struct Lists {
     outing: ListItemState,
+    save: ButtonInteractions,
     paces: [ListItemState; PACES.len()],
     gear: [ListItemState; GEAR.len()],
     notes: [ListItemState; 3],
@@ -51,6 +52,7 @@ impl Lists {
     pub(super) fn new() -> Self {
         Self {
             outing: ListItemState::new(),
+            save: ButtonInteractions::new(),
             paces: std::array::from_fn(|_| ListItemState::new()),
             gear: std::array::from_fn(|_| ListItemState::new()),
             notes: std::array::from_fn(|_| ListItemState::new()),
@@ -67,7 +69,7 @@ impl Lists {
     }
 
     pub(super) fn poll(&self, plan: &Plan, tx: &mut Tx) -> Result<bool, RippleError> {
-        let mut changed = false;
+        let mut changed = self.save.poll_button(tx)?;
         for rows in [
             std::slice::from_ref(&self.outing),
             &self.paces,
@@ -93,6 +95,7 @@ impl Lists {
     pub(super) fn clear(&mut self) {
         self.finish_drag(false);
         self.outing.clear();
+        self.save.clear();
         for row in self.paces.iter().chain(&self.gear).chain(&self.notes) {
             row.clear();
         }
@@ -107,7 +110,7 @@ fn words(value: &'static str) -> impl Fn(&mut Cx<State>) -> El {
     }
 }
 
-// The whole row owns input and semantics, including checked state.
+// Decorative glyphs leave input and checked state to the row.
 fn glyph(image: &'static Icon) -> impl Fn(&mut Cx<State>) -> El {
     move |cx| {
         icon(image, 24.0)
@@ -133,6 +136,15 @@ fn section(cx: &Cx<State>, width: f32, title: &'static str, rows: El) -> El {
     col().w(width).h_fit().gap(6.0).child(heading).child(rows)
 }
 
+fn toggle_saved(s: &mut State) {
+    s.demo.plan.saved = !s.demo.plan.saved;
+    s.demo.record(if s.demo.plan.saved {
+        "Saved Pine loop"
+    } else {
+        "Removed from saved"
+    });
+}
+
 fn outing(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> Result<El, RippleError> {
     let plan = &s.demo.plan;
     let hint = match (plan.joined, plan.saved) {
@@ -144,18 +156,20 @@ fn outing(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> Result<El, Rip
     let mut colors = ListItemDefaults::segmented_colors(cx);
     colors.container = scheme.surface_container;
     let shapes = ListItemDefaults::segmented_shapes(cx, 0, 1, None);
+    let save = IconButton::new(if plan.saved {
+        "Unsave Pine loop"
+    } else {
+        "Save Pine loop"
+    })
+    .enabled(s.enabled);
     SegmentedListItem::clickable(shapes, words("Pine loop"))
         .enabled(s.enabled)
         .colors(colors)
+        .configure_primary(|row| row.description_static("Saturday at 9 am"))
         .label(if plan.joined {
             "Leave Pine loop"
         } else {
             "Join Pine loop"
-        })
-        .on_long_press_label(if plan.saved {
-            "Unsave Pine loop"
-        } else {
-            "Save Pine loop"
         })
         .leading(glyph(&glyphs::RIDGE))
         .overline(words(if plan.joined {
@@ -164,7 +178,14 @@ fn outing(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> Result<El, Rip
             "Saturday · 9 am"
         }))
         .supporting(words(hint))
-        .trailing(glyph(&glyphs::ICONS[1][usize::from(plan.saved)]))
+        .trailing_action(|cx| {
+            save.view_with_interactions(
+                cx,
+                &s.lists.save,
+                |tint, size| icon(&glyphs::ICONS[1][usize::from(plan.saved)], size).color(tint),
+                toggle_saved,
+            )
+        })
         .view_with_state_and_long_press(
             cx,
             &s.lists.outing,
@@ -176,14 +197,7 @@ fn outing(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> Result<El, Rip
                     "Left Pine loop"
                 });
             },
-            |s| {
-                s.demo.plan.saved = !s.demo.plan.saved;
-                s.demo.record(if s.demo.plan.saved {
-                    "Saved Pine loop"
-                } else {
-                    "Removed from saved"
-                });
-            },
+            toggle_saved,
         )
 }
 
@@ -324,7 +338,8 @@ fn packing(s: &State, cx: &mut Cx<State>, width: f32) -> Result<El, RippleError>
                 s.demo.record(format!("{name} {action}"));
             })?
             .key(name)
-            .position_in_set(position + 1, GEAR.len());
+            // Rune omits set positions for the checkbox role.
+            .description(format!("Position {} of {}", position + 1, GEAR.len()));
         if s.enabled {
             item = reorderable(item, i, position);
         }
@@ -381,6 +396,7 @@ fn notes(s: &State, cx: &mut Cx<State>) -> Result<El, RippleError> {
     let directions = SegmentedListItem::new(shapes(cx, 1), words("Lake path"))
         .enabled(s.enabled)
         .supporting(words("Follow the blue markers.\nTurn left at the bridge."))
+        .supporting_multiline(true)
         .view(cx, &rows[1])?;
     let closed = SegmentedListItem::clickable(shapes(cx, 2), words("Lookout spur"))
         .enabled(false)
