@@ -51,11 +51,11 @@ function defaultSize(source: string) {
 
 function previewColors(prefix = 'indicator', roles = ['primary', 'primary_container', 'on_primary_container', 'secondary_container']) {
   const source = librarySource('color')
-  const expressive = sourceMatch(source, /pub fn expressive_light\(\) -> Self\s*\{([\s\S]*?)\.\.Self::light\(\)/, 'Expressive colors')[1]
+  const expressive = sourceMatch(source, /pub\s+fn\s+expressive_light\(\)\s*->\s*Self\s*\{([\s\S]*?)\.\.Self::light\(\)/, 'Expressive colors')[1]
   return roles.map(role => {
-    const [, light, dark] = sourceMatch(source, new RegExp(`\\b${role}: \\w+ = \\((\\w+), (\\w+)\\)`), role)
-    const override = expressive.match(new RegExp(`\\b${role}: PaletteToken::(\\w+)\\.color\\(\\)`))?.[1]
-    const hex = (token: string) => `#${sourceMatch(source, new RegExp(`\\b${token} = 0xFF([0-9A-Fa-f]{6})`), token)[1]}`
+    const [, light, dark] = sourceMatch(source, new RegExp(`\\b${role}:\\s*\\w+\\s*=\\s*\\(\\s*(\\w+),\\s*(\\w+)\\s*,?\\s*\\)`), role)
+    const override = expressive.match(new RegExp(`\\b${role}:\\s*PaletteToken::(\\w+)\\s*\\.color\\(\\)`))?.[1]
+    const hex = (token: string) => `#${sourceMatch(source, new RegExp(`\\b${token}\\s*=\\s*0xFF([0-9A-Fa-f]{6})`), token)[1]}`
     return `--${prefix}-${role.replaceAll('_', '-')}:light-dark(${hex(override || light)},${hex(dark)})`
   }).join(';')
 }
@@ -66,14 +66,15 @@ function listStyles() {
   const defaults = librarySource('components/list_item/defaults')
   const layout = librarySource('layout')
   const shape = librarySource('shape')
-  const [, size, weight, line] = sourceMatch(librarySource('typography'), /body_large: BodyLarge = style\(([\d.]+), ([\d.]+), ([\d.]+)/, 'body large')
+  const [, size, weight, line] = sourceMatch(librarySource('typography'), /body_large:\s*BodyLarge\s*=\s*style\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)/, 'body large')
   const em = (value: string | number) => `${Number(value) / Number(size)}em`
-  const space = (token: string) => em(sourceMatch(layout, new RegExp(`Self::${token} => ([0-9.]+)`), token)[1])
-  const spacing = (field: string) => space(sourceMatch(defaults, new RegExp(`${field}: f32 = MeasurementToken::(Space\\d+)`), field)[1])
-  const corner = (token: string) => em(sourceMatch(shape, new RegExp(`\\b${token}: Self = Self::Dp\\(([0-9.]+)\\)`), token)[1])
-  const padding = sourceMatch(defaults, /CONTENT_PADDING_DP: [^=]+=\s*\[([^\]]+)\]/, 'list padding')[1]
-  const [start, top, end, bottom] = Array.from(padding.matchAll(/MeasurementToken::(Space\d+)/g), ([, token]) => space(token))
-  if (!bottom) throw Error('Expected four list padding tokens.')
+  const space = (token: string) => em(sourceMatch(layout, new RegExp(`Self::${token}\\s*=>\\s*([0-9.]+)`), token)[1])
+  const spacing = (field: string) => space(sourceMatch(defaults, new RegExp(`${field}:\\s*f32\\s*=\\s*MeasurementToken::(Space\\d+)`), field)[1])
+  const corner = (token: string) => em(sourceMatch(shape, new RegExp(`\\b${token}:\\s*Self\\s*=\\s*Self::Dp\\(\\s*([0-9.]+)\\s*\\)`), token)[1])
+  const padding = sourceMatch(defaults, /CONTENT_PADDING_DP:[^=]+=\s*\[([^\]]+)\]/, 'list padding')[1]
+  const insets = Array.from(padding.matchAll(/MeasurementToken::(Space\d+)/g), ([, token]) => space(token))
+  if (insets.length !== 4) throw Error('Expected four list padding tokens.')
+  const [start, top, end, bottom] = insets
   const colors = previewColors('list', ['surface', 'on_surface', 'on_surface_variant', 'secondary_container', 'on_secondary_container'])
   return `\n.segments {
   ${colors};
@@ -92,9 +93,9 @@ function listStyles() {
 
 function listPreview() {
   const rows = ['Leisurely', 'Steady', 'Brisk'].map((pace, i) => {
-    const steps = Array.from({ length: i + 1 }, (_, j) => `M${9 - i * 3 + j * 6} 6l5 6-5 6`).join('')
-    const glyph = `<svg class="icon" viewBox="0 0 24 24"><path d="${steps}"/></svg>`
-    return `<div${i === 1 ? ' class="selected"' : ''}>${glyph}${pace}${i === 1 ? icon('check') : ''}</div>`
+    const dot = i === 0 ? '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>' : ''
+    const glyph = `<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/>${dot}</svg>`
+    return `<div${i === 0 ? ' class="selected"' : ''}>${glyph}${pace}</div>`
   })
   return `<div class="segments">${rows.join('')}</div>`
 }

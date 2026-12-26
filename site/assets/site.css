@@ -148,7 +148,7 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .indicator-stop { fill: var(--indicator-primary); }
 .lists { background: light-dark(#cdc8ef, #383058); padding-block: .875rem; }
 .lists .segments { width: min(82%, 16em); font-size: clamp(.75rem, 4.5cqi, .8125rem); }
-.lists .icon-check { margin-inline-start: auto; }
+.lists .segments .icon { width: 1.5em; height: 1.5em; }
 .launch .lists { padding-block: 1.5rem 5rem; }
 .launch .segments { font-size: clamp(.875rem, 3.6cqi, 1rem); }
 
