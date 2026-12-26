@@ -1,0 +1,63 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up Rust
+        run: rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            demo -> target
+      - name: Install wasm-bindgen
+        run: cargo +1.99.1 install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Build API documentation
+        run: cargo +1.99.1 doc --lib --no-deps
+      - name: Build playground from this checkout
+        shell: bash
+        run: |
+          export LOCAL_PATCH="patch.'https://github.com/shanthropic/rune-expressive'.rune-expressive.path='$GITHUB_WORKSPACE'"
+          cargo() { command cargo "$1" "$2" --config "$LOCAL_PATCH" "${@:3}"; }
+          export -f cargo
+          bash demo/build-web.sh
+      - name: Build site
+        env:
+          SITE_ORIGIN: https://${{ github.repository_owner }}.github.io
+          SITE_BASE_PATH: /${{ github.event.repository.name }}
+        run: bun site/build.ts
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: target/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

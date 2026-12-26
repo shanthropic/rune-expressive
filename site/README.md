@@ -11,6 +11,24 @@ python -m http.server 8070 --bind 127.0.0.1 --directory target/site
 
 After editing the site, rerun the Bun command and reload. Use the public origin for a hosted build. Serve `target/site/` at the domain root with directory indexes, `.md` as `text/markdown` and `.wasm` as `application/wasm`.
 
+For hosting under a repository path, also set `SITE_BASE_PATH=rune-expressive`. Omit it for root hosting. This prefixes generated navigation, assets, search results and Markdown links; the playground and Rust API retain their relative asset URLs.
+
+## GitHub Pages
+
+The workflow in `.github/workflows/pages.yml` builds the API, playground and site, then publishes `target/site/` on pushes to `main` or manual runs. Its playground uses the checked-out library rather than a separately fetched library revision.
+
+1. Open the repository's **Settings → Pages** and select **GitHub Actions** as the source.
+2. Push the workflow to `main`. To deploy again without a commit, open **Actions → Deploy GitHub Pages → Run workflow**.
+3. After the deployment succeeds, visit `https://shanthropic.github.io/rune-expressive/`.
+
+To reproduce the hosted output locally after building the API and playground:
+
+```sh
+SITE_ORIGIN=https://shanthropic.github.io SITE_BASE_PATH=rune-expressive bun site/build.ts
+```
+
+For local browsing at `http://127.0.0.1:8070/`, rebuild without `SITE_BASE_PATH` using the commands above. Pages serves the static site over HTTPS; the live playground also requires browser WebGPU support.
+
 When removing APIs or WebAssembly snippets, rebuild from fresh `target/doc/` and `demo/web/` output directories. Incremental tools can leave removed files behind, and the site copies those directories into its output.
 
 The demo fetches Rune Expressive from GitHub. For unpublished library changes, temporarily override that Git dependency with the local crate through Cargo's command-line configuration, and apply the same override to both build and metadata commands in `demo/build-web.sh`. Do not publish a playground built against an older library revision.
