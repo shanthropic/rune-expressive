@@ -15,7 +15,9 @@ For hosting under a repository path, also set `SITE_BASE_PATH=rune-expressive`. 
 
 ## GitHub Pages
 
-The workflow in `.github/workflows/pages.yml` builds the API, playground and site, then publishes `target/site/` on pushes to `main` or manual runs. Its playground uses the checked-out library rather than a separately fetched library revision.
+On pushes to `main` and manual runs, `.github/workflows/pages.yml` builds the API, playground and site. It uses a path dependency in the runner's copy of `demo/Cargo.toml` so Cargo can build the checked-out library without cloning this repository again.
+
+The workflow uploads `target/site/` as an artifact. When GitHub Pages is disabled, it reports a warning and skips deployment.
 
 1. Open the repository's **Settings → Pages** and select **GitHub Actions** as the source.
 2. Push the workflow to `main`. To deploy again without a commit, open **Actions → Deploy GitHub Pages → Run workflow**.

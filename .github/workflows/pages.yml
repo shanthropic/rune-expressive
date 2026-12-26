@@ -35,9 +35,9 @@ jobs:
       - name: Build playground from this checkout
         shell: bash
         run: |
-          export LOCAL_PATCH="patch.'https://github.com/shanthropic/rune-expressive'.rune-expressive.path='$GITHUB_WORKSPACE'"
-          cargo() { command cargo "$1" "$2" --config "$LOCAL_PATCH" "${@:3}"; }
-          export -f cargo
+          # A Cargo patch still fetches the original Git source on a cold runner.
+          sed -i '/^rune-expressive = /s|git = "[^"]*"|path = ".."|' demo/Cargo.toml
+          grep -Fq 'rune-expressive = { path = ".."' demo/Cargo.toml
           bash demo/build-web.sh
       - name: Build site
         env:
@@ -47,9 +47,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: target/site
+      - name: Report disabled Pages hosting
+        if: ${{ !github.event.repository.has_pages }}
+        run: |
+          echo "::warning::GitHub Pages is disabled. The site artifact was built but will not be deployed."
+          echo "Enable GitHub Actions in Settings → Pages, then run this workflow again to deploy." >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     needs: build
+    if: github.event.repository.has_pages
     runs-on: ubuntu-latest
     permissions:
       pages: write
