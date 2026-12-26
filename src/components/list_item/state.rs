@@ -7,7 +7,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{Color, Cx, El, Tx};
+use rune::{Color, Cx, El, RetainedRegion, Spring, Tx, col};
 
 use super::layout::Layout;
 use super::motion::{ListMotion, Targets};
@@ -28,6 +28,7 @@ pub struct ListItemState(Rc<Inner>);
 #[derive(Default)]
 struct Inner {
     layout: Layout,
+    region: OnceCell<RetainedRegion>,
     interactions: OnceCell<ButtonInteractions>,
     active: RefCell<Option<Active>>,
     released_in: Cell<Option<u64>>,
@@ -73,6 +74,8 @@ impl Style {
 
 pub(super) struct Face {
     pub target: El,
+    pub visual: El,
+    pub elevated: bool,
     pub corners: [f32; 4],
     pub colors: [Color; 6],
     pub overlay: Option<El>,
@@ -81,6 +84,26 @@ pub(super) struct Face {
 impl ListItemState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Build one row inside Rune's [`El::virtual_rows`] callback using a fresh
+    /// context with the enclosing providers. Enable Rune's `virtual-list` feature
+    /// in the app. Keep one state per stable item key across layout retries.
+    ///
+    /// Rune invokes `build` for rows in its layout window. A retained host may
+    /// cause a root rebuild when that window changes. Poll mounted rows only;
+    /// use `on_mount` and `on_unmount` on this host to maintain a set of keys
+    /// and call [`Self::clear`] on removal. Keep selection in the app model.
+    pub fn deferred<S: 'static>(
+        &self,
+        build: impl Fn(&S, &mut Cx<S>, &Self) -> El + 'static,
+    ) -> El {
+        let region = self.0.region.get_or_init(RetainedRegion::new);
+        let row = self.clone();
+        col()
+            .w_full()
+            .h_fit()
+            .retained(region, move |s, cx| build(s, cx, &row))
     }
 
     pub(super) fn layout(&self) -> &Layout {
@@ -93,9 +116,12 @@ impl ListItemState {
 
     /// Shared interaction source. A drag owner pairs `drag_start` with `drag_stop`
     /// or `drag_cancel` and schedules a poll. The row never claims a drag gesture.
+    /// Disabling the action preserves a caller-owned drag's shape and elevation
+    /// with disabled colors. [`Self::clear`] cancels outstanding drags.
     /// With Rune's `app-drag` feature, attach `drag_payload` and the payload drag
-    /// callbacks to the returned outer element. Key it by item identity, retain
-    /// this state across moves, and update the caller's order on drop.
+    /// callbacks to the primary target (use `configure_primary` for rows with
+    /// action slots). Key the returned row by item identity, retain this state
+    /// across moves, and update the caller's order on drop.
     pub fn press_source(&self) -> &PressInteractionSource {
         self.interactions().press_source()
     }
@@ -179,6 +205,7 @@ impl ListItemState {
             return Err(RippleError::InvalidSize);
         }
         let mut overlay = None;
+        let mut visual = col().motion(Spring::NONE).items_stretch();
         let (corners, colors, elevation) = if interactive {
             let input = self.interactions();
             if !style.enabled
@@ -193,7 +220,17 @@ impl ListItemState {
             }
             let targets = style.targets(input.press_source());
             let previous = self.0.active.borrow();
-            let motion = ListMotion::sync(previous.as_ref().map(|a| &a.motion), cx, &targets)?;
+            // ListItemShapes.shapeForInteraction keys only the shape animation
+            // by the entire set, including currently inactive interaction shapes.
+            let same_shapes = previous
+                .as_ref()
+                .is_some_and(|a| a.style.shapes == style.shapes);
+            let motion = ListMotion::sync(
+                previous.as_ref().map(|a| &a.motion),
+                same_shapes,
+                cx,
+                &targets,
+            )?;
             drop(previous);
             let shape = motion.shape();
             let corners = shape
@@ -227,7 +264,7 @@ impl ListItemState {
             if motion.needs_retarget(&targets) {
                 target = target.child(ButtonInteractions::poll_after_build());
             }
-            target = target.live_fill(motion.fill());
+            visual = visual.live_fill(motion.fill());
             self.0.active.replace(Some(Active {
                 style,
                 motion,
@@ -235,22 +272,22 @@ impl ListItemState {
             }));
             (corners, colors, elevation)
         } else {
-            if self.0.active.take().is_some() {
-                self.interactions().clear();
-            }
             let corners = style
                 .shapes
                 .shape
                 .rune_element_corners(size)
                 .map_err(RippleError::Shape)?;
+            if self.0.active.borrow().is_some() {
+                self.clear();
+            }
             let colors = style.colors.resolve(style.enabled, false, false);
-            target = target.fill(colors[0]);
+            visual = visual.fill(colors[0]);
             (corners, colors, levels.elevation)
         };
         self.0.released_in.set(None);
-        target = target.corners(corners);
+        visual = visual.corners(corners);
         if elevation > 0.0 {
-            target = target.paint_order(1).shadow(
+            visual = visual.shadow(
                 elevation,
                 2.0 * elevation,
                 material_copy_alpha(Color::BLACK, 0.24),
@@ -258,6 +295,8 @@ impl ListItemState {
         }
         Ok(Face {
             target,
+            visual,
+            elevated: elevation > 0.0,
             corners,
             colors,
             overlay,

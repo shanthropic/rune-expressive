@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rune::{Color, Cx, El, GridTrack, Provided, Spring, col, el};
 
 use super::{ListItemDefaults as Defaults, ListItemVerticalAlignment, Slot};
+use crate::interaction::RippleError;
 use crate::layout::MinimumInteractiveComponentSize;
 use crate::theme::{TextStyleScope, ThemeValues, retained_value};
 use crate::typography::TypographyRole;
@@ -70,7 +71,8 @@ impl Layout {
         colors: [Color; 6],
         padding: [f32; 4],
         alignment: ListItemVerticalAlignment,
-    ) -> El {
+        actions: [bool; 2],
+    ) -> Result<El, RippleError> {
         use TypographyRole::*;
         let theme = ThemeValues::current(cx);
         let minimum = MinimumInteractiveComponentSize::current(cx);
@@ -89,13 +91,17 @@ impl Layout {
                 })
             })
         });
-        let [content, leading, trailing, overline, supporting] =
-            std::array::from_fn(|_| slots.next().flatten());
+        let mut next = || slots.next().flatten().transpose();
+        let content = next()?.expect("the main list slot is required");
+        let leading = next()?;
+        let trailing = next()?;
+        let overline = next()?;
+        let supporting = next()?;
         let mut text = col().min_w(0.0).items_stretch();
         if let Some(overline) = overline {
             text = text.child(overline);
         }
-        text = text.child(content.expect("the main list slot is required"));
+        text = text.child(content);
         if let Some(supporting) = supporting {
             // Keep caller keys intact. Read only height, never scroll position.
             text = text.child(col().key(SUPPORT).items_stretch().child(supporting));
@@ -109,8 +115,6 @@ impl Layout {
             .key(&self.key)
             .motion(Spring::NONE)
             .grid_columns(tracks)
-            .grow(1.0)
-            .shrink()
             .min_w(0.0)
             .pl(start)
             .pt(top)
@@ -122,13 +126,28 @@ impl Layout {
             ListItemVerticalAlignment::Center => grid.items_center(),
             ListItemVerticalAlignment::Bottom => grid.items_end(),
         };
+        // With sibling actions only decorative content passes through to the
+        // primary target underneath. Keep caller-provided action keys intact.
+        let separate = actions.contains(&true);
+        let side = |child: El, action: bool| {
+            if action {
+                child.focus_group_item(false)
+            } else if separate {
+                child.inert()
+            } else {
+                child
+            }
+        };
         if let Some(leading) = leading {
-            grid = grid.child(leading);
+            grid = grid.child(side(leading, actions[0]));
+        }
+        if separate {
+            text = text.key(format!("{}-label", self.key)).inert();
         }
         grid = grid.child(text);
         if let Some(trailing) = trailing {
-            grid = grid.child(trailing);
+            grid = grid.child(side(trailing, actions[1]));
         }
-        grid
+        Ok(grid)
     }
 }

@@ -52,6 +52,8 @@ pub(super) struct ListMotion {
     spatial: MotionSpec,
     effects: MotionSpec,
     reduced: bool,
+    // A trajectory can finish between polls. Its final sample still needs publishing.
+    pending_frame: bool,
 }
 
 impl ListMotion {
@@ -60,6 +62,7 @@ impl ListMotion {
     /// source so a rejected build leaves the previous binding untouched.
     pub(super) fn sync<S: 'static>(
         previous: Option<&Self>,
+        same_shapes: bool,
         cx: &Cx<S>,
         target: &Targets,
     ) -> Result<Self, RippleError> {
@@ -71,7 +74,7 @@ impl ListMotion {
         effects.validate()?;
         let reduced = cx.is_reduced_motion();
         let retained = previous.filter(|_| !reduced);
-        let shape = retained.map_or_else(
+        let shape = retained.filter(|_| same_shapes).map_or_else(
             || AnimatedShape::new(target.shape.clone()),
             |old| old.shape.clone(),
         );
@@ -103,6 +106,7 @@ impl ListMotion {
             spatial,
             effects,
             reduced,
+            pending_frame: retained.is_some_and(|old| old.pending_frame),
         })
     }
 
@@ -143,6 +147,11 @@ impl ListMotion {
             .shape
             .rune_element_corners(size)
             .map_err(RippleError::Shape)?;
+        // Input has already advanced and the current geometry is valid. Skip
+        // staging only when the last published frame settled every lane.
+        if !self.pending_frame && !self.needs_retarget(target) {
+            return Ok(false);
+        }
 
         // Stage the whole frame on one scaled timestamp. The *_tx entry points
         // would request wakes before all samples had passed validation, even
@@ -183,6 +192,7 @@ impl ListMotion {
 
         // AnimatedShape publishes its cached sample and handles its own wake.
         changed |= shape.poll(tx)?;
+        self.pending_frame = running || shape.is_running(now);
         self.shape = shape;
         self.elevation = if elevation_running {
             elevation

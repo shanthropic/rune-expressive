@@ -16,7 +16,7 @@
 //!
 //! Rune mirrors logical padding and corners. Provide [`crate::LayoutDirection`]
 //! for the physical ripple mask as well. Native clips have the limits described
-//! in [`crate::shape`]. The unclipped parent approximates platform shadows with
+//! in [`ListItemShapes`]. The unclipped visual approximates platform shadows with
 //! Rune blur and raises itself among siblings while elevated. Translucent or
 //! dimmed casters can lose asymmetric shadow corners. No tonal overlay is added.
 
@@ -33,7 +33,7 @@ pub use state::ListItemState;
 
 use std::rc::Rc;
 
-use rune::{Cx, Direction, El, Spring, TxHandler, el};
+use rune::{Cx, Direction, El, Spring, TxHandler, col};
 
 use crate::interaction::RippleError;
 use crate::layout::{MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP, MinimumInteractiveComponentSize};
@@ -55,15 +55,24 @@ enum Kind {
     Toggleable(bool),
 }
 
-type Slot<'a, S> = Box<dyn FnOnce(&mut Cx<S>) -> El + 'a>;
+type Slot<'a, S> = Box<dyn FnOnce(&mut Cx<S>) -> Result<El, RippleError> + 'a>;
+
+fn slot<'a, S: 'static>(build: impl FnOnce(&mut Cx<S>) -> El + 'a) -> Slot<'a, S> {
+    Box::new(move |cx| Ok(build(cx)))
+}
 
 /// One segmented row. The constructors distinguish passive and interactive rows
 /// so only interactive rows accept activation callbacks. Selection is caller-owned.
 ///
 /// Build slot text with [`crate::text`] and tint icons with [`crate::ContentColor`].
-/// Interactive rows expose one target; their slot content is inert. Use a passive
-/// row for independently actionable children. For radio navigation, put selectable
-/// rows inside a Rune `role("radiogroup").focus_group()` parent.
+/// Interactive rows expose one target unless you opt into a separate
+/// `leading_action` or `trailing_action`. For radio navigation, put selectable
+/// rows inside a Rune `role("radiogroup").focus_group()` parent. The root control
+/// of each action slot stays a separate Tab stop. Apply `.focus_group_item(false)`
+/// to each focusable descendant if the slot builds a container of controls.
+///
+/// Rendering requires native rounded clips. Unsupported shapes return
+/// [`RippleError::Shape`]; see [`ListItemShapes`].
 pub struct SegmentedListItem<'a, S: 'static, const INTERACTIVE: bool = false> {
     kind: Kind,
     enabled: bool,
@@ -75,6 +84,8 @@ pub struct SegmentedListItem<'a, S: 'static, const INTERACTIVE: bool = false> {
     multiline: Option<bool>,
     label: Option<String>,
     long_label: Option<String>,
+    actions: [bool; 2],
+    configure: Option<Box<dyn FnOnce(El) -> El + 'a>>,
     slots: [Option<Slot<'a, S>>; 5],
 }
 
@@ -111,11 +122,45 @@ impl<'a, S: 'static> SegmentedListItem<'a, S> {
     }
 
     pub fn view(self, cx: &mut Cx<S>, state: &ListItemState) -> Result<El, RippleError> {
-        self.render(cx, state, el().role("listitem"))
+        self.render(cx, state, col().role("listitem"))
     }
 }
 
-impl<S: 'static> SegmentedListItem<'_, S, true> {
+impl<'a, S: 'static> SegmentedListItem<'a, S, true> {
+    /// Build an independent control in the leading slot. See [`Self::trailing_action`].
+    pub fn leading_action(
+        mut self,
+        build: impl FnOnce(&mut Cx<S>) -> Result<El, RippleError> + 'a,
+    ) -> Self {
+        self.actions[0] = true;
+        self.slots[1] = Some(Box::new(build));
+        self
+    }
+
+    /// Build an independently named and focusable trailing control. Give the
+    /// control its own enabled state and poll its retained interactions separately.
+    /// Use [`Self::trailing`] for a decorative indicator instead.
+    ///
+    /// With an action slot, the returned element groups sibling targets. Apply
+    /// list keys to the group and use [`Self::configure_primary`] for properties
+    /// of the main control. Siblings keep both controls in Rune's web accessibility
+    /// tree and prevent a hold on this action from triggering the row's handler.
+    pub fn trailing_action(
+        mut self,
+        build: impl FnOnce(&mut Cx<S>) -> Result<El, RippleError> + 'a,
+    ) -> Self {
+        self.actions[1] = true;
+        self.slots[2] = Some(Box::new(build));
+        self
+    }
+
+    /// Configure the primary target, for example with a description, expanded
+    /// state or drag payload. Preserve existing handlers when adding your own.
+    pub fn configure_primary(mut self, configure: impl FnOnce(El) -> El + 'a) -> Self {
+        self.configure = Some(Box::new(configure));
+        self
+    }
+
     /// Opt into a named custom accessibility action for the pointer hold.
     /// Rune has no dedicated long-press accessibility action. Blank or omitted
     /// labels leave it unregistered; availability depends on the host adapter.
@@ -130,7 +175,7 @@ impl<S: 'static> SegmentedListItem<'_, S, true> {
         state: &ListItemState,
         on_activate: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
-        self.action(cx, state, el(), on_activate)
+        self.action(cx, state, col(), on_activate)
     }
 
     /// Rune suppresses ordinary activation after a successful pointer hold.
@@ -142,7 +187,7 @@ impl<S: 'static> SegmentedListItem<'_, S, true> {
         on_activate: impl Fn(&mut S) + 'static,
         on_long_press: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
-        let mut target = el();
+        let mut target = col();
         if self.enabled {
             let hold = Rc::new(on_long_press);
             if let Some(label) = self.long_label.take() {
@@ -206,7 +251,9 @@ impl<'a, S: 'static, const INTERACTIVE: bool> SegmentedListItem<'a, S, INTERACTI
             multiline: None,
             label: None,
             long_label: None,
-            slots: [Some(Box::new(content)), None, None, None, None],
+            actions: [false; 2],
+            configure: None,
+            slots: [Some(slot(content)), None, None, None, None],
         }
     }
 
@@ -222,22 +269,24 @@ impl<'a, S: 'static, const INTERACTIVE: bool> SegmentedListItem<'a, S, INTERACTI
     }
 
     pub fn leading(mut self, build: impl FnOnce(&mut Cx<S>) -> El + 'a) -> Self {
-        self.slots[1] = Some(Box::new(build));
+        self.actions[0] = false;
+        self.slots[1] = Some(slot(build));
         self
     }
 
     pub fn trailing(mut self, build: impl FnOnce(&mut Cx<S>) -> El + 'a) -> Self {
-        self.slots[2] = Some(Box::new(build));
+        self.actions[1] = false;
+        self.slots[2] = Some(slot(build));
         self
     }
 
     pub fn overline(mut self, build: impl FnOnce(&mut Cx<S>) -> El + 'a) -> Self {
-        self.slots[3] = Some(Box::new(build));
+        self.slots[3] = Some(slot(build));
         self
     }
 
     pub fn supporting(mut self, build: impl FnOnce(&mut Cx<S>) -> El + 'a) -> Self {
-        self.slots[4] = Some(Box::new(build));
+        self.slots[4] = Some(slot(build));
         self
     }
 
@@ -286,14 +335,7 @@ impl<'a, S: 'static, const INTERACTIVE: bool> SegmentedListItem<'a, S, INTERACTI
         let layout = state.layout();
         let [_, leading, trailing, overline, supporting] =
             self.slots.each_ref().map(Option::is_some);
-        let mut height = layout.minimum_height(cx, overline, supporting, self.multiline);
-        if INTERACTIVE {
-            let minimum = MinimumInteractiveComponentSize::current(cx)
-                .dp()
-                .max(MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP);
-            target = target.min_w(minimum);
-            height = height.max(minimum);
-        }
+        let height = layout.minimum_height(cx, overline, supporting, self.multiline);
         let size = cx
             .layout_size(&layout.key)
             .filter(|size| size.iter().all(|v| v.is_finite() && *v > 0.0))
@@ -308,20 +350,12 @@ impl<'a, S: 'static, const INTERACTIVE: bool> SegmentedListItem<'a, S, INTERACTI
                 ListItemVerticalAlignment::Center
             }
         });
-        target = target
-            .motion(Spring::NONE)
-            .w_full()
-            .min_h(height)
-            .items_stretch()
-            .disabled(!self.enabled);
-        if let Some(direction) = cx.provided::<LayoutDirection>() {
-            target = target.dir(match *direction {
-                LayoutDirection::Ltr => Direction::Ltr,
-                LayoutDirection::Rtl => Direction::Rtl,
-            });
-        }
+        let separate = self.actions.contains(&true);
+        target = target.motion(Spring::NONE).disabled(!self.enabled);
         if let Some(label) = self.label.filter(|label| !label.trim().is_empty()) {
             target = target.label(label);
+        } else if separate {
+            target = target.labelled_by(format!("{}-label", layout.key));
         } else if INTERACTIVE {
             target = target.labelled_by(&layout.key);
         }
@@ -336,17 +370,61 @@ impl<'a, S: 'static, const INTERACTIVE: bool> SegmentedListItem<'a, S, INTERACTI
             present: [true, true, leading, trailing, overline, supporting],
         };
         let face = state.prepare(cx, target, style, INTERACTIVE, size)?;
-        let mut visual = layout
-            .slots(cx, self.slots, face.colors, self.padding, alignment)
+        let mut grid = layout
+            .slots(
+                cx,
+                self.slots,
+                face.colors,
+                self.padding,
+                alignment,
+                self.actions,
+            )?
+            .min_h(height)
             .corners(face.corners)
             .clip_corners(face.corners);
-        if INTERACTIVE {
-            visual = visual.inert();
+        if INTERACTIVE && !separate {
+            grid = grid.inert();
         }
-        let mut target = face.target.child(visual);
+        let mut visual = face.visual.child(grid);
         if let Some(overlay) = face.overlay {
-            target = target.child(overlay);
+            visual = visual.child(overlay);
         }
-        Ok(target)
+        let primary = match self.configure {
+            Some(configure) => configure(face.target),
+            None => face.target,
+        };
+        // Nested controls can hide their parent in Rune's web accessibility tree.
+        // Put the primary hit area behind the grid when it contains other actions.
+        let mut row = if separate {
+            let edge = Some(0.0);
+            col()
+                .motion(Spring::NONE)
+                .child(primary.pin(edge, edge, edge, edge))
+        } else {
+            primary
+        };
+        if INTERACTIVE {
+            let minimum = MinimumInteractiveComponentSize::current(cx)
+                .dp()
+                .max(MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP);
+            row = row.min_w(minimum).min_h(minimum);
+        }
+        if let Some(direction) = cx.provided::<LayoutDirection>() {
+            row = row.dir(match *direction {
+                LayoutDirection::Ltr => Direction::Ltr,
+                LayoutDirection::Rtl => Direction::Rtl,
+            });
+        }
+        if face.elevated {
+            row = row.paint_order(1);
+        }
+        // Keep the measured, painted grid centered in any extra reservation.
+        // ButtonInteractions maps outer press coordinates into this visual.
+        Ok(row
+            .w_full()
+            .items_stretch()
+            .justify_center()
+            .corners(face.corners)
+            .child(visual))
     }
 }

@@ -104,6 +104,7 @@ impl ListItemDefaults {
     /// Apply the group's outer corners to the resting shape at zero-based `index`.
     /// A single item gets all four. Corner treatments, arbitrary paths and
     /// interaction shapes are preserved. Pass `None` for the theme defaults.
+    /// Only native rounded corners can clip a live row; see [`ListItemShapes`].
     pub fn segmented_shapes<S: 'static>(
         cx: &Cx<S>,
         index: usize,
@@ -229,6 +230,11 @@ impl ListItemColors {
 }
 
 /// Resting and interaction shapes for one segmented item.
+///
+/// Every displayed shape must support [`Shape::rune_element_corners`]. Cut
+/// corners, custom paths and radii beyond Rune's native clamp return
+/// [`crate::RippleError::Shape`] when resolved for rendering. A path fill
+/// alone cannot clip the live slots and bounded ripple.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListItemShapes {
     pub shape: Shape,
