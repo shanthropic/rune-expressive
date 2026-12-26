@@ -1,6 +1,6 @@
-@font-face { font-family: Inter; font-weight: 400; src: url(/playground/Inter-Regular.ttf); font-display: swap; }
-@font-face { font-family: Inter; font-weight: 500; src: url(/playground/Inter-Medium.ttf); font-display: swap; }
-@font-face { font-family: Inter; font-weight: 600; src: url(/playground/Inter-SemiBold.ttf); font-display: swap; }
+@font-face { font-family: Inter; font-weight: 400; src: url(../playground/Inter-Regular.ttf); font-display: swap; }
+@font-face { font-family: Inter; font-weight: 500; src: url(../playground/Inter-Medium.ttf); font-display: swap; }
+@font-face { font-family: Inter; font-weight: 600; src: url(../playground/Inter-SemiBold.ttf); font-display: swap; }
 
 :root {
   color-scheme: light dark;

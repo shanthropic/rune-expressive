@@ -19,6 +19,19 @@ rune-expressive = { git = "${project}" }
 rune = { git = "${git}", rev = "${rev}" }`
 
 const origin = process.env.SITE_ORIGIN ? new URL(process.env.SITE_ORIGIN).origin : ''
+const basePath = (process.env.SITE_BASE_PATH || '').replace(/^\/+|\/+$/g, '')
+if (basePath && !basePath.split('/').every(part => /^[\w-]+$/.test(part) && part !== '.' && part !== '..')) {
+  throw Error('SITE_BASE_PATH must contain only slash-separated URL path segments.')
+}
+const base = basePath ? `/${basePath}` : ''
+const publicURL = (path: string) => `${origin}${base}${path}`
+
+// Keep source links root-relative; prefix generated HTML once at publication.
+// Relative rustdoc and WebAssembly asset links continue to resolve unchanged.
+function hostedHTML(html: string) {
+  return html.replace(/\b(href|src|action)=(["'])\/(?!\/)/g, `$1=$2${base}/`)
+}
+
 const icon = (name: string) => `<svg class="icon icon-${name}" aria-hidden="true"><use href="/assets/icons.svg#${name}"></use></svg>`
 
 // Static HTML cannot mount retained Rune controllers without WebGPU. Read their
@@ -259,7 +272,7 @@ const search = [
 function write(path: string, text: string) {
   const file = join(out, path)
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, text)
+  writeFileSync(file, path.endsWith('.html') ? hostedHTML(text) : text)
 }
 
 function page(url: string, title: string, description: string, main: string, raw?: string) {
@@ -275,7 +288,7 @@ function page(url: string, title: string, description: string, main: string, raw
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escape(title)} · Rune Expressive</title>
   <meta name="description" content="${escape(description)}">
-  ${origin ? `<link rel="canonical" href="${origin}${url}">` : ''}
+  ${origin ? `<link rel="canonical" href="${publicURL(url)}">` : ''}
   ${raw ? `<link rel="alternate" type="text/markdown" href="${raw}">` : ''}
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/site.css?v=${styleVersion}">
@@ -382,7 +395,8 @@ page('/components/', 'Components', 'Browse Rune Expressive components and Rust e
   `<section class="catalog"><h1>Components</h1>${tiles(true)}</section>`)
 for (const g of guides) {
   page(g.url, g.title, g.summary, article(g), g.raw)
-  write(g.raw, g.source.replaceAll('](/', `](${origin}/`))
+  write(g.raw, g.source.replaceAll('](/', `](${origin}${base}/`))
 }
-write('llms.txt', `# Rune Expressive\n\n> ${tagline} Crate ${pkg.version}, Rune ${rev}.\n\n${guides.map(g => `- [${g.title}](${origin}${g.raw}) ${g.summary}`).join('\n')}\n- [Rust API](${origin}${api})\n`)
-write('search.json', JSON.stringify(search))
+write('llms.txt', `# Rune Expressive\n\n> ${tagline} Crate ${pkg.version}, Rune ${rev}.\n\n${guides.map(g => `- [${g.title}](${publicURL(g.raw)}) ${g.summary}`).join('\n')}\n- [Rust API](${publicURL(api)})\n`)
+write('search.json', JSON.stringify(search.map(item => ({ ...item, url: `${base}${item.url}` }))))
+write('.nojekyll', '')

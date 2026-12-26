@@ -1,6 +1,7 @@
 const theme = document.querySelector('#theme')
 const system = matchMedia('(prefers-color-scheme: dark)')
 const root = document.documentElement
+const searchIndexURL = new URL('../search.json', document.currentScript.src)
 function setTheme() {
   const dark = (root.dataset.theme || (system.matches ? 'dark' : 'light')) === 'dark'
   theme.setAttribute('aria-checked', String(dark))
@@ -50,7 +51,7 @@ search.onclick = async () => {
   dialog.showModal()
   input.focus()
   try {
-    index ??= await (await fetch('/search.json')).json()
+    index ??= await (await fetch(searchIndexURL)).json()
     updateResults()
   } catch {
     status.textContent = 'Search unavailable. Try again.'
