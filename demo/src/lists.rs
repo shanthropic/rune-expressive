@@ -1,7 +1,8 @@
 use rune::{Cursor, Cx, El, Icon, Key, Mods, PayloadDragOutcome, Tx, col, icon, row};
 use rune_expressive::{
     ButtonInteractions, ColorScheme, ContentColor, IconButton, ListItemDefaults, ListItemState,
-    RippleError, SegmentedListItem, ThemeValues, text, text_with_style,
+    RadioButton, RadioButtonState, RippleError, SegmentedListItem, ThemeValues, text,
+    text_with_style,
 };
 
 use super::{PANEL_INSET, State, glyphs, panel};
@@ -43,6 +44,7 @@ pub(super) struct Lists {
     outing: ListItemState,
     save: ButtonInteractions,
     paces: [ListItemState; PACES.len()],
+    pace_indicators: [RadioButtonState; PACES.len()],
     gear: [ListItemState; GEAR.len()],
     notes: [ListItemState; 3],
     drag: Option<PackingDrag>,
@@ -54,6 +56,7 @@ impl Lists {
             outing: ListItemState::new(),
             save: ButtonInteractions::new(),
             paces: std::array::from_fn(|_| ListItemState::new()),
+            pace_indicators: Default::default(),
             gear: std::array::from_fn(|_| ListItemState::new()),
             notes: std::array::from_fn(|_| ListItemState::new()),
             drag: None,
@@ -78,6 +81,9 @@ impl Lists {
         ] {
             changed |= ListItemState::poll_all(rows, tx)?;
         }
+        for indicator in &self.pace_indicators {
+            changed |= indicator.poll(tx)?;
+        }
         Ok(changed)
     }
 
@@ -96,7 +102,9 @@ impl Lists {
         self.finish_drag(false);
         self.outing.clear();
         self.save.clear();
-        for row in self.paces.iter().chain(&self.gear).chain(&self.notes) {
+        // Walking pace stays mounted. Its rows and radio dots follow selection
+        // through Reset and enabled-state changes.
+        for row in self.gear.iter().chain(&self.notes) {
             row.clear();
         }
     }
@@ -211,10 +219,13 @@ fn pace(s: &State, cx: &mut Cx<State>, width: f32) -> Result<El, RippleError> {
     for (i, name) in PACES.into_iter().enumerate() {
         let selected = i == s.demo.plan.pace;
         let shapes = ListItemDefaults::segmented_shapes(cx, i, PACES.len(), None);
+        let indicator = RadioButton::new(selected)
+            .enabled(s.enabled)
+            .view(cx, &s.lists.pace_indicators[i])?;
         let item = SegmentedListItem::selectable(shapes, selected, words(name))
             .enabled(s.enabled)
             .label(name)
-            .leading(glyph(&glyphs::PACE[usize::from(selected)]))
+            .leading(|_| indicator)
             .view_with_state(cx, &s.lists.paces[i], move |s| {
                 s.demo.plan.pace = i;
                 s.demo.record(format!("{name} pace"));

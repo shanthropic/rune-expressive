@@ -3,6 +3,7 @@
 
 mod glyphs;
 mod lists;
+mod map;
 
 use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el, icon, row, text};
 use rune_expressive::{
@@ -12,8 +13,8 @@ use rune_expressive::{
     IconButtonWidthOption, LargeExtendedFloatingActionButton, LinearWavyProgressIndicator,
     LoadingIndicator, MaterialExpressiveTheme, MediumExtendedFloatingActionButton,
     MediumFloatingActionButton, RippleError, ScrollViewport, SmallExtendedFloatingActionButton,
-    SplitButtonAction, SplitButtonLayout, SurfaceScope, TextStyleScope, ThemeScope, ThemeValues,
-    ToggleFloatingActionButton,
+    SplitButtonAction, SplitButtonLayout, SurfaceScope, Switch, SwitchState, TextStyleScope,
+    ThemeScope, ThemeValues, ToggleFloatingActionButton, text_with_style,
 };
 
 const SIZES: [&str; 5] = ["XS", "S", "M", "L", "XL"];
@@ -63,6 +64,7 @@ struct Examples {
     loading: FeedbackPreview,
     wavy: FeedbackPreview,
     plan: lists::Plan,
+    map: map::Settings,
     count: u32,
     last: String,
 }
@@ -92,7 +94,8 @@ struct State {
     buttons: [ButtonInteractions; 5],
     icons: [ButtonInteractions; 4],
     split: [ButtonInteractions; 2],
-    tools: [ButtonInteractions; 2],
+    enable_examples: SwitchState,
+    reset: ButtonInteractions,
     fab: ButtonInteractions,
     extended: [ButtonInteractions; 3],
     play_mix_text: TextStyleScope,
@@ -103,9 +106,12 @@ struct State {
     contained_loading: [ContainedLoadingIndicator; 2],
     linear_progress: [LinearWavyProgressIndicator; 2],
     circular_progress: [CircularWavyProgressIndicator; 2],
-    loading_controls: [ButtonInteractions; 3],
-    progress_controls: [ButtonInteractions; 3],
+    loading_controls: [ButtonInteractions; 2],
+    progress_controls: [ButtonInteractions; 2],
+    loading_mode: SwitchState,
+    progress_mode: SwitchState,
     lists: lists::Lists,
+    map: map::Controls,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -130,7 +136,8 @@ impl State {
             buttons: Default::default(),
             icons: Default::default(),
             split: Default::default(),
-            tools: Default::default(),
+            enable_examples: Default::default(),
+            reset: ButtonInteractions::new(),
             fab: ButtonInteractions::new(),
             extended: Default::default(),
             play_mix_text: TextStyleScope::new(),
@@ -145,7 +152,10 @@ impl State {
             circular_progress: std::array::from_fn(|_| CircularWavyProgressIndicator::new()),
             loading_controls: Default::default(),
             progress_controls: Default::default(),
+            loading_mode: Default::default(),
+            progress_mode: Default::default(),
             lists: lists::Lists::new(),
+            map: Default::default(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -158,11 +168,18 @@ impl State {
             &self.buttons[..],
             &self.icons,
             &self.split,
-            &self.tools,
             &self.loading_controls,
             &self.progress_controls,
         ] {
             changed |= ButtonInteractions::poll_all(actions, tx).map_err(demo_error)?;
+        }
+        changed |= self.reset.poll_button(tx).map_err(demo_error)?;
+        for switch in [
+            &self.enable_examples,
+            &self.loading_mode,
+            &self.progress_mode,
+        ] {
+            changed |= switch.poll(tx).map_err(demo_error)?;
         }
         changed |= self.fab.poll_button(tx).map_err(demo_error)?;
         changed |= ButtonInteractions::poll_all(&self.extended, tx).map_err(demo_error)?;
@@ -172,6 +189,7 @@ impl State {
         changed |= self.toggle.poll(tx).map_err(demo_error)?;
         changed |= self.menu.poll(tx).map_err(demo_error)?;
         changed |= self.lists.poll(&self.demo.plan, tx).map_err(demo_error)?;
+        changed |= self.map.poll(tx).map_err(demo_error)?;
         for indicator in &self.loading {
             changed |= indicator.poll(tx).map_err(demo_error)?;
         }
@@ -185,6 +203,13 @@ impl State {
             changed |= indicator.poll(tx).map_err(demo_error)?;
         }
         Ok(changed)
+    }
+
+    fn cancel_selection_input(&mut self) {
+        self.loading_mode.clear();
+        self.progress_mode.clear();
+        self.lists.clear();
+        self.map.clear_switches();
     }
 
     fn clear_feedback(&self) {
@@ -211,6 +236,17 @@ fn label(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
     text(value.into())
         .font(TextStyle::new(size, weight))
         .color(color)
+}
+
+fn control_label(cx: &Cx<State>, name: &str) -> El {
+    let theme = ThemeValues::current(cx);
+    text_with_style(cx, name, theme.typography.body_medium, Default::default())
+        .expect("gallery theme")
+        .expect("valid control label")
+        .color(theme.color_scheme.on_surface)
+        .shrink()
+        .inert()
+        .a11y_hidden()
 }
 
 fn panel(scheme: &ColorScheme, number: &str, title: &str, width: f32, header: Option<El>) -> El {
@@ -564,10 +600,10 @@ fn fab_menu(
 }
 
 fn feedback_controls(s: &State, cx: &Cx<State>, loading: bool) -> Result<El, RippleError> {
-    let (preview, interactions) = if loading {
-        (&s.demo.loading, &s.loading_controls)
+    let (preview, interactions, mode_state) = if loading {
+        (&s.demo.loading, &s.loading_controls, &s.loading_mode)
     } else {
-        (&s.demo.wavy, &s.progress_controls)
+        (&s.demo.wavy, &s.progress_controls, &s.progress_mode)
     };
     let name = if loading { "Loading" } else { "Wavy progress" };
     let decrease = Button::outlined("−10%")
@@ -588,26 +624,15 @@ fn feedback_controls(s: &State, cx: &Cx<State>, loading: bool) -> Result<El, Rip
             state.demo.record(format!("{name} {percent:.0}%"));
         })?
         .label(format!("Increase {name} by 10 percent"));
-    let mode = Button::text(if preview.indeterminate {
-        "Show determinate"
-    } else {
-        "Show indeterminate"
-    })
-    .enabled(s.enabled)
-    .view_with_interactions(cx, &interactions[2], move |state| {
-        let preview = state.demo.feedback_mut(loading);
-        preview.indeterminate = !preview.indeterminate;
-        let mode = preview.preview_label();
-        state.demo.record(format!("{name} · {mode}"));
-    })?
-    .label(format!(
-        "Show {} {name}",
-        if preview.indeterminate {
-            "determinate"
-        } else {
-            "indeterminate"
-        }
-    ));
+    let mode = Switch::new(preview.indeterminate)
+        .label(format!("Indeterminate {name}"))
+        .enabled(s.enabled)
+        .view_with_state(cx, mode_state, move |state, checked| {
+            let preview = state.demo.feedback_mut(loading);
+            preview.indeterminate = checked;
+            let mode = preview.preview_label();
+            state.demo.record(format!("{name} · {mode}"));
+        })?;
     Ok(row()
         .w_full()
         .items_center()
@@ -615,7 +640,13 @@ fn feedback_controls(s: &State, cx: &Cx<State>, loading: bool) -> Result<El, Rip
         .gap(6.0)
         .child(decrease)
         .child(increase)
-        .child(mode))
+        .child(
+            row()
+                .items_center()
+                .gap(8.0)
+                .child(mode)
+                .child(control_label(cx, "Indeterminate")),
+        ))
 }
 
 fn feedback_sample(scheme: &ColorScheme, title: &str, indicator: El) -> El {
@@ -715,7 +746,7 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
     let message = if !s.enabled {
         "Examples disabled"
     } else if s.demo.count == 0 {
-        "Try a button or list item"
+        "Try a control"
     } else {
         &s.demo.last
     };
@@ -738,25 +769,27 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
                 )),
         )
         .child(label(message, 14.0, 500.0, scheme.on_surface).shrink());
-    let toggle = Button::outlined(if s.enabled { "Disable" } else { "Enable" })
-        .view_with_interactions(cx, &s.tools[0], |state| {
-            state.enabled = !state.enabled;
-            if !state.enabled {
+    let toggle = Switch::new(s.enabled)
+        .label("Enable examples")
+        .view_with_state(cx, &s.enable_examples, |state, enabled| {
+            state.enabled = enabled;
+            if !enabled {
                 state.demo.menu_open = false;
                 state.menu.clear();
                 state.toggle.clear();
-                state.lists.clear();
+                state.cancel_selection_input();
             }
         })?;
-    let reset = Button::text("Reset").view_with_interactions(cx, &s.tools[1], |state| {
+    let reset = Button::text("Reset").view_with_interactions(cx, &s.reset, |state| {
         state.demo = Examples::default();
         state.enabled = true;
         state.size = 1;
-        state.lists.clear();
+        state.enable_examples.clear();
+        state.cancel_selection_input();
         state.clear_feedback();
     })?;
     // Keep the focused action in place when a longer status replaces a short one.
-    let footer = if cx.window_size().0 < 400.0 {
+    let footer = if cx.window_size().0 < 560.0 {
         col().items_start()
     } else {
         row().items_center().justify_between().flex_wrap()
@@ -767,7 +800,14 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
         .pb(8.0)
         .gap(6.0)
         .child(feedback)
-        .child(row().items_center().gap(4.0).child(toggle).child(reset)))
+        .child(
+            row()
+                .items_center()
+                .gap(8.0)
+                .child(toggle)
+                .child(control_label(cx, "Enable examples"))
+                .child(reset),
+        ))
 }
 
 fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
@@ -805,6 +845,7 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(loading_indicators(s, cx, scheme, width)?)
         .child(wavy_progress(s, cx, scheme, width)?)
         .child(lists::view(s, cx, scheme, width).map_err(demo_error)?)
+        .child(map::view(s, cx, scheme, width, half).map_err(demo_error)?)
         .child(status(s, cx, scheme).map_err(demo_error)?))
 }
 

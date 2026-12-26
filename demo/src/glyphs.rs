@@ -91,18 +91,11 @@ pub static COLLAPSE: Icon = Icon {
     view: 24.0,
     body: r#"<path stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" d="M6 15L12 9L18 15"/>"#,
 };
-pub static PACE: [Icon; 2] = [
-    Icon {
-        name: "pace",
-        view: 24.0,
-        body: r#"<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/>"#,
-    },
-    Icon {
-        name: "pace-selected",
-        view: 24.0,
-        body: r#"<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="5" fill="currentColor"/>"#,
-    },
-];
+pub static CHECK: Icon = Icon {
+    name: "check",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round" d="M4 12L10 18L20 6"/>"#,
+};
 pub static GRIP: Icon = Icon {
     name: "packing-grip",
     view: 24.0,
