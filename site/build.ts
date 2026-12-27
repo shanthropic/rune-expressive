@@ -136,16 +136,21 @@ function switchGlyph(checked: boolean) {
 const switchOff = switchGlyph(false)
 const switchOn = switchGlyph(true)
 
-// Native links keep browser navigation and focus. Share the resting geometry
-// and palette with the static illustration, scaling the artwork with its type.
-function listStyles() {
-  const defaults = librarySource('components/list_item/defaults')
+// Native links keep browser navigation and focus. Scale the shared geometry
+// with the label in each component, including in the static illustrations.
+function geometry(defaults: string, size: number) {
   const layout = librarySource('layout')
   const shape = librarySource('shape')
-  const em = (value: string | number) => `${Number(value) / bodyLarge.size}em`
+  const em = (value: string | number) => `${Number(value) / size}em`
   const space = (token: string) => em(sourceMatch(layout, new RegExp(`Self::${token}\\s*=>\\s*([0-9.]+)`), token)[1])
-  const spacing = (field: string) => space(sourceMatch(defaults, new RegExp(`${field}:\\s*f32\\s*=\\s*MeasurementToken::(Space\\d+)`), field)[1])
+  const spacing = (field: string) => space(sourceMatch(defaults, new RegExp(`\\b${field}:\\s*f32\\s*=\\s*MeasurementToken::(Space\\d+)`), field)[1])
   const corner = (token: string) => em(sourceMatch(shape, new RegExp(`\\b${token}:\\s*Self\\s*=\\s*Self::Dp\\(\\s*([0-9.]+)\\s*\\)`), token)[1])
+  return { em, space, spacing, corner }
+}
+
+function listStyles() {
+  const defaults = librarySource('components/list_item/defaults')
+  const { em, space, spacing, corner } = geometry(defaults, bodyLarge.size)
   const padding = sourceMatch(defaults, /CONTENT_PADDING_DP:[^=]+=\s*\[([^\]]+)\]/, 'list padding')[1]
   const insets = Array.from(padding.matchAll(/MeasurementToken::(Space\d+)/g), ([, token]) => space(token))
   if (insets.length !== 4) throw Error('Expected four list padding tokens.')
