@@ -2,9 +2,9 @@ use rune::{Cx, El, HasPopup, Tx, col, icon, row};
 use rune_expressive::{
     BottomSheet, BottomSheetScope, Button, ButtonInteractions, ColorScheme, HorizontalDivider,
     IconButton, LargeFlexibleTopAppBar, MediumFlexibleTopAppBar, ModalBottomSheet, RadioButton,
-    RadioButtonState, ScrollViewport, SheetState, SheetValue, ThemeValues, TopAppBar,
-    TopAppBarAlignment, TopAppBarScope, TopAppBarState, TwoRowsTopAppBar, TypographyStyle, text,
-    text_with_style,
+    RadioButtonState, ScrollViewport, SheetState, SheetValue, Switch, SwitchState, ThemeValues,
+    TopAppBar, TopAppBarAlignment, TopAppBarScope, TopAppBarState, TwoRowsTopAppBar,
+    TypographyStyle, text, text_with_style,
 };
 
 use super::{State, control_label, demo_error, glyphs, panel};
@@ -35,6 +35,7 @@ pub(super) struct Selection {
     variant: usize,
     trail: usize,
     saved: [bool; TRAILS.len()],
+    partial_modal: bool,
 }
 
 impl Default for Selection {
@@ -43,6 +44,7 @@ impl Default for Selection {
             variant: 1,
             trail: 0,
             saved: [false; TRAILS.len()],
+            partial_modal: false,
         }
     }
 }
@@ -56,14 +58,18 @@ struct Picker {
 }
 
 impl Picker {
-    fn new() -> Self {
-        // Keep both radio buttons visible and reachable when the modal opens.
-        Self {
-            sheet: SheetState::with_enabled_values(
+    fn new(partial: bool) -> Self {
+        let sheet = if partial {
+            SheetState::default()
+        } else {
+            SheetState::with_enabled_values(
                 SheetValue::Hidden,
                 [SheetValue::Hidden, SheetValue::Expanded],
             )
-            .expect("modal can open and close"),
+            .expect("modal can open and close")
+        };
+        Self {
+            sheet,
             scope: BottomSheetScope::new(),
             viewport: ScrollViewport::new(),
             choices: Default::default(),
@@ -82,6 +88,7 @@ pub(super) struct Controls {
     actions: [ButtonInteractions; 4],
     inline: SheetState,
     inline_scope: BottomSheetScope,
+    partial_modal: SwitchState,
     picker: Option<Picker>,
 }
 
@@ -97,6 +104,7 @@ impl Controls {
             actions: Default::default(),
             inline: SheetState::new(SheetValue::PartiallyExpanded),
             inline_scope: BottomSheetScope::new(),
+            partial_modal: SwitchState::default(),
             picker: None,
         }
     }
@@ -112,6 +120,7 @@ impl Controls {
         changed |= ButtonInteractions::poll_all(&self.actions, tx).map_err(demo_error)?;
         changed |= self.inline.poll(tx).map_err(demo_error)?;
         changed |= self.inline_scope.poll(tx).map_err(demo_error)?;
+        changed |= self.partial_modal.poll(tx).map_err(demo_error)?;
         if let Some(picker) = &self.picker {
             changed |= picker.sheet.poll(tx).map_err(demo_error)?;
             changed |= picker.scope.poll(tx).map_err(demo_error)?;
@@ -146,6 +155,7 @@ impl Controls {
         self.save.clear();
         self.inline.clear();
         self.inline_scope.clear();
+        self.partial_modal.clear();
         for variant in &self.variants {
             variant.clear();
         }
@@ -414,10 +424,24 @@ pub(super) fn sheets(
             .label(format!("{name} inline sheet"));
         controls = controls.child(button);
     }
+    let partial = Switch::new(s.demo.trails.partial_modal)
+        .label("Start modal halfway")
+        .enabled(s.enabled)
+        .view_with_state(cx, &s.trails.partial_modal, |s, checked| {
+            s.demo.trails.partial_modal = checked;
+        })
+        .map_err(demo_error)?;
+    controls = controls.child(
+        row()
+            .items_center()
+            .gap(8.0)
+            .child(partial)
+            .child(control_label(cx, "Start modal halfway")),
+    );
     let open = Button::filled("Open modal")
         .enabled(s.enabled)
         .view_with_interactions(cx, &s.trails.actions[3], |s| {
-            s.trails.picker = Some(Picker::new());
+            s.trails.picker = Some(Picker::new(s.demo.trails.partial_modal));
             s.demo.record("Choose a trail");
         })
         .map_err(demo_error)?
@@ -495,7 +519,11 @@ pub(super) fn modal(s: &State, cx: &mut Cx<State>) -> Result<Option<El>, String>
                 s.demo.record(trail.name);
             })
             .map_err(demo_error)?;
-        let radio = if selected { radio.autofocus() } else { radio };
+        let radio = if selected && !s.demo.trails.partial_modal {
+            radio.autofocus()
+        } else {
+            radio
+        };
         options = options.child(
             row()
                 .items_center()

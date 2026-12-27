@@ -27,7 +27,9 @@ Poll both `state.inline` and `state.inline_scope` in the app poll hook. Include 
 
 ## Modal sheet
 
-Use [`ModalBottomSheet`](/api/rune_expressive/components/bottom_sheet/struct.ModalBottomSheet.html) when the background must stay inactive. The modal shows automatically, draws a scrim and keeps focus inside the sheet. Mount it at the window root so the scrim covers the whole screen. The **Details** trigger in the [bottom app bar](/components/app-bars/#bottom-actions) has a stable key so focus can return to it.
+Use [`ModalBottomSheet`](/api/rune_expressive/components/bottom_sheet/struct.ModalBottomSheet.html) when the background must stay inactive. Mount it at the window root so the scrim covers the whole screen. The **Details** trigger in the [bottom app bar](/components/app-bars/#bottom-actions) has a stable key so focus can return to it.
+
+The modal opens automatically once the sheet has a nonzero height. While it waits for content, or if `confirm_value_change` rejects opening, the page stays interactive. You can call `show()` to retry a rejected opening.
 
 Give the modal its own `details_scope` and use the [two enabled values](#enabled-values) below for `state.details` so **Done** is visible on opening.
 
@@ -67,6 +69,8 @@ let details = SheetState::with_enabled_values(
 
 In the [playground](/playground/), choose **Open modal**. Both trail choices appear at once. Select **Mill creek** and press **Done** to return to the updated trail guide.
 
+Turn on **Start modal halfway** and open it again. Press Tab to move from the handle into the sheet. The sheet expands to reveal its controls. Press Escape once to collapse it and again to close it.
+
 ## Dismissal and polling
 
 Use `dismiss()` for a user action such as **Done**. Keep the modal mounted while it closes. In the [app poll hook](/get-started/#src-main-rs), consume the dismissal once, clear the sheet state and rebuild without the modal:
@@ -86,8 +90,12 @@ poll: Some(|state, _, tx| {
 }),
 ```
 
-`hide()` moves the sheet offscreen without sending a dismissal event. Use it for an inline sheet that stays mounted. Call `clear()` whenever you remove a sheet, including when navigating to another screen.
+`hide()` moves the sheet offscreen without sending a dismissal event. A mounted modal releases focus and its scrim when hiding completes. You can call `show()` to open it again. Keep any values you want to preserve in application state because Rune remounts the content on close. Call `clear()` whenever you remove a sheet, including when navigating to another screen.
 
 ## Dragging and back
 
-Activating the handle expands a partial sheet or dismisses an expanded one. Back and Escape first collapse an expanded sheet if partial expansion is available. An outside click dismisses the modal directly. A scrollable child can claim a vertical drag in Rune, so keep the handle and a keyboard-accessible close action reachable.
+Activating the handle expands a partial sheet or dismisses an expanded one. Back and Escape first collapse an expanded sheet if partial expansion is available. At its lowest enabled position, a persistent inline sheet leaves Back and Escape to the application. An outside click dismisses the modal directly.
+
+During a drag, `current_value()` reports the last settled position and `target_value()` reports the nearest anchor. `is_visible()` follows the last anchor accepted by `confirm_value_change`. Keep this callback quick and free of side effects because it can run during movement.
+
+A scrollable child can claim a vertical drag in Rune, so keep the handle and a keyboard-accessible close action reachable.
