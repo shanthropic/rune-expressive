@@ -355,6 +355,7 @@ impl<S: 'static> MenuItem<S> {
             .label(&self.slots.label)
             .focusable(self.enabled)
             .press_on_return()
+            .press_on_space_release()
             .disabled(!self.enabled)
             .motion(Spring::NONE)
             .mx(inset)

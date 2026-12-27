@@ -100,6 +100,7 @@ impl MenuTrigger {
             .key(self.anchor)
             .focus_on_press()
             .press_on_return()
+            .press_on_space_release()
             .has_popup(HasPopup::Menu)
             .expanded(self.controls.is_some());
         if let Some(key) = self.controls {
