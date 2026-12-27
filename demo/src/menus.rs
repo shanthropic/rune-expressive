@@ -4,19 +4,26 @@ use rune_expressive::{
     RippleError, SelectableDropdownMenuItem, ThemeValues, text_with_style,
 };
 
-use super::{State, glyphs, panel};
+use super::{State, glyphs, map, panel};
 
 const ANCHOR: &str = "route-options";
+const STYLE_ANCHOR: &str = "route-map-style";
 
 #[derive(Default)]
 pub(super) struct Route {
-    pub(super) expanded: bool,
+    expanded: bool,
+    styles_open: bool,
     reversed: bool,
     round_trip: bool,
     miles: bool,
 }
 
 impl Route {
+    pub(super) fn close(&mut self) {
+        self.expanded = false;
+        self.styles_open = false;
+    }
+
     fn title(&self) -> &'static str {
         if self.reversed {
             "Ridge to lake"
@@ -91,7 +98,7 @@ pub(super) fn view(
     ))
 }
 
-pub(super) fn popup(s: &State, cx: &mut Cx<State>) -> Result<Option<El>, RippleError> {
+fn popup(s: &State, cx: &mut Cx<State>) -> Result<Option<El>, RippleError> {
     let route = &s.demo.route;
     if !route.expanded && !s.route_popup.is_mounted() {
         return Ok(None);
@@ -100,7 +107,7 @@ pub(super) fn popup(s: &State, cx: &mut Cx<State>) -> Result<Option<El>, RippleE
         .item(
             DropdownMenuItem::new("Reverse route", |s: &mut State| {
                 s.demo.route.reversed = !s.demo.route.reversed;
-                s.demo.route.expanded = false;
+                s.demo.route.close();
                 s.demo.record(s.demo.route.title());
             })
             .leading_icon(&glyphs::REVERSE),
@@ -117,6 +124,11 @@ pub(super) fn popup(s: &State, cx: &mut Cx<State>) -> Result<Option<El>, RippleE
             .supporting_text("Include the walk back")
             .leading_icon(&glyphs::ROUTE)
             .checked_leading_icon(&glyphs::CHECK),
+        )
+        .item(
+            DropdownMenuItem::new("Map style", |s: &mut State| s.demo.route.styles_open = true)
+                .trailing_icon(&glyphs::PLAY)
+                .submenu(&s.style_popup, STYLE_ANCHOR, route.styles_open),
         )
         .item(
             DropdownMenuItem::new("Share route", |_: &mut State| {})
@@ -136,6 +148,33 @@ pub(super) fn popup(s: &State, cx: &mut Cx<State>) -> Result<Option<El>, RippleE
     }
     s.route_popup
         .view(cx, route.expanded, ANCHOR, vec![actions, units], |s| {
-            s.demo.route.expanded = false;
+            s.demo.route.close();
         })
+}
+
+pub(super) fn with_popups(s: &State, cx: &mut Cx<State>, root: El) -> Result<El, RippleError> {
+    let Some(parent) = popup(s, cx)? else {
+        s.style_popup.clear();
+        return Ok(root);
+    };
+    let root = root.child(parent);
+    let open = s.demo.route.styles_open;
+    if !open && !s.style_popup.is_mounted() {
+        return Ok(root);
+    }
+    let mut styles = DropdownMenuGroup::new().label("Map style").divider();
+    for (i, name, selected) in s.demo.map.styles() {
+        styles = styles.item(
+            SelectableDropdownMenuItem::new(format!("{name} map"), selected, move |s| {
+                map::select_style(s, i);
+            })
+            .selected_leading_icon(&glyphs::CHECK),
+        );
+    }
+    let child = s
+        .style_popup
+        .view(cx, open, STYLE_ANCHOR, vec![styles], |s| {
+            s.demo.route.styles_open = false;
+        })?;
+    Ok(root.children(child))
 }

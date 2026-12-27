@@ -10,13 +10,13 @@ use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el,
 use rune_expressive::{
     Button, ButtonColors, ButtonGroup, ButtonGroupItem, ButtonInteractions, ButtonSize,
     ButtonStyle, CircularWavyProgressIndicator, ColorScheme, ContainedLoadingIndicator,
-    DropdownMenuPopup, FloatingActionButtonMenu, FloatingActionButtonMenuItem, IconButton,
-    IconButtonStyle, IconButtonWidthOption, LargeExtendedFloatingActionButton,
-    LinearWavyProgressIndicator, LoadingIndicator, MaterialExpressiveTheme,
-    MediumExtendedFloatingActionButton, MediumFloatingActionButton, RippleError, ScrollViewport,
-    SmallExtendedFloatingActionButton, SplitButtonAction, SplitButtonLayout, SurfaceScope, Switch,
-    SwitchState, TextStyleScope, ThemeScope, ThemeValues, ToggleFloatingActionButton,
-    text_with_style,
+    DropdownMenuPopup, DropdownMenuPopupPositionProvider, FloatingActionButtonMenu,
+    FloatingActionButtonMenuItem, IconButton, IconButtonStyle, IconButtonWidthOption,
+    LargeExtendedFloatingActionButton, LinearWavyProgressIndicator, LoadingIndicator,
+    MaterialExpressiveTheme, MediumExtendedFloatingActionButton, MediumFloatingActionButton,
+    MenuAnchorPosition, RippleError, ScrollViewport, SmallExtendedFloatingActionButton,
+    SplitButtonAction, SplitButtonLayout, SurfaceScope, Switch, SwitchState, TextStyleScope,
+    ThemeScope, ThemeValues, ToggleFloatingActionButton, text_with_style,
 };
 
 const SIZES: [&str; 5] = ["XS", "S", "M", "L", "XL"];
@@ -117,6 +117,7 @@ struct State {
     map: map::Controls,
     route_options: ButtonInteractions,
     route_popup: DropdownMenuPopup,
+    style_popup: DropdownMenuPopup,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -163,6 +164,9 @@ impl State {
             map: Default::default(),
             route_options: ButtonInteractions::new(),
             route_popup: DropdownMenuPopup::new(),
+            style_popup: DropdownMenuPopup::new().focusable(false).position_provider(
+                DropdownMenuPopupPositionProvider::new(MenuAnchorPosition::End),
+            ),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -199,6 +203,7 @@ impl State {
         changed |= self.map.poll(tx).map_err(demo_error)?;
         changed |= self.route_options.poll_button(tx).map_err(demo_error)?;
         changed |= self.route_popup.poll(tx).map_err(demo_error)?;
+        changed |= self.style_popup.poll(tx).map_err(demo_error)?;
         for indicator in &self.loading {
             changed |= indicator.poll(tx).map_err(demo_error)?;
         }
@@ -219,9 +224,10 @@ impl State {
         self.progress_mode.clear();
         self.lists.clear();
         self.map.clear_switches();
-        self.demo.route.expanded = false;
+        self.demo.route.close();
         self.route_options.clear();
         self.route_popup.clear();
+        self.style_popup.clear();
     }
 
     fn clear_feedback(&self) {
@@ -878,9 +884,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .focusable(true)
             .keyboard_focus_only()
             .scroll_margin(8.0);
-        // The menu uses window coordinates and must escape the viewport's clip.
-        let popup = menus::popup(s, cx).expect("valid route menu geometry");
-        el().w_full().h_full().child(viewport).children(popup)
+        // Both menus use window coordinates and must escape the viewport's clip.
+        let root = el().w_full().h_full().child(viewport);
+        menus::with_popups(s, cx, root).expect("valid route menu geometry")
     })
 }
 
