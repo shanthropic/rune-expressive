@@ -164,10 +164,11 @@ impl Anchors {
 }
 
 impl SheetState {
-    pub(super) fn publish_movement(&self, frame: Frame) {
+    pub(super) fn publish_movement(&self, mut frame: Frame) {
         // Publish only validated samples, and let the callback see the new
         // offset with the previous accepted anchor, as in dragTo.
-        let previous = self.0.frame.replace(frame);
+        let previous = self.0.frame.get();
+        self.store(frame);
         if !frame.anchors.measured() || matches!(frame.activity, Activity::Idle) {
             return;
         }
@@ -185,17 +186,9 @@ impl SheetState {
         else {
             return;
         };
-        if !self.confirms(next) {
-            return;
-        }
-        // Preserve any changes made through a clone during confirmation.
-        let mut latest = self.0.frame.get();
-        if latest.anchors == frame.anchors
-            && latest.offset == frame.offset
-            && latest.accepted == frame.accepted
-        {
-            latest.accepted = next;
-            self.0.frame.set(latest);
+        if self.confirms(next) == Some(true) {
+            frame.accepted = next;
+            self.store(frame);
         }
     }
 
@@ -230,6 +223,10 @@ impl SheetState {
     /// Offer release velocity (logical points/s) before the child flings.
     /// A sheet below its expanded anchor takes the entire upward component.
     pub fn on_pre_fling(&self, available_y: f32, tx: &mut Tx) -> f32 {
+        if !tx.window_visible() {
+            self.cancel_nested_scroll(tx);
+            return 0.0;
+        }
         let frame = self.0.frame.get();
         if available_y.is_finite()
             && available_y < 0.0
@@ -247,6 +244,10 @@ impl SheetState {
     /// drag between anchors still needs to settle. Rune runs the animation in
     /// subsequent polls, so residual velocity cannot be returned synchronously.
     pub fn on_post_fling(&self, available_y: f32, tx: &mut Tx) {
+        if !tx.window_visible() {
+            self.cancel_nested_scroll(tx);
+            return;
+        }
         let mut frame = self.0.frame.get();
         if !frame.accepts_nested_input() || !available_y.is_finite() {
             return;
@@ -259,7 +260,7 @@ impl SheetState {
             if frame.offset == frame.anchors.at(frame.settled) {
                 frame.activity = Activity::Idle;
                 frame.accepted = frame.settled;
-                self.0.frame.set(frame);
+                self.store(frame);
                 return;
             }
         }
@@ -272,8 +273,10 @@ impl SheetState {
         let mut frame = self.0.frame.get();
         if matches!(frame.activity, Activity::NestedScroll) {
             frame.cancel_drag();
-            self.0.frame.set(frame);
-            tx.request_poll();
+            self.store(frame);
+            if tx.window_visible() {
+                tx.request_poll();
+            }
         }
     }
 
@@ -303,11 +306,31 @@ impl SheetState {
             || !tx.window_visible()
             || ![drag.dx, drag.dy, velocity].into_iter().all(f32::is_finite)
         {
-            frame.cancel_drag();
+            // A pending press can be taken by a child scroll view. Only the
+            // owner of a direct drag can cancel it; leave nested input alone.
+            if drag.data > 0.0 && matches!(frame.activity, Activity::Dragging { .. }) {
+                frame.cancel_drag();
+                self.store(frame);
+                if tx.window_visible() {
+                    tx.request_poll();
+                }
+            }
             drag.data = -1.0;
+            return;
         } else if drag.phase == Phase::Down {
             drag.data = 0.0;
-            return;
+            if frame.animation_target().is_none()
+                || frame.settled == Hidden
+                || !frame.anchors.measured()
+            {
+                return;
+            }
+            // Catch the position the user pressed, including a stationary
+            // hold. Rune sends Down for a descendant only after axis handoff.
+            drag.data = 1.0;
+            frame.activity = Activity::Dragging { last_y: drag.dy };
+            frame.position = ScalarMotion::Rest(frame.offset * frame.anchors.scale);
+            frame.dirty = true;
         } else {
             if drag.data < 0.0 || frame.settled == Hidden || !frame.anchors.measured() {
                 return;
@@ -361,7 +384,7 @@ impl Frame {
         self.offset - before
     }
 
-    pub(super) fn cancel_drag(&mut self) {
+    pub(super) fn cancel_drag(&mut self) -> bool {
         if matches!(
             self.activity,
             Activity::Dragging { .. } | Activity::NestedScroll
@@ -371,6 +394,8 @@ impl Frame {
                 action: Action::Fling(0.0),
             };
             self.dirty = true;
+            return true;
         }
+        false
     }
 }

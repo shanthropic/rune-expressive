@@ -69,6 +69,7 @@ struct Inner {
     enabled: BTreeSet<SheetValue>,
     confirm: RefCell<Rc<dyn Fn(SheetValue) -> bool>>,
     frame: Cell<Frame>,
+    revision: Cell<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +96,8 @@ struct Frame {
     settled: SheetValue,
     accepted: SheetValue,
     activity: Activity,
+    // A close can interrupt entrance before there is a visible resting value.
+    interrupted_show: Option<SheetValue>,
     modal: bool,
     auto_show: bool,
     reduced: bool,
@@ -138,6 +141,7 @@ impl SheetState {
             enabled,
             confirm: RefCell::new(Rc::new(|_| true)),
             frame: Cell::new(Frame::new(initial)),
+            revision: Cell::new(0),
         })))
     }
 
@@ -146,8 +150,10 @@ impl SheetState {
     }
 
     /// Install a veto for programmatic and user transitions, shared by all
-    /// clones. Crossing an anchor during motion can also invoke this callback.
-    /// A rejected release settles back to its last resting value.
+    /// clones. The callback can run at request, anchor crossings and completion,
+    /// including when motion is reduced. A veto at completion restores the
+    /// last resting value or resumes an interrupted entrance, without sending
+    /// a dismissal.
     #[must_use]
     pub fn confirm_value_change(self, confirm: impl Fn(SheetValue) -> bool + 'static) -> Self {
         self.0.confirm.replace(Rc::new(confirm));
@@ -159,7 +165,7 @@ impl SheetState {
         self.0.frame.get().settled
     }
 
-    /// Pending destination, or the nearest anchor while dragging.
+    /// Programmatic destination, or the nearest anchor during a drag or fling.
     pub fn target_value(&self) -> SheetValue {
         self.0.frame.get().target()
     }
@@ -177,9 +183,10 @@ impl SheetState {
         self.has_expanded_state() && self.0.enabled.contains(&PartiallyExpanded)
     }
 
-    /// Includes a queued transition waiting for its first poll.
+    /// A targeted animation, including one waiting for its first poll. Keep
+    /// polling during drags and flings too: these have no explicit drag target.
     pub fn is_animation_running(&self) -> bool {
-        matches!(self.0.frame.get().activity, Activity::Moving { .. })
+        self.0.frame.get().animation_target().is_some()
     }
 
     /// Top of the sheet relative to its parent in logical points. Zero before
@@ -252,54 +259,137 @@ impl SheetState {
         }
     }
 
-    fn confirms(&self, to: SheetValue) -> bool {
-        // The callback can read the state or replace itself through a clone.
+    fn store(&self, frame: Frame) {
+        self.0.revision.set(self.0.revision.get().wrapping_add(1));
+        self.0.frame.set(frame);
+    }
+
+    // A callback may read the state, replace the policy, or even clear or
+    // retarget the sheet through a clone. Never publish over a newer operation.
+    fn confirms(&self, to: SheetValue) -> Option<bool> {
+        let revision = self.0.revision.get();
         let confirm = self.0.confirm.borrow().clone();
-        confirm(to)
+        let accepted = confirm(to);
+        (self.0.revision.get() == revision).then_some(accepted)
     }
 
     fn request(&self, to: SheetValue, action: Action) {
         if !self.0.enabled.contains(&to) {
             return;
         }
-        let accepted = self.confirms(to);
+        let Some(accepted) = self.confirms(to) else {
+            return;
+        };
         let mut frame = self.0.frame.get();
-        // A pre-layout entrance attempt (even a veto) or an accepted close
-        // takes precedence over the modal's one automatic entrance.
-        if accepted || to != Hidden {
-            frame.auto_show = false;
-        }
         if accepted {
-            frame.activity = Activity::Moving { to, action };
-            if to == Hidden && !frame.anchors.measured() {
-                frame.finish();
+            // A second close of a sheet already hidden cannot dismiss it
+            // again. A first pre-layout close can still cancel auto-show.
+            if to == Hidden
+                && frame.settled == Hidden
+                && matches!(frame.activity, Activity::Idle)
+                && (!frame.auto_show || frame.anchors.measured())
+            {
+                return;
             }
+            // Reopening supersedes any unconsumed dismissal from the old presentation.
+            frame.dismissed = false;
+            if to != Hidden {
+                frame.interrupted_show = None;
+            } else if frame.settled == Hidden && frame.target() != Hidden {
+                frame.interrupted_show = Some(frame.target());
+            }
+            frame.activity = Activity::Moving { to, action };
         } else if matches!(action, Action::Fling(_)) {
             frame.activity = Activity::Moving {
                 to: frame.settled,
                 action,
             };
         } else {
-            self.0.frame.set(frame);
+            // A pre-layout entrance attempt (even a veto) takes precedence
+            // over the modal's one automatic entrance.
+            if to != Hidden && frame.auto_show {
+                frame.auto_show = false;
+                self.store(frame);
+            }
             return;
         }
+        if matches!(action, Action::Fling(_)) {
+            // A nested release can interrupt an animation without a prior
+            // scroll delta. Start with the release velocity in that case too.
+            frame.position = ScalarMotion::Rest(frame.offset * frame.anchors.scale);
+        }
+        frame.auto_show = false;
         frame.dirty = true;
-        self.0.frame.set(frame);
+        if to == Hidden && !frame.anchors.measured() && !self.try_finish(&mut frame) {
+            return;
+        }
+        self.store(frame);
+    }
+
+    // All completion paths, including loss of measurement, use the current
+    // policy. A previously accepted crossing is not permission to settle.
+    // False means the callback replaced this operation; discard its sample.
+    fn try_finish(&self, frame: &mut Frame) -> bool {
+        let Activity::Moving { to, action } = frame.activity else {
+            return true;
+        };
+        // Let the callback observe the validated final offset and, for an
+        // untargeted fling, its nearest anchor. Settlement is still pending.
+        frame.offset = frame.anchors.at(to);
+        frame.position = ScalarMotion::Rest(frame.offset * frame.anchors.scale);
+        self.store(*frame);
+        let Some(accepted) = self.confirms(to) else {
+            return false;
+        };
+        let interrupted = frame.interrupted_show.take();
+        frame.dirty = true;
+        if accepted {
+            frame.dismissed = to == Hidden && matches!(action, Action::Dismiss | Action::Fling(_));
+            frame.settled = to;
+        } else if let Some(entrance) = interrupted {
+            // Hidden was the last resting value. Resume the entrance instead,
+            // subject to its own final confirmation. Taking interrupted_show
+            // above limits a reduced-motion retry to this one entrance.
+            frame.activity = Activity::Moving {
+                to: entrance,
+                action: Action::Show,
+            };
+            if frame.reduced && frame.anchors.measured() {
+                frame.snap_scrim();
+                return self.try_finish(frame);
+            }
+            return true;
+        }
+        frame.activity = Activity::Idle;
+        frame.accepted = frame.settled;
+        if !accepted {
+            frame.offset = frame.anchors.at(frame.settled);
+            frame.position = ScalarMotion::Rest(frame.offset * frame.anchors.scale);
+        }
+        // The view removes the scrim on close. A fast fling can finish on
+        // the same sample that would otherwise start an invisible fade.
+        if !accepted || frame.settled == Hidden {
+            frame.snap_scrim();
+        }
+        true
     }
 
     /// Consume a completed user dismissal exactly once. Interrupted and vetoed
     /// transitions do not produce an event.
     pub fn take_dismissed(&self) -> bool {
         let mut frame = self.0.frame.get();
-        let dismissed = std::mem::take(&mut frame.dismissed);
-        self.0.frame.set(frame);
-        dismissed
+        if !frame.dismissed {
+            return false;
+        }
+        frame.dismissed = false;
+        self.store(frame);
+        true
     }
 
     /// On removal, cancel motion and input, discard measurements and rearm
     /// modal entrance. Preserve the last settled value for restoration.
     pub fn clear(&self) {
-        self.0.frame.set(Frame::new(self.current_value()));
+        self.store(Frame::new(self.current_value()));
     }
 
     pub(super) fn sync<S: 'static>(
@@ -331,11 +421,14 @@ impl SheetState {
             self.show();
         }
         let mut frame = self.0.frame.get();
-        if frame.reduced && frame.anchors.measured() {
-            frame.finish();
-            frame.alpha = frame.scrim_target();
-            frame.scrim = ScalarMotion::Rest(frame.alpha);
-            self.0.frame.set(frame);
+        let snap = if frame.anchors.measured() {
+            frame.reduced
+        } else {
+            matches!(frame.activity, Activity::Moving { to: Hidden, .. })
+        };
+        if snap && self.try_finish(&mut frame) {
+            frame.snap_scrim();
+            self.store(frame);
         }
     }
 
@@ -350,13 +443,6 @@ impl SheetState {
     /// rebuild. An invalid sample leaves both previous trajectories intact.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, MotionError> {
         let mut frame = self.0.frame.get();
-        if !frame.anchors.measured() {
-            let changed =
-                frame.dirty && (frame.dismissed || matches!(frame.activity, Activity::Idle));
-            frame.dirty = false;
-            self.0.frame.set(frame);
-            return Ok(changed);
-        }
         if !frame.dirty
             && matches!(frame.activity, Activity::Idle)
             && matches!(frame.scrim, ScalarMotion::Rest(_))
@@ -364,19 +450,41 @@ impl SheetState {
             return Ok(false);
         }
         if !tx.window_visible() {
-            frame.cancel_drag();
-            self.0.frame.set(frame);
+            if frame.cancel_drag() {
+                self.store(frame);
+            }
             return Ok(false);
+        }
+        if !frame.anchors.measured() {
+            // A queued opening needs one build to mount measurable content.
+            // Wait for sync to restart motion once geometry is available.
+            let changed = std::mem::take(&mut frame.dirty);
+            if changed {
+                self.store(frame);
+            }
+            return Ok(changed);
         }
         let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| MotionError::InvalidTime)?;
         let before = (frame.offset, frame.alpha, frame.settled);
-        frame.advance(now)?;
+        let finished = frame.advance_position(now)?;
+        frame.advance_scrim(now)?;
+        if finished && !self.try_finish(&mut frame) {
+            // A replacement request made during confirmation still needs a poll.
+            if self.needs_poll_after_build() {
+                tx.request_poll();
+            }
+            return Ok(true);
+        }
         let changed = frame.dirty || before != (frame.offset, frame.alpha, frame.settled);
         frame.dirty = false;
-        if frame.position.running(now) || frame.scrim.running(now) {
+        self.publish_movement(frame);
+        let latest = self.0.frame.get();
+        if latest.dirty
+            || matches!(latest.activity, Activity::Moving { .. })
+            || latest.scrim.running(now)
+        {
             tx.wake_after(Duration::ZERO);
         }
-        self.publish_movement(frame);
         Ok(changed)
     }
 }
@@ -388,6 +496,7 @@ impl Frame {
             settled,
             accepted: settled,
             activity: Activity::Idle,
+            interrupted_show: None,
             modal: false,
             auto_show: true,
             reduced: false,
@@ -401,16 +510,35 @@ impl Frame {
         }
     }
 
-    fn target(&self) -> SheetValue {
+    // Foundation's untargeted anchoredDrag used for flinging has a private
+    // snap destination. Only animateTo sets dragTarget and can be caught on Down.
+    fn animation_target(&self) -> Option<SheetValue> {
         match self.activity {
-            Activity::Idle => self.settled,
-            Activity::Dragging { .. } | Activity::NestedScroll => self.anchors.closest(self.offset),
-            Activity::Moving { to, .. } => to,
+            Activity::Moving {
+                to,
+                action: Action::Show | Action::Hide | Action::Dismiss,
+            } => Some(to),
+            _ => None,
+        }
+    }
+
+    fn target(&self) -> SheetValue {
+        if let Some(target) = self.animation_target() {
+            target
+        } else if matches!(self.activity, Activity::Idle) || !self.anchors.measured() {
+            self.settled
+        } else {
+            self.anchors.closest(self.offset)
         }
     }
 
     fn scrim_target(&self) -> f32 {
         f32::from(self.modal && self.target() != Hidden)
+    }
+
+    fn snap_scrim(&mut self) {
+        self.alpha = self.scrim_target();
+        self.scrim = ScalarMotion::Rest(self.alpha);
     }
 
     fn resize(&mut self, anchors: Anchors) {
@@ -421,7 +549,6 @@ impl Frame {
             // A lost measurement ends input. Opening can resume from the
             // settled anchor on remeasurement; closing needs no geometry.
             match self.activity {
-                Activity::Moving { to: Hidden, .. } if !anchors.measured() => self.finish(),
                 Activity::Moving { .. } if anchors.measured() => self.dirty = true,
                 Activity::Dragging { .. } | Activity::NestedScroll => {
                     self.activity = Activity::Idle
@@ -440,19 +567,7 @@ impl Frame {
         self.position = ScalarMotion::Rest(self.offset * anchors.scale);
     }
 
-    fn finish(&mut self) {
-        if let Activity::Moving { to, action } = self.activity {
-            self.dismissed |= to == Hidden && matches!(action, Action::Dismiss | Action::Fling(_));
-            self.settled = to;
-            self.accepted = to;
-            self.activity = Activity::Idle;
-            self.offset = self.anchors.at(to);
-            self.position = ScalarMotion::Rest(self.offset * self.anchors.scale);
-            self.dirty = true;
-        }
-    }
-
-    fn advance(&mut self, now: Duration) -> Result<(), MotionError> {
+    fn advance_position(&mut self, now: Duration) -> Result<bool, MotionError> {
         if let Activity::Moving { to, action } = self.activity {
             let scale = self.anchors.scale;
             let end = self.anchors.at(to);
@@ -486,15 +601,21 @@ impl Frame {
             let fling = matches!(action, Action::Fling(_));
             let crossed = offset == end || (self.offset < end) != (offset < end);
             if !self.position.running(now) || (fling && crossed) {
-                self.finish();
-            } else {
-                self.offset = if fling {
-                    self.anchors.clamp(offset)
-                } else {
-                    offset
-                };
+                // Stage the endpoint so a fling that skipped its midpoint
+                // samples the correct scrim before confirming completion.
+                self.offset = end;
+                return Ok(true);
             }
+            self.offset = if fling {
+                self.anchors.clamp(offset)
+            } else {
+                offset
+            };
         }
+        Ok(false)
+    }
+
+    fn advance_scrim(&mut self, now: Duration) -> Result<(), MotionError> {
         let target = self.scrim_target();
         if self.scrim.target() != target {
             self.scrim =
