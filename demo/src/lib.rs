@@ -4,6 +4,7 @@
 mod glyphs;
 mod lists;
 mod map;
+mod trails;
 
 use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el, icon, row, text};
 use rune_expressive::{
@@ -66,6 +67,7 @@ struct Examples {
     wavy: FeedbackPreview,
     plan: lists::Plan,
     map: map::Settings,
+    trails: trails::Selection,
     count: u32,
     last: String,
 }
@@ -114,6 +116,7 @@ struct State {
     progress_mode: SwitchState,
     lists: lists::Lists,
     map: map::Controls,
+    trails: trails::Controls,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -159,13 +162,14 @@ impl State {
             progress_mode: Default::default(),
             lists: lists::Lists::new(),
             map: Default::default(),
+            trails: trails::Controls::new(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
         }
     }
 
-    fn poll(&self, tx: &mut Tx) -> Result<bool, String> {
+    fn poll(&mut self, tx: &mut Tx) -> Result<bool, String> {
         let mut changed = false;
         for actions in [
             &self.buttons[..],
@@ -193,6 +197,7 @@ impl State {
         changed |= self.menu.poll(tx).map_err(demo_error)?;
         changed |= self.lists.poll(&self.demo.plan, tx).map_err(demo_error)?;
         changed |= self.map.poll(tx).map_err(demo_error)?;
+        changed |= self.trails.poll(tx)?;
         for indicator in &self.loading {
             changed |= indicator.poll(tx).map_err(demo_error)?;
         }
@@ -213,6 +218,7 @@ impl State {
         self.progress_mode.clear();
         self.lists.clear();
         self.map.clear_switches();
+        self.trails.clear();
     }
 
     fn clear_feedback(&self) {
@@ -812,6 +818,7 @@ fn status_controls(s: &State, cx: &Cx<State>) -> Result<[El; 2], RippleError> {
         state.size = 1;
         state.enable_examples.clear();
         state.cancel_selection_input();
+        state.trails.reset();
         state.clear_feedback();
     })?;
     let toggle = row()
@@ -859,7 +866,9 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(loading_indicators(s, cx, scheme, width)?)
         .child(wavy_progress(s, cx, scheme, width)?)
         .child(lists::view(s, cx, scheme, width).map_err(demo_error)?)
-        .child(map::view(s, cx, scheme, width, half).map_err(demo_error)?))
+        .child(map::view(s, cx, scheme, width, half).map_err(demo_error)?)
+        .child(trails::app_bars(s, cx, scheme, width)?)
+        .child(trails::sheets(s, cx, scheme, width)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -879,12 +888,17 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .focusable(true)
             .keyboard_focus_only()
             .scroll_margin(8.0);
-        col()
+        let mut root = col()
             .w_full()
             .h_full()
             .fill(scheme.background)
             .child(viewport)
-            .child(status(s, cx, scheme))
+            .child(status(s, cx, scheme));
+        // The modal belongs to the window, outside the gallery's scroll and stretch layers.
+        if let Some(sheet) = trails::modal(s, cx).expect("valid modal sheet") {
+            root = root.child(sheet);
+        }
+        root
     })
 }
 
