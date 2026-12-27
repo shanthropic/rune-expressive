@@ -233,6 +233,9 @@ impl State {
     }
 
     fn cancel_selection_input(&mut self) {
+        self.demo.menu_open = false;
+        self.menu.clear();
+        self.toggle.clear();
         self.loading_mode.clear();
         self.progress_mode.clear();
         self.lists.clear();
@@ -242,7 +245,7 @@ impl State {
         self.route_popup.clear();
         self.style_popup.clear();
         self.navigation.clear();
-        self.trails.clear();
+        self.trails.clear(&self.demo.trails);
     }
 
     fn clear_feedback(&self) {
@@ -852,9 +855,6 @@ fn status_controls(s: &State, cx: &Cx<State>) -> Result<[El; 2], RippleError> {
         .view_with_state(cx, &s.enable_examples, |state, enabled| {
             state.enabled = enabled;
             if !enabled {
-                state.demo.menu_open = false;
-                state.menu.clear();
-                state.toggle.clear();
                 state.cancel_selection_input();
             }
         })?;
@@ -865,7 +865,7 @@ fn status_controls(s: &State, cx: &Cx<State>) -> Result<[El; 2], RippleError> {
         state.enable_examples.clear();
         state.cancel_selection_input();
         state.navigation.reset();
-        state.trails.reset();
+        state.trails.reset_inline_sheet();
         state.clear_feedback();
     })?;
     let toggle = row()

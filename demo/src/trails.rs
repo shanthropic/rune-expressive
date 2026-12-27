@@ -83,6 +83,7 @@ pub(super) struct Controls {
     top: TopAppBarState,
     top_scope: TopAppBarScope,
     guide: ScrollViewport,
+    guide_id: u64,
     collapse: ButtonInteractions,
     save: ButtonInteractions,
     actions: [ButtonInteractions; 4],
@@ -99,6 +100,7 @@ impl Controls {
             top: TopAppBarState::exit_until_collapsed(),
             top_scope: TopAppBarScope::new(),
             guide: ScrollViewport::new(),
+            guide_id: 0,
             collapse: ButtonInteractions::new(),
             save: ButtonInteractions::new(),
             actions: Default::default(),
@@ -148,11 +150,24 @@ impl Controls {
         }
     }
 
-    pub(super) fn clear(&mut self) {
-        self.remove_picker();
+    fn reset_guide(&mut self, variant: usize) {
         self.top.clear();
+        self.top = if variant == 0 {
+            TopAppBarState::pinned()
+        } else {
+            TopAppBarState::exit_until_collapsed()
+        };
+        // Rune retains the offset by element path. Reset that path and the
+        // stretch feedback together, even when the variant stays the same.
+        self.guide_id = self.guide_id.wrapping_add(1);
+        self.guide = ScrollViewport::new();
         self.collapse.clear();
         self.save.clear();
+    }
+
+    pub(super) fn clear(&mut self, selection: &Selection) {
+        self.remove_picker();
+        self.reset_guide(selection.variant);
         self.inline.clear();
         self.inline_scope.clear();
         self.partial_modal.clear();
@@ -164,8 +179,7 @@ impl Controls {
         }
     }
 
-    pub(super) fn reset(&mut self) {
-        self.top = TopAppBarState::exit_until_collapsed();
+    pub(super) fn reset_inline_sheet(&mut self) {
         self.inline = SheetState::new(SheetValue::PartiallyExpanded);
     }
 }
@@ -223,7 +237,7 @@ fn guide(s: &State, cx: &Cx<State>, trail: &Trail) -> El {
         .trails
         .guide
         .view(cx, content)
-        .key(format!("guide-{}", s.demo.trails.variant))
+        .key(format!("trail-guide-{}", s.trails.guide_id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -257,14 +271,7 @@ pub(super) fn app_bars(
             .enabled(s.enabled)
             .view_with_state(cx, &s.trails.variants[i], move |s| {
                 if s.demo.trails.variant != i {
-                    s.trails.top.clear();
-                    s.trails.top = if i == 0 {
-                        TopAppBarState::pinned()
-                    } else {
-                        TopAppBarState::exit_until_collapsed()
-                    };
-                    s.trails.collapse.clear();
-                    s.trails.save.clear();
+                    s.trails.reset_guide(i);
                     s.demo.trails.variant = i;
                     s.demo.record(format!("{name} app bar"));
                 }
