@@ -95,6 +95,7 @@ impl IconButtonDefaults {
     }
 
     /// Standard and outlined actions inherit the nearest surface's content color.
+    /// Group toggles use the scheme's vibrant colors instead.
     pub fn colors(
         style: IconButtonStyle,
         scheme: &ColorScheme,
@@ -270,16 +271,25 @@ impl IconButton {
         } else {
             // IconButtonDefaults uses the same disabled pair in both states.
             match (self.style, self.group_checked) {
-                (IconButtonStyle::Standard, Some(true)) if self.enabled => {
-                    (Color::TRANSPARENT, scheme.primary)
+                (IconButtonStyle::Standard | IconButtonStyle::Outlined, Some(_))
+                    if !self.enabled =>
+                {
+                    (
+                        Color::TRANSPARENT,
+                        material_copy_alpha(scheme.on_surface, 0.38),
+                    )
                 }
+                (IconButtonStyle::Standard | IconButtonStyle::Outlined, Some(false)) => {
+                    (Color::TRANSPARENT, scheme.on_surface_variant)
+                }
+                (IconButtonStyle::Standard, Some(true)) => (Color::TRANSPARENT, scheme.primary),
                 (IconButtonStyle::Filled, Some(false)) if self.enabled => {
                     (scheme.surface_container, scheme.on_surface_variant)
                 }
                 (IconButtonStyle::FilledTonal, Some(true)) if self.enabled => {
                     (scheme.secondary, scheme.on_secondary)
                 }
-                (IconButtonStyle::Outlined, Some(true)) if self.enabled => {
+                (IconButtonStyle::Outlined, Some(true)) => {
                     (scheme.inverse_surface, scheme.inverse_on_surface)
                 }
                 _ => {
@@ -289,7 +299,14 @@ impl IconButton {
         };
         let border = if self.style == IconButtonStyle::Outlined {
             self.border.unwrap_or_else(|| {
-                (!checked).then(|| IconButtonDefaults::outlined_border(self.enabled, inherited))
+                (!checked).then(|| {
+                    let outline = if self.group_checked.is_some() {
+                        scheme.outline_variant
+                    } else {
+                        inherited
+                    };
+                    IconButtonDefaults::outlined_border(self.enabled, outline)
+                })
             })
         } else {
             None
