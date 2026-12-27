@@ -57,7 +57,8 @@ use std::time::Duration;
 
 use rune::text::RichLayoutOptions;
 use rune::{
-    Align, Anim, Cx, El, HasPopup, LineHeightMode, Live, PointerButton, Side, Transition, Tx, col,
+    Align, Anim, Cx, El, HasPopup, LineHeightMode, Live, PointerButton, Side, Transition, Tx,
+    TxHandler, col,
 };
 
 use super::button::{ButtonInteractions, button_direction};
@@ -164,7 +165,8 @@ impl DropdownMenuPopup {
     /// By default Rune traps focus and blocks background input. Set this to
     /// `false` to keep the parent interactive, for example in a cascading menu.
     /// In that mode outside presses also reach the elements underneath, and
-    /// Escape and platform back remain with the enclosing focus scope.
+    /// Escape and platform back remain with the enclosing focus scope. The
+    /// popup still shields its entire surface, including headings and gaps.
     pub fn focusable(mut self, focusable: bool) -> Self {
         self.focusable = focusable;
         self
@@ -317,7 +319,7 @@ impl DropdownMenuPopup {
             .anchored_shift(false)
             .frame_motion(Anim::INSTANT)
             .transition(Transition::none());
-        let popup = col()
+        let mut popup = col()
             .key(&self.key)
             .w(width)
             .h_fit()
@@ -330,6 +332,13 @@ impl DropdownMenuPopup {
             .focus_group()
             .preserve_focus_on_press(true)
             .no_focus_follows();
+        if !self.focusable {
+            // Rune needs a primary handler as well as `hit` on a menu. Keep
+            // the space between rows passive, including while the body exits.
+            popup = popup
+                .hit()
+                .on_hover_handler(TxHandler::any(|tx| tx.live_only()));
+        }
         let popup = if expanded {
             self.bind_dismissal(popup.child(body), anchor_key, on_dismiss)
         } else {
@@ -338,7 +347,7 @@ impl DropdownMenuPopup {
             if self.focusable {
                 closing.focus_return(anchor_key).modal_trap()
             } else {
-                closing.inert().a11y_hidden()
+                closing.a11y_hidden()
             }
         };
         Ok(Some(bounds.child(popup)))
