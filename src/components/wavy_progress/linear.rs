@@ -14,7 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{Color, Cx, El, LiveRev, Spring, Tx, el};
+use rune::{Color, Cx, El, LiveRev, Tx, el};
 
 use super::{ProgressIndicatorError, WavyProgressStroke, default_wavy_amplitude};
 use crate::components::button::button_direction;
@@ -127,8 +127,12 @@ struct Clocks {
 }
 
 impl Clocks {
-    fn elapsed(previous: Option<f64>, now: f64) -> f64 {
-        previous.map_or(0.0, |previous| (now - previous).max(0.0))
+    fn elapsed(previous: Option<f64>, now: f64) -> Result<f64, ProgressIndicatorError> {
+        let elapsed = now - previous.unwrap_or(now);
+        if elapsed < 0.0 {
+            return Err(ProgressIndicatorError::InvalidTime);
+        }
+        Ok(elapsed)
     }
 }
 
@@ -324,32 +328,31 @@ impl LinearWavyProgressIndicator {
 
         let state = self.state.clone();
         let rtl = button_direction(cx) == LayoutDirection::Rtl;
-        let mut visual = el()
-            .size(config.size[0], config.size[1])
-            .motion(Spring::NONE)
-            .clip_rounded(0.0)
-            .role("progressbar")
-            .range_value(f64::from(progress), 0.0, 1.0)
-            .shape_with_live(&self.state.rev, move |size, _scale, shape| {
-                let Some(animation) = state.animation.get() else {
-                    let mut shape = shape;
-                    shape.clear();
-                    return shape;
-                };
-                state
-                    .drawing
-                    .borrow_mut()
-                    .draw(size, config, animation, rtl, shape)
-            });
-        if animation.running(config, reduced) {
-            visual = visual.child(crate::motion::poll_after_build());
-        }
-        Ok(visual)
+        let visual = el().shape_with_live(&self.state.rev, move |size, _scale, shape| {
+            let Some(animation) = state.animation.get() else {
+                return shape;
+            };
+            state
+                .drawing
+                .borrow_mut()
+                .draw(size, config, animation, rtl, shape)
+        });
+        Ok(super::progress_bar(
+            config.size,
+            progress,
+            visual,
+            animation.running(config, reduced),
+        )
+        .clip_rounded(0.0))
     }
 
     /// Advances the scaled animation clock and invalidates only live painting.
     /// Always returns false: no layout or view rebuild is needed.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, ProgressIndicatorError> {
+        if !tx.window_visible() {
+            self.state.clocks.set(Clocks::default());
+            return Ok(false);
+        }
         let now = tx.t();
         Duration::try_from_secs_f64(now).map_err(|_| ProgressIndicatorError::InvalidTime)?;
         let Some(mut animation) = self.state.animation.get() else {
@@ -360,9 +363,9 @@ impl LinearWavyProgressIndicator {
         let config = self.state.config.get();
         let reduced = self.state.reduced.get();
         animation.advance(
-            Clocks::elapsed(clocks.mode, now),
-            Clocks::elapsed(clocks.amplitude, now),
-            Clocks::elapsed(clocks.phase, now),
+            Clocks::elapsed(clocks.mode, now)?,
+            Clocks::elapsed(clocks.amplitude, now)?,
+            Clocks::elapsed(clocks.phase, now)?,
             config,
             reduced,
         );

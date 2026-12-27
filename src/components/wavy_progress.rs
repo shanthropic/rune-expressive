@@ -24,12 +24,33 @@
 use std::fmt;
 
 use rune::shape::LineCap;
+use rune::{El, Spring, el};
 
 mod circular;
 mod linear;
 
 pub use circular::CircularWavyProgressIndicator;
 pub use linear::LinearWavyProgressIndicator;
+
+fn progress_bar(size: [f32; 2], progress: f32, visual: El, running: bool) -> El {
+    // Rune can patch live shapes in place only when they remain leaves. Keep
+    // the wake observer beside the drawing, with range semantics on the owner.
+    let visual = visual
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .motion(Spring::NONE)
+        .inert()
+        .a11y_hidden();
+    let mut root = el()
+        .size(size[0], size[1])
+        .motion(Spring::NONE)
+        .role("progressbar")
+        .range_value(f64::from(progress), 0.0, 1.0)
+        .child(visual);
+    if running {
+        root = root.child(crate::motion::poll_after_build());
+    }
+    root
+}
 
 /// Width and cap of an active or track stroke, in logical dp.
 /// Widths must be finite and strictly positive; hairlines are unsupported.
@@ -62,7 +83,7 @@ impl fmt::Display for ProgressIndicatorError {
             Self::InvalidGeometry => {
                 "indicator geometry must be finite and within supported bounds"
             }
-            Self::InvalidTime => "indicator animation time must be finite and non-negative",
+            Self::InvalidTime => "invalid or backwards indicator animation time",
             Self::UnrepresentableSample => "indicator animation sample cannot be represented",
         })
     }
