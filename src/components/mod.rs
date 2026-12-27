@@ -1,5 +1,6 @@
 //! Shared Material Expressive components built on Rune primitives.
 
+pub mod app_bar;
 pub mod button;
 pub mod button_group;
 pub mod divider;

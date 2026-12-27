@@ -11,7 +11,8 @@
 //! contracts; see [`shape`] before applying a custom outline to a container.
 //! [`components`] provides themed text, surfaces, buttons, icon buttons,
 //! split buttons, button groups, floating action buttons, segmented lists, radio
-//! buttons, switches, dividers, loading indicators and wavy progress indicators.
+//! buttons, switches, dividers, app bars, loading indicators and wavy progress
+//! indicators.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
@@ -164,6 +165,17 @@
 //!
 //! Use [`HorizontalDivider`] in a column or [`VerticalDivider`] in a row.
 //! Give the parent a bounded width or height along the line.
+//!
+//! # App bars
+//!
+//! [`TopAppBar`] places the title and subtitle between navigation and actions.
+//! Use [`MediumFlexibleTopAppBar`] or [`LargeFlexibleTopAppBar`] for an expanded
+//! title, and [`TwoRowsTopAppBar`] to vary the content between rows. Place
+//! [`FlexibleBottomAppBar`] after the growing content in a column. Retain a
+//! [`TopAppBarScope`] per top bar and a [`SurfaceScope`] per bottom bar. Poll
+//! the single-row scope for color changes. For scroll behavior, retain and
+//! poll a [`TopAppBarState`] or [`BottomAppBarState`] and attach it to both
+//! the bar and its scrolling content.
 
 #![deny(deprecated)]
 
@@ -182,6 +194,19 @@ pub use color::ColorRole;
 pub use color::ColorScheme;
 pub use color::ContentColor;
 pub use color::PaletteToken;
+pub use components::app_bar::BottomAppBarArrangement;
+pub use components::app_bar::BottomAppBarDefaults;
+pub use components::app_bar::BottomAppBarState;
+pub use components::app_bar::FlexibleBottomAppBar;
+pub use components::app_bar::LargeFlexibleTopAppBar;
+pub use components::app_bar::MediumFlexibleTopAppBar;
+pub use components::app_bar::TopAppBar;
+pub use components::app_bar::TopAppBarAlignment;
+pub use components::app_bar::TopAppBarColors;
+pub use components::app_bar::TopAppBarDefaults;
+pub use components::app_bar::TopAppBarScope;
+pub use components::app_bar::TopAppBarState;
+pub use components::app_bar::TwoRowsTopAppBar;
 pub use components::button::Button;
 pub use components::button::ButtonColors;
 pub use components::button::ButtonDefaults;
