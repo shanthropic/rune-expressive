@@ -164,6 +164,18 @@ impl IndicationBinding {
     /// down checks Rune's direct-focus flag. No element inspection runs while
     /// idle or on animation-only polls.
     pub fn bind_input(&self, target: El, suppress_default_ring: bool) -> El {
+        self.bind_with_ownership(target, suppress_default_ring, false)
+    }
+
+    // Buttons also observe Rune's ownership and activation callbacks. Space
+    // preview alone cannot tell an immediate activation from an armed hold
+    // or a key Rune suppresses because a pointer already owns the gesture.
+    pub(crate) fn bind_with_ownership(
+        &self,
+        target: El,
+        suppress_default_ring: bool,
+        observes_pressing: bool,
+    ) -> El {
         let slot = self.0.borrow();
         let Some(attachment) = slot.as_ref() else {
             return target;
@@ -247,26 +259,38 @@ impl IndicationBinding {
                 false
             }))
             .chain_on_key_preview_handler(KeyHandler::any(move |event, tx| {
+                let Some(input) = down.upgrade() else {
+                    return false;
+                };
+                if observes_pressing {
+                    input.finish_unactivated();
+                }
                 if tx.window_visible()
                     && tx.key_on_focused()
                     && !tx.text_focused()
                     && !tx.key_repeat()
                     && event.mods == Mods::default()
-                    && (event.key == Key::Enter
-                        || matches!(&event.key, Key::Text(text) if text == " "))
-                    && let Some(input) = down.upgrade()
+                    && let Some(key) = ActivationKey::from_key(&event.key)
                 {
                     // Both key phases bubble through ancestors and inline-link
                     // hosts. Check current focus, not transition-only state:
                     // reattaching an indication need not move Rune's focus.
                     input.sync_focus(true, tx);
-                    input.key_event(&event.key, true, tx.physical_key(), tx);
+                    if observes_pressing && key == ActivationKey::Space {
+                        if matches!(input.space.get(), ButtonSpace::Idle) {
+                            input.space.set(ButtonSpace::Preview);
+                        }
+                    } else {
+                        input.key_down(key, tx);
+                    }
                 }
                 false
             }))
             .chain_on_key_up_handler(KeyHandler::any(move |event, tx| {
-                if let Some(input) = up.upgrade() {
-                    input.key_event(&event.key, false, tx.physical_key(), tx);
+                if let Some(input) = up.upgrade()
+                    && let Some(key) = ActivationKey::from_key(&event.key)
+                {
+                    input.key_up(key, tx);
                 }
                 false
             }));
@@ -304,6 +328,77 @@ impl IndicationBinding {
         if let Some(attachment) = self.0.borrow().as_ref() {
             attachment.input.cancel_keys();
         }
+    }
+
+    pub(crate) fn button_pressing(&self, pressing: bool, tx: &mut Tx) {
+        let slot = self.0.borrow();
+        let Some(attachment) = slot.as_ref() else {
+            return;
+        };
+        let input = &attachment.input;
+        match (pressing, input.space.get()) {
+            (true, ButtonSpace::Preview) if tx.by_keys() && tx.window_visible() => {
+                if let Some(id) = input.press_center() {
+                    input.space.set(ButtonSpace::Armed(id));
+                    tx.request_poll();
+                }
+            }
+            (false, ButtonSpace::Armed(id) | ButtonSpace::Adopted(id)) => {
+                input.space.set(ButtonSpace::Ended(id));
+                tx.request_poll();
+            }
+            _ => {}
+        }
+    }
+
+    // A primary down either adopts the already confirmed Space press or
+    // disarms it. Both paths retain the original ID until Rune reports false;
+    // neither needs a new press, even if the mouse also moves focus away.
+    pub(crate) fn button_pointer_down(&self) {
+        if let Some(attachment) = self.0.borrow().as_ref() {
+            let input = &attachment.input;
+            input.finish_unactivated();
+            if let ButtonSpace::Armed(id) = input.space.get() {
+                input.space.set(ButtonSpace::Adopted(id));
+            }
+        }
+    }
+
+    pub(crate) fn button_activated(&self, tx: &mut Tx) -> bool {
+        let slot = self.0.borrow();
+        let Some(attachment) = slot.as_ref() else {
+            return false;
+        };
+        let input = &attachment.input;
+        match input.space.get() {
+            ButtonSpace::Preview if tx.by_keys() => {
+                // Default Space-down buttons use ordinary key-up feedback.
+                input.space.set(ButtonSpace::Idle);
+                input.key_down(ActivationKey::Space, tx);
+                false
+            }
+            ButtonSpace::Ended(id) if tx.by_keys() || tx.press_point().is_some() => {
+                input.space.set(ButtonSpace::Idle);
+                input.source.release(id)
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn finish_button_input(&self) {
+        if let Some(attachment) = self.0.borrow().as_ref() {
+            attachment.input.finish_unactivated();
+        }
+    }
+
+    pub(crate) fn cancel_adopted_space(&self) -> bool {
+        if let Some(attachment) = self.0.borrow().as_ref()
+            && let ButtonSpace::Adopted(id) = attachment.input.space.get()
+        {
+            attachment.input.space.set(ButtonSpace::Idle);
+            return attachment.input.source.cancel(id);
+        }
+        false
     }
 
     pub fn detach(&self) {
@@ -359,6 +454,7 @@ impl Attachment {
                 hover: Cell::new(None),
                 focus: Cell::new(None),
                 keys: RefCell::new(Vec::new()),
+                space: Cell::default(),
             });
             if let Some(old) = previous {
                 input.enter_from(&old.input);
@@ -388,6 +484,19 @@ struct Input {
     hover: Cell<Option<u64>>,
     focus: Cell<Option<u64>>,
     keys: RefCell<Vec<KeyPress>>,
+    space: Cell<ButtonSpace>,
+}
+
+// The key-up observers release ordinary keys only. Once Rune arms Space,
+// ownership survives a same-target pointer takeover without a second true.
+#[derive(Clone, Copy, Default)]
+enum ButtonSpace {
+    #[default]
+    Idle,
+    Preview,
+    Armed(PressId),
+    Adopted(PressId),
+    Ended(PressId),
 }
 
 struct KeyPress {
@@ -400,6 +509,16 @@ struct KeyPress {
 enum ActivationKey {
     Enter,
     Space,
+}
+
+impl ActivationKey {
+    fn from_key(key: &Key) -> Option<Self> {
+        match key {
+            Key::Enter => Some(Self::Enter),
+            Key::Text(text) if text == " " => Some(Self::Space),
+            _ => None,
+        }
+    }
 }
 
 impl Input {
@@ -429,21 +548,8 @@ impl Input {
         }
     }
 
-    fn key_event(&self, key: &Key, down: bool, physical: Option<PhysicalKeyCode>, tx: &mut Tx) {
-        let logical = match key {
-            Key::Enter => ActivationKey::Enter,
-            Key::Text(text) if text == " " => ActivationKey::Space,
-            _ => return,
-        };
-        if !down {
-            // A paired up still carries the physical code. Never fall back to
-            // the other Enter after the physical observer released this one.
-            self.release_key(tx, |held| match physical {
-                Some(code) => held.physical == Some(code),
-                None => held.logical == logical,
-            });
-            return;
-        }
+    fn key_down(&self, logical: ActivationKey, tx: &mut Tx) {
+        let physical = tx.physical_key();
         let mut keys = self.keys.borrow_mut();
         keys.retain(|held| self.source.has_press(held.id));
         if let Some(held) = keys
@@ -457,17 +563,44 @@ impl Input {
             held.logical = logical;
             return;
         }
-        let id = match self.center.get() {
-            Some(center) => self.source.press(center),
-            None => Some(self.source.press_before_measurement()),
-        };
-        if let Some(id) = id {
+        if let Some(id) = self.press_center() {
             keys.push(KeyPress {
                 id,
                 physical,
                 logical,
             });
             tx.request_poll();
+        }
+    }
+
+    fn key_up(&self, logical: ActivationKey, tx: &mut Tx) {
+        if logical == ActivationKey::Space && matches!(self.space.get(), ButtonSpace::Preview) {
+            self.space.set(ButtonSpace::Idle);
+        }
+        // A paired up still carries the physical code. Never fall back to
+        // the other Enter after the physical observer released this one.
+        let physical = tx.physical_key();
+        self.release_key(tx, |held| match physical {
+            Some(code) => held.physical == Some(code),
+            None => held.logical == logical,
+        });
+    }
+
+    fn press_center(&self) -> Option<PressId> {
+        match self.center.get() {
+            Some(center) => self.source.press(center),
+            None => Some(self.source.press_before_measurement()),
+        }
+    }
+
+    fn finish_unactivated(&self) {
+        match self.space.get() {
+            ButtonSpace::Preview => self.space.set(ButtonSpace::Idle),
+            ButtonSpace::Ended(id) => {
+                self.space.set(ButtonSpace::Idle);
+                self.source.cancel(id);
+            }
+            _ => {}
         }
     }
 
@@ -498,6 +631,11 @@ impl Input {
     }
 
     fn cancel_keys(&self) {
+        self.finish_unactivated();
+        if let ButtonSpace::Armed(id) = self.space.get() {
+            self.space.set(ButtonSpace::Idle);
+            self.source.cancel(id);
+        }
         for held in self.keys.borrow_mut().drain(..) {
             self.source.cancel(held.id);
         }
@@ -514,6 +652,9 @@ impl Input {
 impl Drop for Input {
     fn drop(&mut self) {
         self.blur();
+        if let ButtonSpace::Adopted(id) = self.space.get() {
+            self.source.cancel(id);
+        }
         if let Some(id) = self.hover.take() {
             self.source.hover_exit(id);
         }

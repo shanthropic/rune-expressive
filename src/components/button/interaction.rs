@@ -9,9 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rune::{
-    BoolHandler, Cx, El, KeyHandler, Pick, PointerButton, Transition, Tx, TxHandler, WakeKey,
-};
+use rune::{BoolHandler, Cx, El, Pick, PointerButton, Transition, Tx, TxHandler, WakeKey};
 
 use super::{
     ButtonDefaults, ButtonElevation, ButtonFace, ButtonShapes, ButtonSize, ButtonSizing,
@@ -41,10 +39,15 @@ use motion::ButtonMotion;
 /// unmount without polling the element tree or registering a drag handler.
 ///
 /// The observer exposes neither coordinates nor a release/cancel distinction.
-/// The window-wide down observer supplies coordinates only; Rune's activation
-/// callback confirms successful release before the next poll cancels any
-/// unactivated terminal. Touches query the hit chain once to discover an
-/// Expressive scroll viewport. Raw Rune viewports do not carry that marker.
+/// The window-wide down observer supplies coordinates and flags a possible
+/// handoff from Space. Rune's activation callback confirms successful release
+/// before the next poll cancels any unactivated terminal. Touches query the hit
+/// chain once to discover an Expressive scroll viewport. Raw Rune viewports
+/// do not carry that marker.
+/// A pointer taking over an armed Space press keeps its original centered
+/// ripple until Rune releases or cancels the shared press.
+/// For immediate Space-down activation the chained observer starts feedback
+/// after the action callback, once Rune has accepted the key.
 #[derive(Clone)]
 pub struct ButtonInteractions(Rc<State>);
 
@@ -58,6 +61,7 @@ struct State {
     radius: Cell<f32>,
     pointer: RefCell<PointerState>,
     down: Cell<Option<PointerDown>>,
+    attachment: Cell<u64>,
     hit: Arc<()>,
     wake_key: WakeKey,
 }
@@ -182,6 +186,7 @@ impl State {
     // Only Material's tap-indication delay needs a timer. Ownership terminals
     // arrive directly from Rune, including cancellation and scroll takeover.
     fn poll_pointer(&self, tx: &mut Tx) {
+        self.indication.finish_button_input();
         // A covered target can see a window-wide down without winning it. Its
         // coordinates belong only to this input batch, never a later key press.
         self.down.set(None);
@@ -219,11 +224,12 @@ impl State {
 
     fn end_capture(&self) -> (bool, bool) {
         self.down.set(None);
+        let adopted = self.indication.cancel_adopted_space();
         match self.pointer.take() {
             PointerState::Held(press) | PointerState::Ended(press) => {
                 (press.contact.active_id().is_some(), press.due.is_some())
             }
-            PointerState::Idle => (false, false),
+            PointerState::Idle => (adopted, false),
         }
     }
 
@@ -250,6 +256,9 @@ impl State {
     }
 
     fn detach(&self) {
+        // Rune may keep a fallback ownership callback after the target leaves.
+        // Its terminal belongs to this attachment, even if the state is reused.
+        self.attachment.set(self.attachment.get().wrapping_add(1));
         self.end_capture();
         self.source.cancel_all();
         self.indication.detach();
@@ -276,6 +285,7 @@ impl ButtonInteractions {
             radius: Cell::new(0.0),
             pointer: RefCell::new(PointerState::Idle),
             down: Cell::new(None),
+            attachment: Cell::default(),
             hit: Arc::new(()),
             wake_key: next_wake_key(),
         }))
@@ -674,31 +684,28 @@ impl ButtonInteractions {
         };
         let size = layout.size;
         let focus_ring = layout.configuration.is_some_and(|c| c.focus.is_some());
-        let target = self.0.indication.bind_input(target, focus_ring);
+        let target = self
+            .0
+            .indication
+            .bind_with_ownership(target, focus_ring, true);
+        let attachment = self.0.attachment.get();
+        let current = move |state: &Rc<State>| state.attachment.get() == attachment;
         let down = Rc::downgrade(&self.0);
         let ownership = down.clone();
-        let keyboard = down.clone();
         let up = down.clone();
         target
             .data(ButtonHit(Arc::clone(&self.0.hit)))
-            .chain_on_key_preview_handler(KeyHandler::any(move |_, _| {
-                // Space-release ownership runs on_pressing_change(true) without
-                // a physical key, so clear any covered pointer candidate from
-                // an earlier input batch before Space can claim ownership.
-                if let Some(state) = keyboard.upgrade() {
-                    state.down.set(None);
-                }
-                false
-            }))
             .on_any_press(move |_: &mut S, button, point, tx| {
                 tx.live_only();
-                let Some(state) = down.upgrade() else { return };
+                let Some(state) = down.upgrade().filter(current) else {
+                    return;
+                };
                 state.down.set(None);
-                if !tx.window_visible()
-                    || button != PointerButton::Primary
-                    || !(0.0..=point.w).contains(&point.x)
-                    || !(0.0..=point.h).contains(&point.y)
-                {
+                if !tx.window_visible() || button != PointerButton::Primary {
+                    return;
+                }
+                state.indication.button_pointer_down();
+                if !(0.0..=point.w).contains(&point.x) || !(0.0..=point.h).contains(&point.y) {
                     return;
                 }
                 let Ok(time) = Duration::try_from_secs_f64(tx.clock()) else {
@@ -717,12 +724,12 @@ impl ButtonInteractions {
             })
             .chain_on_pressing_change_handler(BoolHandler::any(move |pressing, tx| {
                 tx.live_only();
-                let Some(state) = ownership.upgrade() else {
+                let Some(state) = ownership.upgrade().filter(current) else {
                     return;
                 };
+                state.indication.button_pressing(pressing, tx);
                 if !pressing {
-                    let previous = state.pointer.take();
-                    match previous {
+                    match state.pointer.take() {
                         PointerState::Held(mut press) => {
                             if press.due.take().is_some() {
                                 tx.cancel_wake(state.wake_key);
@@ -730,9 +737,6 @@ impl ButtonInteractions {
                             state.pointer.replace(PointerState::Ended(press));
                             tx.request_poll();
                         }
-                        // Rune pairs ownership callbacks, but a concurrent
-                        // keyboard terminal must not discard this pointer's
-                        // pending release before its activation callback runs.
                         ended @ PointerState::Ended(_) => {
                             state.pointer.replace(ended);
                         }
@@ -743,7 +747,7 @@ impl ButtonInteractions {
                 let Some(down) = state.down.take() else {
                     return;
                 };
-                if !tx.window_visible() {
+                if tx.by_keys() || !tx.window_visible() {
                     return;
                 }
                 let identity = state.begin_pointer(down, tx);
@@ -782,27 +786,29 @@ impl ButtonInteractions {
                 );
             }))
             .chain_on_press(move |_: &mut S, tx: &mut Tx| {
-                if tx.press_point().is_some()
-                    && let Some(state) = up.upgrade()
-                    && tx.window_visible()
-                {
-                    let mut pointer = match state.pointer.take() {
-                        PointerState::Held(press) | PointerState::Ended(press) => press,
-                        PointerState::Idle => return,
+                let Some(state) = up.upgrade().filter(current).filter(|_| tx.window_visible())
+                else {
+                    return;
+                };
+                let released_space = state.indication.button_activated(tx);
+                if tx.press_point().is_some() {
+                    let released = match state.pointer.take() {
+                        PointerState::Held(mut press) | PointerState::Ended(mut press) => {
+                            if press.due.take().is_some() {
+                                tx.cancel_wake(state.wake_key);
+                            }
+                            tx.request_poll();
+                            press
+                                .contact
+                                .active_id()
+                                .is_none_or(|id| state.source.has_press(id))
+                                && press.contact.release().is_some()
+                        }
+                        PointerState::Idle => released_space,
                     };
-                    if pointer.due.take().is_some() {
-                        tx.cancel_wake(state.wake_key);
-                    }
-                    if pointer
-                        .contact
-                        .active_id()
-                        .is_none_or(|id| state.source.has_press(id))
-                        && pointer.contact.release().is_some()
-                        && let Some(motion) = state.motion.borrow_mut().as_mut()
-                    {
+                    if released && let Some(motion) = state.motion.borrow_mut().as_mut() {
                         motion.pointer_released(tx);
                     }
-                    tx.request_poll();
                 }
             })
     }
