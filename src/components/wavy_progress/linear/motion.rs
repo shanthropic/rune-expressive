@@ -86,18 +86,6 @@ impl Animation {
             if reduced {
                 self.mode = Mode::Determinate;
                 self.handoff = 1.0;
-            } else if let Mode::Indeterminate { cycle, second } = self.mode {
-                let second = second && cycle > 0.650;
-                self.mode = Mode::Exit {
-                    cycle,
-                    elapsed: 0.0,
-                    second,
-                };
-                if cycle >= if second { 1.750 } else { 1.250 } {
-                    self.mode = Mode::Enter { elapsed: 0.0 };
-                    self.handoff = 0.0;
-                    self.retarget(amplitude, true);
-                }
             }
         } else if !matches!(self.mode, Mode::Indeterminate { .. }) {
             // A returning indeterminate request cancels exit, preserving the
@@ -183,10 +171,28 @@ impl Animation {
             Mode::Determinate => {}
             Mode::Indeterminate { cycle, second } => {
                 let total = cycle + dt;
-                self.mode = Mode::Indeterminate {
-                    cycle: total % 1.750,
-                    second: second || total >= 1.750,
-                };
+                let cycle = total % 1.750;
+                let second = second || total >= 1.750;
+                // Cx has no scaled animation clock. Keep the cycle running until
+                // this frame samples it, then apply the strict head-delay cutoff
+                // in float milliseconds, before rounding for keyframe lookup.
+                if self.progress.is_finite() {
+                    let second = second && (cycle * 1000.0) as f32 > 650.0;
+                    if !second && cycle >= 1.250 {
+                        self.mode = Mode::Enter { elapsed: 0.0 };
+                        self.handoff = 0.0;
+                        self.retarget(self.determinate_amplitude, true);
+                        self.advance_phase(0.0, config);
+                    } else {
+                        self.mode = Mode::Exit {
+                            cycle,
+                            elapsed: 0.0,
+                            second,
+                        };
+                    }
+                } else {
+                    self.mode = Mode::Indeterminate { cycle, second };
+                }
             }
             Mode::Exit {
                 cycle,
