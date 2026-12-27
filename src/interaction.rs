@@ -55,13 +55,16 @@ pub(crate) const TOUCH_SLOP: f32 = 8.0;
 /// threshold. `None` keeps the press pending. Mouse and pen use the platform
 /// drag threshold per axis.
 pub(crate) fn drag_slop_fraction(drag: &rune::Drag) -> Option<f32> {
+    drag_slop_fraction_with_mouse(drag, rune::drag_out::DRAG_THRESHOLD)
+}
+
+/// Direct drags on a clickable target must use the same per-axis tolerance
+/// as `El::click_slop`. Rune uses radial slop for touch in either case.
+pub(crate) fn drag_slop_fraction_with_mouse(drag: &rune::Drag, mouse: f32) -> Option<f32> {
     let (distance, slop) = if drag.touch() {
         (drag.dx.hypot(drag.dy), TOUCH_SLOP)
     } else {
-        (
-            drag.dx.abs().max(drag.dy.abs()),
-            rune::drag_out::DRAG_THRESHOLD,
-        )
+        (drag.dx.abs().max(drag.dy.abs()), mouse)
     };
     (distance > slop).then(|| slop / distance)
 }

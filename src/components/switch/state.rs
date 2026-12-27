@@ -38,7 +38,6 @@ struct Inner {
 enum Gesture {
     #[default]
     Idle,
-    Pending,
     Dragging {
         id: u64,
         last: f32,
@@ -61,6 +60,9 @@ pub(super) struct Motion {
     scale: f32,
     reduced: bool,
     spec: MotionSpec,
+    // A new contact can still become a tap or hand off to a scroller while
+    // the previous drag settles. Only a winning horizontal drag replaces it.
+    pending_down: bool,
     gesture: Gesture,
     // Compose animates both floats in pixels. Keep the unrounded samples for
     // interruptions and truncate only the measured size and horizontal inset.
@@ -177,6 +179,7 @@ impl SwitchState {
             scale,
             reduced: cx.is_reduced_motion(),
             spec,
+            pending_down: interactive && retained.is_some_and(|old| old.pending_down),
             gesture: retained.map_or_default(|old| old.gesture),
             position: retained.map_or(ScalarMotion::Rest(offset_px), |old| old.position),
             diameter: retained.map_or(ScalarMotion::Rest(size_px), |old| old.diameter),
@@ -222,6 +225,7 @@ impl SwitchState {
         };
         self.0.input.poll(tx)?;
         if !tx.window_visible() {
+            motion.pending_down = false;
             motion.cancel(self.press_source());
             self.0.motion.set(Some(motion));
             return Ok(false);
@@ -284,32 +288,39 @@ impl SwitchState {
         };
         let dx = drag.dx * sign;
         let velocity = drag.velocity()[0] * sign;
-        if drag.cancelled()
-            || !tx.window_visible()
-            || ![dx, drag.dy, velocity].into_iter().all(f32::is_finite)
-        {
+        let cancelled =
+            drag.cancelled() || ![dx, drag.dy, velocity].into_iter().all(f32::is_finite);
+        if !tx.window_visible() {
+            motion.pending_down = false;
             motion.cancel(source);
-        } else if drag.phase == Phase::Down {
-            motion.cancel(source);
-            motion.gesture = Gesture::Pending;
+        } else if cancelled || drag.phase == Phase::Down {
+            if matches!(motion.gesture, Gesture::Dragging { .. }) {
+                motion.cancel(source);
+            }
+            motion.pending_down = !cancelled;
         } else {
-            if matches!(motion.gesture, Gesture::Pending) {
+            if motion.pending_down {
                 // Follow Rune's click/drag arbitration, consuming the slop only
                 // once. An orthogonal swipe must never become a later toggle.
-                if let Some(fraction) = crate::interaction::drag_slop_fraction(drag) {
+                if let Some(fraction) =
+                    crate::interaction::drag_slop_fraction_with_mouse(drag, super::CLICK_SLOP)
+                {
+                    motion.pending_down = false;
                     self.0.input.cancel_pointer(tx);
-                    motion.gesture = if dx.abs() >= drag.dy.abs() {
-                        Gesture::Dragging {
+                    if dx.abs() >= drag.dy.abs() {
+                        motion.gesture = Gesture::Dragging {
                             id: source.drag_start(),
                             last: dx * fraction,
-                            offset: motion.offset_px / motion.scale,
-                        }
-                    } else {
-                        Gesture::Idle
-                    };
+                            // An Up and the next drag may arrive before poll.
+                            offset: match motion.gesture {
+                                Gesture::Released { offset, .. } => offset,
+                                _ => motion.offset_px / motion.scale,
+                            },
+                        };
+                    }
                 } else if drag.phase == Phase::Up {
                     // Rune dispatches on_press separately for a successful tap.
-                    motion.gesture = Gesture::Idle;
+                    motion.pending_down = false;
                 }
             }
             if let Gesture::Dragging { id, last, offset } = motion.gesture {
@@ -352,9 +363,7 @@ impl Motion {
     pub(super) fn needs_poll(&self) -> bool {
         self.target_size_px != self.diameter.target()
             || match self.gesture {
-                Gesture::Idle | Gesture::Pending => {
-                    self.position.target() != anchor(self.checked) * self.scale
-                }
+                Gesture::Idle => self.position.target() != anchor(self.checked) * self.scale,
                 Gesture::Released { .. } => true,
                 Gesture::Settling(_) => self.reduced,
                 _ => false,

@@ -25,7 +25,7 @@ Keep the accessible name stable. The switch exposes its checked state separately
 
 ## Interaction
 
-Click or tap the switch, or focus it with Tab and press Space or Enter. Drag the thumb horizontally to change the setting. A slow drag settles at the nearer end of the track; a quick flick can cross the midpoint. If the app declines the change, the thumb returns to the value supplied by the app.
+Click or tap the switch, or focus it with Tab and press Space or Enter. Drag the thumb horizontally to change the setting. A slow drag settles at the nearer end of the track; a quick flick can cross the midpoint. A new horizontal drag can interrupt the thumb as it settles. If the app declines the change, the thumb returns to the value supplied by the app.
 
 In **Map layers** in the [playground](/playground/), toggle **Trails** and **Campsites** independently. The summary below shows how many layers are visible.
 

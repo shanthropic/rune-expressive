@@ -35,6 +35,10 @@ use crate::theme::{ThemeValues, surface_border};
 mod state;
 pub use state::SwitchState;
 
+// Match Rune's mouse/pen click tolerance. OS drag-out thresholds can be
+// larger, leaving a gap between a cancelled click and the first drag.
+const CLICK_SLOP: f32 = 4.0;
+
 /// Switch dimensions in logical dp, excluding the interactive reservation.
 pub struct SwitchDefaults;
 
@@ -394,6 +398,7 @@ fn bind_input<S: 'static>(
         .keyboard_focus_only()
         .press_on_return()
         .press_on_space_release()
+        .click_slop(CLICK_SLOP)
         .on_press(move |s: &mut S| on_change(s, !checked))
         .on_drag_any(move |d, tx| control.drag(d, tx))
         .touch_drag_axis(true)
