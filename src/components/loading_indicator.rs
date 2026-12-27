@@ -417,7 +417,7 @@ fn sequence(
         && active.indeterminate == indeterminate
         && match (&active.source, &config.polygons) {
             (None, None) => true,
-            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a.as_slice() == b.as_slice(),
             _ => false,
         }
     {
