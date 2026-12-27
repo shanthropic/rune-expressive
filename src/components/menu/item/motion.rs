@@ -16,13 +16,11 @@ use crate::theme::ThemeValues;
 pub(super) struct ItemMotion {
     pub shape: AnimatedShape,
     pub container: Color,
-    pub leading_width: f32,
-    pub leading_alpha: f32,
+    pub leading: Leading,
     selected: bool,
     shapes: MenuItemShapes,
     target_color: Color,
     color: ColorLane,
-    reveal: Option<Reveal>,
     spatial: MotionSpec,
     effects: MotionSpec,
     size: [f32; 2],
@@ -32,9 +30,52 @@ pub(super) struct ItemMotion {
 }
 
 #[derive(Clone, Copy)]
+pub(super) struct Leading {
+    pub width: f32,
+    pub alpha: f32,
+    reveal: Option<Reveal>,
+}
+
+#[derive(Clone, Copy)]
 struct Reveal {
     width: ScalarMotion,
     alpha: ScalarMotion,
+}
+
+impl Leading {
+    // Measurement and layout must use the same presented sample, including
+    // the frame before poll retargets a reveal or reverses its direction.
+    pub(super) fn sync<S: 'static>(
+        cx: &Cx<S>,
+        previous: Option<&ItemMotion>,
+        slots: &Slots,
+        selected: bool,
+    ) -> Self {
+        let size = MenuDefaults::LEADING_ICON_SIZE_DP;
+        if slots.leading.is_some() || slots.selected_leading.is_none() {
+            return Self {
+                width: if slots.leading.is_some() { size } else { 0.0 },
+                alpha: 1.0,
+                reveal: None,
+            };
+        }
+        if let Some(old) = previous
+            && old.leading.reveal.is_some()
+            && !cx.is_reduced_motion()
+        {
+            return old.leading;
+        }
+        let alpha = f32::from(selected);
+        let width = alpha * size;
+        Self {
+            width,
+            alpha,
+            reveal: Some(Reveal {
+                width: ScalarMotion::Rest(width),
+                alpha: ScalarMotion::Rest(alpha),
+            }),
+        }
+    }
 }
 
 fn target_shape(shapes: &MenuItemShapes, selected: bool) -> &Shape {
@@ -104,32 +145,12 @@ impl ItemMotion {
                 |old| old.shape.clone(),
             );
         shape.sync(cx);
-        let mut leading_width = MenuDefaults::LEADING_ICON_SIZE_DP;
-        let mut leading_alpha = 1.0;
-        let reveal = (slots.leading.is_none() && slots.selected_leading.is_some()).then(|| {
-            if let Some(old) = retained
-                && let Some(reveal) = old.reveal
-            {
-                leading_width = old.leading_width;
-                leading_alpha = old.leading_alpha;
-                return reveal;
-            }
-            if !selected {
-                leading_width = 0.0;
-                leading_alpha = 0.0;
-            }
-            Reveal {
-                width: ScalarMotion::Rest(leading_width),
-                alpha: ScalarMotion::Rest(leading_alpha),
-            }
-        });
         // Only the container uses animateColorAsState. Individual slot tints
         // switch with selection and enabled state in the composition locals.
         Ok(Self {
             shape,
             container: retained.map_or(palette.container, |old| old.container),
-            leading_width,
-            leading_alpha,
+            leading: Leading::sync(cx, previous, slots, selected),
             selected,
             shapes,
             target_color: palette.container,
@@ -137,7 +158,6 @@ impl ItemMotion {
                 || ColorLane::rest(palette.container),
                 |old| old.color.clone(),
             ),
-            reveal,
             spatial,
             effects,
             size,
@@ -151,6 +171,7 @@ impl ItemMotion {
         self.shape.target() != *target_shape(&self.shapes, self.selected)
             || self.color.target() != self.target_color
             || self
+                .leading
                 .reveal
                 .is_some_and(|r| (r.alpha.target() == 1.0) != self.selected)
     }
@@ -175,10 +196,8 @@ impl ItemMotion {
         let container =
             color.advance_as_state(self.target_color, self.effects, now, self.last_frame)?;
         let mut running = color.needs_frame();
-        let mut reveal = self.reveal;
-        let mut width = self.leading_width;
-        let mut alpha = self.leading_alpha;
-        if let Some(reveal) = &mut reveal {
+        let mut leading = self.leading;
+        if let Some(reveal) = &mut leading.reveal {
             let visible = f32::from(self.selected);
             // Compose animates an IntSize. Keep subpixel velocity across a
             // reversal, round the presented width and settle within one pixel.
@@ -190,7 +209,7 @@ impl ItemMotion {
                 self.scale.recip(),
             )?;
             reveal.alpha = reveal.alpha.retarget(visible, self.effects, now, false)?;
-            width = if reveal.width.running(now) {
+            leading.width = if reveal.width.running(now) {
                 let pixels = (reveal.width.sample(now)?.0 * self.scale).round();
                 let dp = pixels.max(0.0) / self.scale;
                 if !pixels.is_finite() || !dp.is_finite() {
@@ -202,20 +221,18 @@ impl ItemMotion {
                 // Rune snaps it once, along with the adjacent text.
                 reveal.width.target()
             };
-            alpha = reveal.alpha.sample(now)?.0.clamp(0.0, 1.0);
+            leading.alpha = reveal.alpha.sample(now)?.0.clamp(0.0, 1.0);
             running |= reveal.width.running(now) || reveal.alpha.running(now);
         }
         let changed = shape.poll(tx)?
             || self.container != container
-            || self.leading_width != width
-            || self.leading_alpha != alpha;
+            || self.leading.width != leading.width
+            || self.leading.alpha != leading.alpha;
         self.pending_frame = running || shape.is_running(now);
         self.shape = shape;
         self.color = color;
         self.container = container;
-        self.reveal = reveal;
-        self.leading_width = width;
-        self.leading_alpha = alpha;
+        self.leading = leading;
         self.last_frame = now;
         if running {
             tx.wake_after(Duration::ZERO);

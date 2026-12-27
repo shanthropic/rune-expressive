@@ -127,7 +127,7 @@ impl<S: 'static> DropdownMenuGroup<S> {
         self
     }
 
-    pub(super) fn natural_width(&self, cx: &Cx<S>) -> f32 {
+    pub(super) fn natural_width(&self, cx: &Cx<S>, state: Option<&MenuGroupState>) -> f32 {
         let label = self.label.as_deref().map_or(0.0, |label| {
             let style = ThemeValues::current(cx).typography.label_large;
             (text_width(cx, label, style)
@@ -138,10 +138,14 @@ impl<S: 'static> DropdownMenuGroup<S> {
                     MenuDefaults::ITEM_MAX_WIDTH_DP,
                 )
         });
+        let states = state.map(|group| group.items.borrow());
         let widest = self
             .items
             .iter()
-            .map(|item| item.natural_width(cx))
+            .enumerate()
+            .map(|(index, item)| {
+                item.natural_width(cx, states.as_ref().and_then(|rows| rows.get(index)))
+            })
             .fold(label, f32::max);
         self.padding[0] + widest + self.padding[2]
     }

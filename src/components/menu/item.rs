@@ -22,7 +22,7 @@ use crate::interaction::{RippleError, RippleLayout, RippleParameters};
 use crate::layout::{MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP, MinimumInteractiveComponentSize};
 use crate::shape::Shape;
 use crate::theme::ThemeValues;
-use motion::ItemMotion;
+use motion::{ItemMotion, Leading};
 
 /// A button action. The group supplies its position-dependent shape by default.
 /// Dismissal is up to the callback.
@@ -215,10 +215,9 @@ struct Slots {
 /// or [`SelectableDropdownMenuItem`]. Each entry exposes one accessible target.
 ///
 /// Rune measures text at the current system text scale. Icons keep their dp size.
-/// The group takes the widest requested row, including outer padding. Width
-/// follows the requested selection while a selected-only icon animates inside
-/// the row. Live clipping requires a native rounded outline; unsupported shapes
-/// return [`RippleError::Shape`].
+/// The group takes the widest row, including outer padding and the current
+/// animated width of any selected-only icon. Live clipping requires a native
+/// rounded outline; unsupported shapes return [`RippleError::Shape`].
 pub struct MenuItem<S> {
     kind: Kind,
     enabled: bool,
@@ -254,7 +253,7 @@ impl<S> MenuItem<S> {
 }
 
 impl<S: 'static> MenuItem<S> {
-    pub(super) fn natural_width(&self, cx: &Cx<S>) -> f32 {
+    pub(super) fn natural_width(&self, cx: &Cx<S>, state: Option<&MenuItemState>) -> f32 {
         let typography = ThemeValues::current(cx).typography;
         let mut width = text_width(cx, &self.slots.label, typography.label_large);
         if let Some(supporting) = &self.slots.supporting {
@@ -263,10 +262,10 @@ impl<S: 'static> MenuItem<S> {
         // The outer Box and its spacing stay in the arrangement even while
         // AnimatedVisibility has no visible child.
         if self.slots.leading.is_some() || self.slots.selected_leading.is_some() {
-            width += MenuDefaults::LEADING_SPACING_DP;
-            if self.slots.leading.is_some() || self.kind.selected() {
-                width += MenuDefaults::LEADING_ICON_SIZE_DP;
-            }
+            let motion = state.map(|row| row.motion.borrow());
+            let previous = motion.as_deref().and_then(Option::as_ref);
+            let leading = Leading::sync(cx, previous, &self.slots, self.kind.selected());
+            width += leading.width + MenuDefaults::LEADING_SPACING_DP;
         }
         if let Some(trailing) = &self.slots.trailing {
             let trailing_width = match trailing {
@@ -477,21 +476,21 @@ impl Slots {
             let size = MenuDefaults::LEADING_ICON_SIZE_DP;
             let mut slot = el()
                 .motion(Spring::NONE)
-                .w(motion.leading_width)
+                .w(motion.leading.width)
                 .mr(MenuDefaults::LEADING_SPACING_DP);
-            if motion.leading_width > 0.0 {
+            if motion.leading.width > 0.0 {
                 slot = slot
                     .h(size)
                     .justify_end()
                     .clip_x()
-                    .opacity(motion.leading_alpha)
+                    .opacity(motion.leading.alpha)
                     .child(
                         icon(glyph, size)
                             .color(palette.leading_icon)
                             .motion(Spring::NONE),
                     );
             }
-            remaining -= motion.leading_width + MenuDefaults::LEADING_SPACING_DP;
+            remaining -= motion.leading.width + MenuDefaults::LEADING_SPACING_DP;
             row = row.child(slot);
         }
         let mut labels = col()

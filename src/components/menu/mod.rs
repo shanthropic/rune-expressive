@@ -208,11 +208,16 @@ impl DropdownMenuPopup {
         let minimum = crate::layout::MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP;
         let max_height = max_height.max(h.min(minimum));
         let max_width = max_width.max(w.min(minimum));
-        let width = groups
-            .iter()
-            .map(|group| group.natural_width(cx))
-            .fold(0.0, f32::max)
-            .min(max_width);
+        let width = {
+            let retained = self.state.borrow();
+            let previous = retained.as_ref().map_or(&[][..], |state| &state.groups);
+            groups
+                .iter()
+                .enumerate()
+                .map(|(index, group)| group.natural_width(cx, previous.get(index)))
+                .fold(0.0, f32::max)
+                .min(max_width)
+        };
         if width <= 2.0 * MenuDefaults::ITEM_OUTER_HORIZONTAL_PADDING_DP || max_height <= 0.0 {
             self.clear();
             return Ok(None);
