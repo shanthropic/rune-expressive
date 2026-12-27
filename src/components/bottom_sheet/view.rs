@@ -7,7 +7,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rune::{Anim, BackGestureEvent, Color, Cx, Easing, El, Key, Spring, Tx, TxHandler, col, el};
+use rune::{
+    Anim, BackGestureEvent, Color, Cx, Easing, El, Key, Spring, Transition, Tx, TxHandler, col, el,
+};
 
 use super::{BottomSheetDefaults as Defaults, Modal, Sheet, SheetState, SheetValue, nonnegative};
 use crate::color::{ContentColor, material_copy_alpha};
@@ -27,6 +29,8 @@ pub struct BottomSheetScope {
     key: String,
     surface: SurfaceScope,
     handle: ButtonInteractions,
+    dialog_open: Cell<bool>,
+    alternate_key: Cell<bool>,
     back: Rc<PredictiveBack>,
 }
 
@@ -37,6 +41,8 @@ impl Default for BottomSheetScope {
             key: format!("material-sheet-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
             surface: SurfaceScope::new(),
             handle: ButtonInteractions::new(),
+            dialog_open: Cell::new(false),
+            alternate_key: Cell::new(false),
             back: Rc::new(PredictiveBack {
                 progress: Cell::new(0.0),
                 dismissing: Cell::new(false),
@@ -67,6 +73,21 @@ impl BottomSheetScope {
         self.handle.clear_with_source();
         self.back.snap(0.0);
     }
+
+    fn dialog_key(&self, open: bool) -> &'static str {
+        // Rune records modal focus by path. Adding a trap to a measured node
+        // opens it, but only removal of that path releases its saved focus.
+        // Rotate once on close, keeping the next measurement and opening on
+        // the same path. The outer measurement host never changes identity.
+        if self.dialog_open.replace(open) && !open {
+            self.alternate_key.set(!self.alternate_key.get());
+        }
+        if self.alternate_key.get() {
+            "material-sheet-dialog-b"
+        } else {
+            "material-sheet-dialog-a"
+        }
+    }
 }
 
 impl Sheet {
@@ -83,12 +104,18 @@ impl Sheet {
         let parent = cx.layout_with(&scope.key, |r| r[3]).unwrap_or_default();
         let size = cx.layout_size_in(&scope.key, PANEL).unwrap_or_default();
         let modal = self.modal.is_some();
-        state.sync(cx, parent, size[1], modal);
-        let hidden = state.current_value() == SheetValue::Hidden
-            && state.target_value() == SheetValue::Hidden
-            && !state.is_animation_running();
+        state.sync(cx, parent, if size[0] > 0.0 { size[1] } else { 0.0 }, modal);
+        // Visibility follows accepted anchor crossings. Isolation runs from
+        // accepted entrance through dismissal, even when a close interrupts
+        // an entrance before the sheet reaches its first stop.
+        let presented = state.has_expanded_state()
+            && (state.current_value() != SheetValue::Hidden
+                || state.target_value() != SheetValue::Hidden
+                || (state.is_animation_running()
+                    && (scope.dialog_open.get() || state.offset() < parent)));
+        let dialog_key = scope.dialog_key(modal && presented);
         scope.back.motion.sync(cx);
-        if hidden
+        if !presented
             || !self.back
             || cx.is_reduced_motion()
             || (scope.back.dismissing.get() && state.target_value() != SheetValue::Hidden)
@@ -171,23 +198,17 @@ impl Sheet {
             // group. Shield empty sheet space without adding a fake button.
             .hit()
             .on_hover_handler(TxHandler::any(|tx| tx.live_only()))
-            .child(surface)
-            .on_layout_any(|_, tx| {
-                // Auto-show and requests queued before measurement need a poll
-                // after Rune's layout-read settle pass, even on an idle host.
-                tx.live_only();
-                tx.request_poll();
-            });
+            .child(surface);
         if let Some(width) = self.max_width {
             panel = panel.max_w(width);
         }
-        if self.gestures {
+        if presented && self.gestures {
             panel = state.bind_drag(panel);
         }
         if !modal {
             panel = panel.role("region").label(&self.label);
         }
-        if hidden || !state.has_expanded_state() {
+        if !presented {
             // Keep measuring while hidden so a later show can start at once.
             panel = panel.opacity(0.0).inert().a11y_hidden();
         }
@@ -205,26 +226,44 @@ impl Sheet {
                 back.snap(0.0);
                 input.clear_with_source();
             });
-        if self.back && state.has_expanded_state() && state.can_go_back() {
-            host = scope.back.bind::<S>(host, state);
-        } else if modal {
-            // Even when dismissal is disabled, Back cannot reach the page
-            // behind a dialog. Focused children get their own Escape first.
-            host = host
-                .on_back_gesture::<S>(|_, _, _| true)
-                .on_escape::<S>(|_, _| {});
-        }
+        let back_enabled = presented && self.back && state.can_go_back();
         if let Some(properties) = self.modal {
-            host = host.role("dialog").label(self.label).modal_trap();
-            if let Some(trigger) = &properties.focus_return {
-                host = host.focus_return(trigger);
+            let mut dialog = col()
+                .key(dialog_key)
+                .w_full()
+                .h_full()
+                .items_center()
+                .transition(Transition::none())
+                .child(panel.paint_order(1));
+            if presented {
+                // Keep the dismiss action after the panel in accessibility order.
+                dialog = dialog
+                    .role("dialog")
+                    .label(self.label)
+                    .modal_trap()
+                    .child(properties.scrim(cx, state));
+                if let Some(trigger) = &properties.focus_return {
+                    dialog = dialog.focus_return(trigger);
+                }
+                dialog = if back_enabled {
+                    scope.back.bind::<S>(dialog, state)
+                } else {
+                    // Focused children get their own Escape first. Nothing
+                    // behind the modal may receive Back during either motion.
+                    dialog
+                        .on_back_gesture::<S>(|_, _, _| true)
+                        .on_escape::<S>(|_, _| {})
+                };
             }
-            // Keep the dismiss action after the panel in accessibility order.
-            host = host
-                .child(panel.paint_order(1))
-                .child(properties.scrim(cx, state));
+            host = host.child(dialog);
         } else {
+            if back_enabled {
+                host = scope.back.bind::<S>(host, state);
+            }
             host = host.child(panel);
+        }
+        if state.needs_poll_after_build() {
+            host = host.child(crate::motion::poll_after_build());
         }
         // Keep the measurement key private so callers can key the returned El.
         let edge = Some(0.0);
@@ -232,7 +271,11 @@ impl Sheet {
             .pin(edge, edge, edge, edge)
             .frame_motion(Anim::INSTANT)
             .child(host);
-        if modal { layer.raise() } else { layer }
+        if modal && presented {
+            layer.raise()
+        } else {
+            layer
+        }
     }
 
     fn insets<S: 'static>(&self, cx: &Cx<S>, offset: f32) -> [f32; 4] {

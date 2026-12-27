@@ -9,8 +9,10 @@
 //! the sheet measures its content and moves relative to the container's top.
 //! Call [`SheetState::poll`] and [`BottomSheetScope::poll`] while mounted and
 //! rebuild if either returns `true`.
-//! On [`SheetState::take_dismissed`], remove the modal and call [`SheetState::clear`].
-//! A programmatic [`SheetState::hide`] leaves removal to the caller.
+//! Consume [`SheetState::take_dismissed`] for user dismissals. A programmatic
+//! [`SheetState::hide`] releases modal input without sending a dismissal event.
+//! A hidden sheet can stay mounted for a later [`SheetState::show`]. When
+//! removing it, call [`SheetState::clear`] to rearm automatic modal entrance.
 //!
 //! Rune owns scrolling and gesture arbitration. Supply a shrinkable, bounded
 //! scroll viewport for long content. The host has no Compose nested pre-scroll
@@ -84,9 +86,12 @@ pub struct BottomSheet {
 }
 
 /// A raised, focus-trapping sheet. Mount at the window root for a full-window
-/// scrim. Rune uses a same-window modal: ancestor clips still apply, and the
-/// dialog remains modal until removed. Rune restores prior focus on removal.
-/// A hidden state shows automatically after the first nonempty measurement.
+/// scrim. Rune uses a same-window modal, so ancestor clips still apply.
+/// An initially hidden sheet requests entry after its first nonempty measurement.
+/// The scrim and focus trap appear only on accepted entry and stay through
+/// dismissal. Rune restores focus on hiding or removal. Hiding a mounted modal
+/// remounts its content once to release Rune's dialog path; retain application
+/// state outside the content subtree.
 #[derive(Clone)]
 pub struct ModalBottomSheet {
     sheet: Sheet,
@@ -179,7 +184,8 @@ impl ModalBottomSheet {
     }
 
     /// Back and Escape collapse an expanded sheet before dismissing it when
-    /// partial expansion is enabled. Defaults to `true`.
+    /// partial expansion is enabled. Disabling this still blocks Back and
+    /// Escape from reaching the background. Defaults to `true`.
     pub fn dismiss_on_back_press(mut self, enabled: bool) -> Self {
         self.sheet.back = enabled;
         self

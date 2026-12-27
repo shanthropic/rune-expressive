@@ -52,9 +52,9 @@ impl std::error::Error for SheetStateError {}
 ///
 /// Request a transition in a handler and schedule an application poll with
 /// `Tx::request_poll`. Return [`poll`](Self::poll)'s result from the poll hook,
-/// and consume [`take_dismissed`](Self::take_dismissed) there. Requests made
-/// before measurement wait for nonempty bounds. A disabled or vetoed request
-/// leaves the existing transition alone.
+/// and consume [`take_dismissed`](Self::take_dismissed) there. Without nonempty
+/// bounds, opening waits for measurement and hiding completes immediately.
+/// A disabled or vetoed request leaves the existing transition alone.
 ///
 /// Rune arbitrates vertical drags with descendants. Its scroll views can claim
 /// the gesture; Rune has no Compose-style nested pre/post scroll or residual
@@ -96,6 +96,7 @@ struct Frame {
     accepted: SheetValue,
     activity: Activity,
     modal: bool,
+    auto_show: bool,
     reduced: bool,
     scheme: MotionScheme,
     // Publish logical points, but evaluate the position spring in pixels so
@@ -263,14 +264,23 @@ impl SheetState {
         }
         let accepted = self.confirms(to);
         let mut frame = self.0.frame.get();
+        // A pre-layout entrance attempt (even a veto) or an accepted close
+        // takes precedence over the modal's one automatic entrance.
+        if accepted || to != Hidden {
+            frame.auto_show = false;
+        }
         if accepted {
             frame.activity = Activity::Moving { to, action };
+            if to == Hidden && !frame.anchors.measured() {
+                frame.finish();
+            }
         } else if matches!(action, Action::Fling(_)) {
             frame.activity = Activity::Moving {
                 to: frame.settled,
                 action,
             };
         } else {
+            self.0.frame.set(frame);
             return;
         }
         frame.dirty = true;
@@ -303,21 +313,25 @@ impl SheetState {
         frame.scheme = *ThemeValues::current(cx).motion_scheme;
         frame.reduced = cx.is_reduced_motion();
         let anchors = Anchors::new(parent_height, sheet_height, cx.env().scale, &self.0.enabled);
-        let mounting = modal && !frame.modal && anchors.measured();
+        let mounting = modal && anchors.measured() && !frame.modal;
+        let show = mounting && frame.auto_show && frame.settled == Hidden;
         if anchors != frame.anchors {
             frame.resize(anchors);
         }
-        frame.modal = modal && (frame.modal || anchors.measured());
-        if !modal || mounting {
-            frame.alpha = f32::from(modal && frame.settled != Hidden);
+        frame.modal = modal && anchors.measured();
+        if mounting {
+            frame.auto_show = false;
+        }
+        if !frame.modal || mounting {
+            frame.alpha = f32::from(frame.modal && frame.settled != Hidden);
             frame.scrim = ScalarMotion::Rest(frame.alpha);
         }
         self.publish_movement(frame);
-        if mounting && frame.settled == Hidden && matches!(frame.activity, Activity::Idle) {
+        if show {
             self.show();
         }
-        if frame.reduced && anchors.measured() {
-            let mut frame = self.0.frame.get();
+        let mut frame = self.0.frame.get();
+        if frame.reduced && frame.anchors.measured() {
             frame.finish();
             frame.alpha = frame.scrim_target();
             frame.scrim = ScalarMotion::Rest(frame.alpha);
@@ -325,14 +339,27 @@ impl SheetState {
         }
     }
 
+    /// A running trajectory schedules its own wakes. Only newly queued work
+    /// and completions outside poll need the view to start another poll.
+    pub(super) fn needs_poll_after_build(&self) -> bool {
+        let frame = self.0.frame.get();
+        frame.dirty && (frame.anchors.measured() || frame.dismissed)
+    }
+
     /// Advance both trajectories on Rune's scaled clock. Returns whether to
     /// rebuild. An invalid sample leaves both previous trajectories intact.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, MotionError> {
         let mut frame = self.0.frame.get();
-        if !frame.anchors.measured()
-            || (!frame.dirty
-                && matches!(frame.activity, Activity::Idle)
-                && matches!(frame.scrim, ScalarMotion::Rest(_)))
+        if !frame.anchors.measured() {
+            let changed =
+                frame.dirty && (frame.dismissed || matches!(frame.activity, Activity::Idle));
+            frame.dirty = false;
+            self.0.frame.set(frame);
+            return Ok(changed);
+        }
+        if !frame.dirty
+            && matches!(frame.activity, Activity::Idle)
+            && matches!(frame.scrim, ScalarMotion::Rest(_))
         {
             return Ok(false);
         }
@@ -362,6 +389,7 @@ impl Frame {
             accepted: settled,
             activity: Activity::Idle,
             modal: false,
+            auto_show: true,
             reduced: false,
             scheme: MotionScheme::expressive(),
             offset: 0.0,
@@ -386,24 +414,29 @@ impl Frame {
     }
 
     fn resize(&mut self, anchors: Anchors) {
-        if !self.anchors.measured()
-            || !anchors.measured()
-            || matches!(self.activity, Activity::Idle)
-        {
-            self.cancel_drag();
+        let old = std::mem::replace(&mut self.anchors, anchors);
+        if !old.measured() || !anchors.measured() || matches!(self.activity, Activity::Idle) {
             self.accepted = self.settled;
             self.offset = anchors.at(self.settled);
-        } else if matches!(self.activity, Activity::Moving { .. })
-            && self.anchors.scale == anchors.scale
-        {
+            // A lost measurement ends input. Opening can resume from the
+            // settled anchor on remeasurement; closing needs no geometry.
+            match self.activity {
+                Activity::Moving { to: Hidden, .. } if !anchors.measured() => self.finish(),
+                Activity::Moving { .. } if anchors.measured() => self.dirty = true,
+                Activity::Dragging { .. } | Activity::NestedScroll => {
+                    self.activity = Activity::Idle
+                }
+                _ => {}
+            }
+        } else if matches!(self.activity, Activity::Moving { .. }) && old.scale == anchors.scale {
             // Insets and content can change on successive frames. Retarget
             // from the running sample and velocity on the next scaled poll.
-            self.anchors = anchors;
             return;
         } else {
             self.offset = anchors.clamp(self.offset);
+            // A resize during a stationary drag can change the scrim target.
+            self.dirty |= self.scrim.target() != self.scrim_target();
         }
-        self.anchors = anchors;
         self.position = ScalarMotion::Rest(self.offset * anchors.scale);
     }
 
