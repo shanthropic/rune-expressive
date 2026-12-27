@@ -54,7 +54,7 @@ In **Vertical menus** in the [playground](/playground/), open **Route options**.
 
 Callbacks decide when to close the menu. A checkable item passes the new boolean to its callback. A selectable item calls its handler even when it already represents the current choice. Use `.enabled(false)` to keep an unavailable action such as **Share route** visible while skipping it during keyboard navigation.
 
-Use `.leading_icon(&ICON)` for a regular icon. Set `.checked_leading_icon(&CHECK)` on a checkable row or `.selected_leading_icon(&CHECK)` on a selectable row. Add a second line with `.supporting_text(...)` or a short suffix with `.trailing_text("km")`.
+Use `.leading_icon(&ICON)` for a regular icon. Set `.checked_leading_icon(&CHECK)` on a checkable row or `.selected_leading_icon(&CHECK)` on a selectable row. Without a regular icon, the row makes room for the check as it appears. Add a second line with `.supporting_text(...)` or a short suffix with `.trailing_text("km")`.
 
 ## Groups and placement
 
@@ -62,13 +62,19 @@ Groups share the width of the widest group and sit 2 dp apart. Add a heading and
 
 The popup calls `MenuDefaults::group_shape(cx, index, count)` across groups and `MenuDefaults::item_shape(cx, index, count)` within each group. A single group has large corners. A single item uses the same extra-small corners as a middle item. Checked and selected items have medium corners. If you override these defaults with `.shape(...)` on actions or `.shapes(...)` on choices and groups, use rounded corners that Rune can clip.
 
-For an overflow menu, give the [icon button](/components/icon-buttons/) a descriptive name and a unique key. Pass that same key to `view`. The popup prefers the space below the trigger and can open above it. Attach the returned element to the window root outside any [scroll viewport](/foundations/#scrolling). Tall menus scroll as one column. Rune tracks the trigger’s layout position, so avoid paint transforms such as zoom on its ancestors.
+For an overflow menu, give the [icon button](/components/icon-buttons/) a descriptive name and a unique key. Pass that same key to `view`. The popup prefers the space below the trigger and can open above it. Attach the returned element to the window root outside any [scroll viewport](/foundations/#scrolling). Tall menus scroll as one column within the visible area, clear of device insets and the software keyboard. Rune tracks the trigger’s layout position, so avoid paint transforms such as zoom on its ancestors.
 
-For a submenu, retain a second popup with `.position_provider(DropdownMenuPopupPositionProvider::new(MenuAnchorPosition::End))`. Connect its parent action with `.submenu(&child, "units", child_open)` and build the child after the parent using `"units"` as its anchor. Close the child when closing the parent.
+## Submenus
+
+Open **Route options → Map style** in the playground. Choosing **Satellite map** updates the radio buttons in the map panel and leaves both menus open.
+
+Retain a second popup with `.position_provider(DropdownMenuPopupPositionProvider::new(MenuAnchorPosition::End))`. Connect its parent action with `.submenu(&child, "route-map-style", child_open)` and build the child after the parent using `"route-map-style"` as its anchor. Poll both popups and close the child when closing the parent.
+
+Set `.focusable(false)` on the child to keep the parent interactive. Presses on a heading, separator or padding stay inside the child. Pressing another parent item can dismiss the child and activate that item. **Escape** stays with the parent.
 
 ## Focus and dismissal
 
-`trigger` exposes the expansion state and links the button to the open popup. Use **Up** and **Down** to move between available items and **Enter** to activate one. **Escape** or a press outside the menu requests dismissal. Set `expanded` to `false` in the dismissal callback so focus can return to the trigger.
+`trigger` exposes the expansion state and links the button to the open popup. Use **Up** and **Down** to move focus without changing the selection. **Enter** activates the focused item. Clicking a row also moves focus there, so you can continue with the keyboard. **Escape** or a press outside the menu requests dismissal. Set `expanded` to `false` in the dismissal callback so focus can return to the trigger.
 
 ## Retained state
 
