@@ -70,11 +70,13 @@ Open **Route options → Map style** in the playground. Choosing **Satellite map
 
 Retain a second popup with `.position_provider(DropdownMenuPopupPositionProvider::new(MenuAnchorPosition::End))`. Connect its parent action with `.submenu(&child, "route-map-style", child_open)` and build the child after the parent using `"route-map-style"` as its anchor. Poll both popups and close the child when closing the parent.
 
-Set `.focusable(false)` on the child to keep the parent interactive. Presses on a heading, separator or padding stay inside the child. Pressing another parent item can dismiss the child and activate that item. **Escape** stays with the parent.
+Set `.focusable(false)` on the child to keep the parent interactive. Presses on a heading, separator or padding stay inside the child. Pressing another parent item can dismiss the child and activate that item. **Escape** and Android **Back** stay with the parent.
 
 ## Focus and dismissal
 
-`trigger` exposes the expansion state and links the button to the open popup. Use **Up** and **Down** to move focus without changing the selection. **Enter** activates the focused item. Clicking a row also moves focus there, so you can continue with the keyboard. **Escape** or a press outside the menu requests dismissal. Set `expanded` to `false` in the dismissal callback so focus can return to the trigger.
+`trigger` exposes the expansion state and links the button to the open popup. Use **Up** and **Down** to move focus without changing the selection. Press **Enter** or release **Space** to activate the focused item. Clicking a row also moves focus there, so you can continue with the keyboard.
+
+**Escape**, Android **Back** or a press outside the menu requests dismissal. Set `expanded` to `false` in the dismissal callback so focus can return to the trigger. A canceled Back swipe leaves the menu open. A second Back gesture during exit stays with the popup. Closing during the opening animation removes the popup immediately.
 
 ## Retained state
 

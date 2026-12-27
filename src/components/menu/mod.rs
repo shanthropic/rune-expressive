@@ -50,7 +50,7 @@ pub use position::MenuAnchorPosition;
 pub use position::MenuPlacement;
 pub use position::MenuPositionScope;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -179,8 +179,11 @@ impl DropdownMenuPopup {
         self
     }
 
-    /// Includes the exit transition. When both this and the caller's `expanded`
-    /// flag are false, the caller can skip constructing the groups entirely.
+    /// Includes the exit transition and any Back swipe still in progress.
+    /// Rune routes each phase independently, so a host forwarding predictive
+    /// Back must send the final commit or cancellation to release the trap.
+    /// When both this and the caller's `expanded` flag are false, the caller
+    /// can skip constructing the groups entirely.
     pub fn is_mounted(&self) -> bool {
         self.state.borrow().is_some()
     }
@@ -200,9 +203,18 @@ impl DropdownMenuPopup {
         groups: Vec<DropdownMenuGroup<S>>,
         on_dismiss: impl Fn(&mut S) + 'static,
     ) -> Result<Option<El>, RippleError> {
-        if !expanded && (!self.is_mounted() || cx.is_reduced_motion()) {
-            self.clear();
-            return Ok(None);
+        // DropdownMenuPopup mounts while either the current or target state
+        // is expanded. Interrupting an entrance releases focus immediately.
+        if !expanded {
+            let can_exit = self
+                .state
+                .borrow()
+                .as_ref()
+                .is_some_and(|state| state.entered);
+            if !can_exit || cx.is_reduced_motion() {
+                self.clear();
+                return Ok(None);
+            }
         }
         let Some(anchor) = cx.window_layout(anchor_key) else {
             self.clear();
@@ -340,34 +352,63 @@ impl DropdownMenuPopup {
                 .hit()
                 .on_hover_handler(TxHandler::any(|tx| tx.live_only()));
         }
-        let popup = if expanded {
-            self.bind_dismissal(popup.child(body), anchor_key, on_dismiss)
+        let body = if expanded {
+            body
         } else {
-            // Keep the modal scope until removal so focus returns exactly once.
-            let closing = popup.child(body.inert().a11y_hidden());
-            if self.focusable {
-                closing.focus_return(anchor_key).modal_trap()
-            } else {
-                closing.a11y_hidden()
-            }
+            body.inert().a11y_hidden()
         };
+        let popup = self.bind_dismissal(popup.child(body), state, anchor_key, on_dismiss);
         Ok(Some(bounds.child(popup)))
     }
 
     fn bind_dismissal<S: 'static>(
         &self,
         mut popup: El,
+        state: &PopupState,
         anchor_key: &str,
         on_dismiss: impl Fn(&mut S) + 'static,
     ) -> El {
-        let dismiss = Rc::new(on_dismiss);
+        // More than one Back commit can reach the same handler before Rune
+        // rebuilds. A fresh expanded view permits another dismissal request.
+        let requested = Cell::new(false);
+        let dismiss = Rc::new(move |s: &mut S| {
+            if !requested.replace(true) {
+                on_dismiss(s);
+            }
+        });
         let modal = self.focusable;
+        let expanded = state.expanded;
         if modal {
-            let request = dismiss.clone();
+            // Rune routes each phase separately, before the app and Escape.
+            // Keep a swipe begun during exit here through its terminal event.
+            let active = state.back_active.clone();
+            let back = dismiss.clone();
             popup = popup
                 .focus_return(anchor_key)
+                .on_back_gesture(move |s: &mut S, event, tx| {
+                    active.set(event.edge().is_some());
+                    if expanded && event.is_commit() {
+                        back(s);
+                    } else {
+                        tx.live_only();
+                        if !expanded && !active.get() {
+                            tx.request_poll();
+                        }
+                    }
+                    true
+                });
+            if !expanded {
+                return popup.modal_trap();
+            }
+            let request = dismiss.clone();
+            popup = popup
                 .modal(self.dismiss_on_click_outside, move |s: &mut S| request(s))
                 .modal_secondary_repost(false);
+        } else {
+            state.back_active.set(false);
+            if !expanded {
+                return popup.a11y_hidden();
+            }
         }
         if !self.dismiss_on_click_outside {
             return popup;
@@ -396,7 +437,12 @@ impl DropdownMenuPopup {
         for group in &state.groups {
             rebuild |= group.poll(tx)?;
         }
-        if !state.advance(tx)? && !state.expanded {
+        // Items must still cancel held contacts and keys on suspension.
+        if !tx.window_visible() {
+            state.back_active.set(false);
+            return Ok(rebuild);
+        }
+        if !state.advance(tx)? && !state.expanded && !state.back_active.get() {
             *retained = None;
             return Ok(true);
         }
@@ -414,6 +460,9 @@ struct PopupState {
     content_key: String,
     groups: Vec<MenuGroupState>,
     viewport: ScrollViewport,
+    back_active: Rc<Cell<bool>>,
+    // Keep the last completed state across repeated exit/entry reversals.
+    entered: bool,
     expanded: bool,
     spatial: MotionSpec,
     effects: MotionSpec,
@@ -433,6 +482,8 @@ impl PopupState {
             content_key: format!("material-menu-content-{id}"),
             groups: Vec::new(),
             viewport: ScrollViewport::new(),
+            back_active: Rc::default(),
+            entered: false,
             expanded: true,
             spatial,
             effects,
@@ -444,6 +495,7 @@ impl PopupState {
     }
 
     fn snap_open(&mut self) {
+        self.entered = true;
         self.scale = ScalarMotion::Rest(1.0);
         self.alpha = ScalarMotion::Rest(1.0);
         self.scale_live.snap(1.0);
@@ -454,13 +506,17 @@ impl PopupState {
         self.alpha.target() != f32::from(self.expanded)
     }
 
-    fn advance(&mut self, tx: &mut Tx) -> Result<bool, RippleError> {
-        if !self.needs_retarget()
+    fn settled(&self) -> bool {
+        // A spring can cross its target before both tracks finish.
+        !self.needs_retarget()
             && matches!(
                 (self.scale, self.alpha),
                 (ScalarMotion::Rest(_), ScalarMotion::Rest(_))
             )
-        {
+    }
+
+    fn advance(&mut self, tx: &mut Tx) -> Result<bool, RippleError> {
+        if self.settled() {
             return Ok(false);
         }
         // Stage both lanes before publishing. ScalarMotion retains velocity
@@ -492,6 +548,8 @@ impl PopupState {
         self.alpha_live.snap(a.clamp(0.0, 1.0));
         if running {
             tx.wake_after(Duration::ZERO);
+        } else if self.expanded {
+            self.entered = true;
         }
         Ok(running)
     }
