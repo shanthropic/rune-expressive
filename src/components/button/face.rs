@@ -84,6 +84,7 @@ impl ButtonFace {
             .focusable(self.enabled)
             .keyboard_focus_only()
             .press_on_return()
+            .press_on_space_release()
             .motion(Spring::NONE)
             .center();
         if !self.enabled {

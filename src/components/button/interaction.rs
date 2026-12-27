@@ -46,8 +46,7 @@ use motion::ButtonMotion;
 /// do not carry that marker.
 /// A pointer taking over an armed Space press keeps its original centered
 /// ripple until Rune releases or cancels the shared press.
-/// For immediate Space-down activation the chained observer starts feedback
-/// after the action callback, once Rune has accepted the key.
+/// Space activates on release. Moving focus or pressing Escape cancels the hold.
 #[derive(Clone)]
 pub struct ButtonInteractions(Rc<State>);
 
@@ -783,8 +782,8 @@ impl ButtonInteractions {
                     return;
                 };
                 let released_space = state.indication.button_activated(tx);
-                if tx.press_point().is_some() {
-                    let released = match state.pointer.take() {
+                let released = if tx.press_point().is_some() {
+                    match state.pointer.take() {
                         PointerState::Held(mut press) | PointerState::Ended(mut press) => {
                             if press.due.take().is_some() {
                                 tx.cancel_wake(state.wake_key);
@@ -797,10 +796,12 @@ impl ButtonInteractions {
                                 && press.contact.release().is_some()
                         }
                         PointerState::Idle => released_space,
-                    };
-                    if released && let Some(motion) = state.motion.borrow_mut().as_mut() {
-                        motion.pointer_released(tx);
                     }
+                } else {
+                    released_space
+                };
+                if released && let Some(motion) = state.motion.borrow_mut().as_mut() {
+                    motion.released(tx);
                 }
             })
     }

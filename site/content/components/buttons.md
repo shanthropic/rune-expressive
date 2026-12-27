@@ -32,6 +32,8 @@ let button = Button::filled_tonal(label)
 
 Keep one `ButtonInteractions` per action. Call `state.press.poll_button(tx)` in the app poll hook and `clear()` when removing the action. `view` supports activation, hover and focus without a press ripple or corner motion.
 
+Focus a button with **Tab**. Hold **Space** to press it and release to activate it. Moving focus away or pressing **Escape** before release cancels the action.
+
 ## Accessibility
 
 Name the action with a verb. Keep the default 48 dp minimum target for compact sizes. Use `.enabled(false)` to disable activation.

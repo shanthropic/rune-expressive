@@ -109,7 +109,7 @@ impl ButtonMotion {
         self.shape.target() != *self.target(pressed)
     }
 
-    pub(super) fn pointer_released(&mut self, tx: &mut Tx) {
+    pub(super) fn released(&mut self, tx: &mut Tx) {
         // Rune can poll several times between activation and the next commit.
         // Defer the resting target until that commit supplies the selection.
         // A memoized, unchanged button still needs the next frame's poll.
