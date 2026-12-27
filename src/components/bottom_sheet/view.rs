@@ -1,0 +1,574 @@
+// Copyright 2023-2026 The Android Open Source Project
+// SPDX-License-Identifier: Apache-2.0
+
+//! Measurement, surface composition, and input for both sheet presentations.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use rune::{Anim, BackGestureEvent, Color, Cx, Easing, El, Key, Spring, Tx, TxHandler, col, el};
+
+use super::{BottomSheetDefaults as Defaults, Modal, Sheet, SheetState, SheetValue, nonnegative};
+use crate::color::{ContentColor, material_copy_alpha};
+use crate::components::button::ButtonInteractions;
+use crate::interaction::{Indication, RippleError, RippleLayout};
+use crate::layout::MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP;
+use crate::motion::{AnimatedValue, SpringSpec};
+use crate::shape::{LayoutDirection, Shape, ShapeRole};
+use crate::theme::{SurfaceScope, ThemeValues};
+
+const PANEL: &str = "material-sheet-panel";
+const HANDLE: &str = "material-sheet-handle";
+
+/// Retain alongside one [`SheetState`]. This owns the measurement identity,
+/// content providers, handle indication and predictive Back transform.
+pub struct BottomSheetScope {
+    key: String,
+    surface: SurfaceScope,
+    handle: ButtonInteractions,
+    back: Rc<PredictiveBack>,
+}
+
+impl Default for BottomSheetScope {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            key: format!("material-sheet-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+            surface: SurfaceScope::new(),
+            handle: ButtonInteractions::new(),
+            back: Rc::new(PredictiveBack {
+                progress: Cell::new(0.0),
+                dismissing: Cell::new(false),
+                motion: AnimatedValue::new(0.0).expect("finite initial back progress"),
+            }),
+        }
+    }
+}
+
+impl BottomSheetScope {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Poll alongside [`SheetState::poll`]. A returning Back transform needs
+    /// a rebuild; the handle indication redraws its live layers directly.
+    pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        self.handle.poll(tx)?;
+        if self.back.motion.duration().is_zero() || !tx.window_visible() {
+            return Ok(false);
+        }
+        let value = self.back.motion.poll(tx)?.value;
+        Ok(self.back.progress.replace(value) != value)
+    }
+
+    /// Clear transient input before reuse. Unmounting also performs this cleanup.
+    pub fn clear(&self) {
+        self.handle.clear_with_source();
+        self.back.snap(0.0);
+    }
+}
+
+impl Sheet {
+    pub(super) fn view<S: 'static>(
+        mut self,
+        cx: &mut Cx<S>,
+        state: &SheetState,
+        scope: &BottomSheetScope,
+        handle: impl FnOnce(&mut Cx<S>) -> El,
+        content: impl FnOnce(&mut Cx<S>) -> El,
+    ) -> El {
+        // Read untransformed sizes. Changing the top offset or compensating a
+        // spring overshoot must never change the next measurement's anchors.
+        let parent = cx.layout_with(&scope.key, |r| r[3]).unwrap_or_default();
+        let size = cx.layout_size_in(&scope.key, PANEL).unwrap_or_default();
+        let modal = self.modal.is_some();
+        state.sync(cx, parent, size[1], modal);
+        let hidden = state.current_value() == SheetValue::Hidden
+            && state.target_value() == SheetValue::Hidden
+            && !state.is_animation_running();
+        scope.back.motion.sync(cx);
+        if hidden
+            || !self.back
+            || cx.is_reduced_motion()
+            || (scope.back.dismissing.get() && state.target_value() != SheetValue::Hidden)
+        {
+            // A new drag or show request can interrupt a committed dismissal.
+            scope.back.snap(0.0);
+        }
+        let direction = direction(cx);
+        let [top, right, bottom, left] = self.insets(cx, state.offset());
+        let inner = [
+            (size[0] - left - right).max(0.0),
+            (size[1] - top - bottom).max(0.0),
+        ];
+        let transform = Transform::new(
+            size,
+            inner,
+            parent,
+            state.offset(),
+            scope.back.progress.get(),
+        );
+        let (start, end) = match direction {
+            LayoutDirection::Ltr => (left, right),
+            LayoutDirection::Rtl => (right, left),
+        };
+        let color = self
+            .container
+            .unwrap_or_else(|| Defaults::container_color(cx));
+        let shape = self
+            .shape
+            .take()
+            .unwrap_or_else(|| Defaults::expanded_shape(cx));
+        let surface =
+            scope
+                .surface
+                .provide(cx, color, self.content, self.tonal, |cx, background| {
+                    let inset = col()
+                        .w_full()
+                        .min_h(0.0)
+                        .shrink()
+                        .pl(start)
+                        .pt(top)
+                        .pr(end)
+                        .pb(bottom);
+                    let mut body = col()
+                        .w_full()
+                        .min_h(0.0)
+                        .shrink()
+                        .origin(0.5, 0.0)
+                        .scale_xy(1.0, transform.content_y);
+                    if self.handle {
+                        let marker = handle(cx);
+                        body = body.child(self.handle(cx, state, scope, marker));
+                    } else {
+                        scope.handle.clear_with_source();
+                    }
+                    surface(
+                        inset.child(body.child(content(cx))),
+                        size,
+                        direction,
+                        shape,
+                        background,
+                        self.shadow,
+                        transform.bounce,
+                    )
+                });
+
+        let mut panel = col()
+            .key(PANEL)
+            .w_full()
+            .h_fit()
+            .min_h(0.0)
+            .max_h_full()
+            .frame_motion(Anim::INSTANT)
+            .offset_motion(Anim::INSTANT)
+            .opacity_motion(Anim::INSTANT)
+            .offset(0.0, state.offset())
+            .origin(0.5, transform.pivot_y)
+            .scale_xy(transform.x, transform.y)
+            // A plain hit region alone does not consume primary presses on a
+            // group. Shield empty sheet space without adding a fake button.
+            .hit()
+            .on_hover_handler(TxHandler::any(|tx| tx.live_only()))
+            .child(surface)
+            .on_layout_any(|_, tx| {
+                // Auto-show and requests queued before measurement need a poll
+                // after Rune's layout-read settle pass, even on an idle host.
+                tx.live_only();
+                tx.request_poll();
+            });
+        if let Some(width) = self.max_width {
+            panel = panel.max_w(width);
+        }
+        if self.gestures {
+            panel = state.bind_drag(panel);
+        }
+        if !modal {
+            panel = panel.role("region").label(&self.label);
+        }
+        if hidden || !state.has_expanded_state() {
+            // Keep measuring while hidden so a later show can start at once.
+            panel = panel.opacity(0.0).inert().a11y_hidden();
+        }
+        let back = scope.back.clone();
+        let input = scope.handle.clone();
+        let mut host = col()
+            .key(&scope.key)
+            .w_full()
+            .h_full()
+            .items_center()
+            .clip_rounded(0.0)
+            .a11y_clip()
+            .on_unmount_any(move |tx| {
+                tx.live_only();
+                back.snap(0.0);
+                input.clear_with_source();
+            });
+        if self.back && state.is_visible() {
+            host = scope.back.bind::<S>(host, state);
+        } else if modal {
+            // Even when dismissal is disabled, Back cannot reach the page
+            // behind a dialog. Focused children get their own Escape first.
+            host = host
+                .on_back_gesture::<S>(|_, _, _| true)
+                .on_escape::<S>(|_, _| {});
+        }
+        if let Some(properties) = self.modal {
+            host = host.role("dialog").label(self.label).modal_trap();
+            if let Some(trigger) = &properties.focus_return {
+                host = host.focus_return(trigger);
+            }
+            // Keep the dismiss action after the panel in accessibility order.
+            host = host
+                .child(panel.paint_order(1))
+                .child(properties.scrim(cx, state));
+        } else {
+            host = host.child(panel);
+        }
+        // Keep the measurement key private so callers can key the returned El.
+        let edge = Some(0.0);
+        let layer = col()
+            .pin(edge, edge, edge, edge)
+            .frame_motion(Anim::INSTANT)
+            .child(host);
+        if modal { layer.raise() } else { layer }
+    }
+
+    fn insets<S: 'static>(&self, cx: &Cx<S>, offset: f32) -> [f32; 4] {
+        let mut insets = self
+            .insets
+            .unwrap_or_else(|| {
+                if self.modal.is_some() {
+                    Defaults::modal_window_insets(cx)
+                } else {
+                    Defaults::standard_window_insets(cx)
+                }
+            })
+            .map(nonnegative);
+        let scale = cx.env().scale;
+        if self.modal.is_some() && scale.is_finite() && scale > 0.0 {
+            let consumed = (offset.max(0.0) * scale).trunc() / scale;
+            insets[0] = (insets[0] - consumed).max(0.0);
+        }
+        insets
+    }
+}
+
+impl Modal {
+    fn scrim<S: 'static>(&self, cx: &Cx<S>, state: &SheetState) -> El {
+        let color = self.scrim.unwrap_or_else(|| Defaults::scrim_color(cx));
+        let alpha = state.scrim_alpha();
+        let layer = el()
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .motion(Spring::NONE)
+            .fill(Color {
+                a: color.a * alpha,
+                ..color
+            })
+            .hit();
+        if self.outside && state.enabled_values().contains(&SheetValue::Hidden) {
+            let state = state.clone();
+            layer
+                .role("button")
+                .label("Close sheet")
+                .focusable(false)
+                .on_press(TxHandler::any(move |tx| {
+                    state.dismiss();
+                    tx.request_poll();
+                }))
+        } else {
+            layer.a11y_hidden()
+        }
+    }
+}
+
+fn direction<S: 'static>(cx: &Cx<S>) -> LayoutDirection {
+    cx.provided::<LayoutDirection>()
+        .map_or(LayoutDirection::Ltr, |d| *d)
+}
+
+fn surface(
+    body: El,
+    size: [f32; 2],
+    direction: LayoutDirection,
+    shape: Shape,
+    background: Color,
+    shadow: f32,
+    bounce: f32,
+) -> El {
+    let mut outer = col()
+        .w_full()
+        .min_h(0.0)
+        .shrink()
+        .origin(0.5, 0.0)
+        .scale_xy(1.0, bounce);
+    if let Ok(corners) = shape.rune_element_corners(size) {
+        outer = outer.corners(corners).fill(background);
+        if shadow > 0.0 && (shadow * 2.0).is_finite() {
+            outer = outer.shadow(
+                shadow,
+                shadow * 2.0,
+                material_copy_alpha(Color::BLACK, 0.24),
+            );
+        }
+        outer.child(
+            col()
+                .w_full()
+                .min_h(0.0)
+                .shrink()
+                .clip_corners(corners)
+                .child(body),
+        )
+    } else {
+        outer
+            .shape_with(move |[w, h], _| {
+                shape
+                    .try_to_rune([0.0, 0.0, w, h], direction, background)
+                    .unwrap_or_default()
+            })
+            // Preserve the content path across initial layout and shape changes.
+            .child(
+                col()
+                    .w_full()
+                    .min_h(0.0)
+                    .shrink()
+                    .clip_rounded(0.0)
+                    .child(body),
+            )
+    }
+}
+
+impl Defaults {
+    /// The padded visual marker, without a second activation target.
+    pub fn drag_handle<S: 'static>(cx: &Cx<S>) -> El {
+        let theme = ThemeValues::current(cx);
+        let shape = theme.shape(ShapeRole::ExtraLarge);
+        let direction = direction(cx);
+        let color = theme.color_scheme.on_surface_variant;
+        el().py(Self::DRAG_HANDLE_VERTICAL_PADDING_DP)
+            .w_fit()
+            .h_fit()
+            .child(
+                el().size(Self::DRAG_HANDLE_WIDTH_DP, Self::DRAG_HANDLE_HEIGHT_DP)
+                    .shape_with(move |[w, h], _| {
+                        shape
+                            .try_to_rune([0.0, 0.0, w, h], direction, color)
+                            .unwrap_or_default()
+                    }),
+            )
+    }
+}
+
+impl Sheet {
+    fn handle<S: 'static>(
+        &self,
+        cx: &Cx<S>,
+        state: &SheetState,
+        scope: &BottomSheetScope,
+        marker: El,
+    ) -> El {
+        let expanded = state.current_value() == SheetValue::Expanded;
+        let dismissible = state.enabled_values().contains(&SheetValue::Hidden);
+        let partial = state.has_partially_expanded_state();
+        let mut target = el()
+            .key(HANDLE)
+            .w_fit()
+            .h_fit()
+            .self_center()
+            .center()
+            .min_w(MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP)
+            .min_h(MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP)
+            .role("button")
+            .label(&self.handle_label)
+            .help(&self.handle_label)
+            .help_above()
+            .keyboard_focus_only()
+            .press_on_return()
+            .child(marker.inert().a11y_hidden());
+        if partial {
+            target = target.expanded(expanded);
+        }
+        if !expanded || dismissible {
+            let action = state.clone();
+            target = target.on_press(TxHandler::any(move |tx| {
+                action.activate_handle();
+                tx.request_poll();
+            }));
+        } else if !self.gestures || !partial {
+            scope.handle.clear_with_source();
+            return target.focusable(false).disabled(true);
+        }
+        if self.gestures {
+            if dismissible {
+                let action = state.clone();
+                target = target.a11y_action::<S>("dismiss", "Dismiss sheet", move |_, tx| {
+                    action.dismiss();
+                    tx.request_poll();
+                });
+            }
+            if partial {
+                let action = state.clone();
+                let keyboard = state.clone();
+                let (id, label) = if expanded {
+                    ("collapse", "Collapse sheet")
+                } else {
+                    ("expand", "Expand sheet")
+                };
+                target = target
+                    .a11y_action::<S>(id, label, move |_, tx| {
+                        if expanded {
+                            action.partial_expand()
+                        } else {
+                            action.expand()
+                        }
+                        tx.request_poll();
+                    })
+                    .on_key_any(move |event, tx| {
+                        if event.mods != rune::Mods::default() {
+                            return false;
+                        }
+                        match event.key {
+                            Key::Up if !expanded => keyboard.expand(),
+                            Key::Down if expanded => keyboard.partial_expand(),
+                            _ => return false,
+                        }
+                        tx.request_poll();
+                        true
+                    });
+            }
+        }
+        let size = cx
+            .layout_size_in(&scope.key, HANDLE)
+            .unwrap_or([MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP; 2]);
+        let scheme = ThemeValues::current(cx).color_scheme;
+        let ripple = match Indication::current(cx).unwrap_or_default() {
+            Indication::None => None,
+            Indication::Ripple(params) => params.resolve_in(cx, ContentColor::current(cx), &scheme),
+        };
+        target = target.focusable(true);
+        // A malformed application indication should not disable the handle.
+        if scope
+            .handle
+            .sync(cx, ripple, RippleLayout::new(size))
+            .is_ok()
+            && let Ok(overlay) = scope.handle.overlay()
+        {
+            return scope.handle.attach::<S>(target.child(overlay), true);
+        }
+        scope.handle.clear_with_source();
+        target
+    }
+}
+
+struct PredictiveBack {
+    progress: Cell<f32>,
+    dismissing: Cell<bool>,
+    motion: AnimatedValue<f32, 1>,
+}
+
+impl PredictiveBack {
+    fn snap(&self, progress: f32) {
+        if self.motion.snap_to(progress).is_ok() {
+            self.dismissing.set(false);
+            self.progress.set(progress);
+        }
+    }
+
+    fn restore(&self, tx: &mut Tx) {
+        // Default Animatable<Float>.animateTo spring from animation-core.
+        let spring = SpringSpec {
+            stiffness: 1500.0,
+            damping_ratio: 1.0,
+        };
+        if self.motion.animate_to_tx(0.0, spring, tx).is_ok() && self.motion.duration().is_zero() {
+            self.progress.set(0.0);
+        }
+    }
+
+    fn bind<S: 'static>(self: &Rc<Self>, host: El, state: &SheetState) -> El {
+        let escape = state.clone();
+        let back = self.clone();
+        let state = state.clone();
+        host.on_escape::<S>(move |_, tx| {
+            escape.back();
+            tx.request_poll();
+        })
+        .on_back_gesture::<S>(move |_, event, tx| {
+            match event {
+                BackGestureEvent::Started { .. } => back.snap(0.0),
+                BackGestureEvent::Progressed { progress, .. } => {
+                    back.snap(Easing::cubic(0.1, 0.1, 0.0, 1.0).eval(progress));
+                }
+                BackGestureEvent::Cancelled => back.restore(tx),
+                BackGestureEvent::Committed => {
+                    state.back();
+                    // Keep the transform through a dismissal. A collapse or
+                    // veto instead returns the currently visible sheet to size.
+                    if state.target_value() == SheetValue::Hidden {
+                        back.dismissing.set(true);
+                    } else {
+                        back.restore(tx);
+                    }
+                    tx.request_poll();
+                }
+            }
+            true
+        })
+    }
+}
+
+struct Transform {
+    x: f32,
+    y: f32,
+    pivot_y: f32,
+    bounce: f32,
+    content_y: f32,
+}
+
+impl Transform {
+    fn new(
+        [width, height]: [f32; 2],
+        inner: [f32; 2],
+        parent: f32,
+        offset: f32,
+        progress: f32,
+    ) -> Self {
+        let scale = |extent: f32, distance: f32| {
+            if extent > 0.0 {
+                1.0 - distance.min(extent) * progress / extent
+            } else {
+                1.0
+            }
+        };
+        let x = scale(width, 48.0);
+        let y = scale(height, 24.0);
+        let overflow = ((parent - height).max(0.0) - offset).max(0.0);
+        let (pivot_y, bounce) = if height > 0.0 {
+            ((offset + height) / height, (height + overflow) / height)
+        } else {
+            (1.0, 1.0)
+        };
+        // Material applies both inverse transforms inside window inset padding.
+        let inner_y = scale(inner[1], 24.0);
+        let aspect = if inner_y > 0.0 {
+            scale(inner[0], 48.0) / inner_y
+        } else {
+            1.0
+        };
+        let content_y = if overflow > 0.0 {
+            aspect * inner[1] / (inner[1] + overflow)
+        } else {
+            aspect
+        };
+        Self {
+            x,
+            y,
+            pivot_y,
+            bounce,
+            content_y,
+        }
+    }
+}

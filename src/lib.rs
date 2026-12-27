@@ -11,8 +11,8 @@
 //! contracts; see [`shape`] before applying a custom outline to a container.
 //! [`components`] provides themed text, surfaces, buttons, icon buttons,
 //! split buttons, button groups, floating action buttons, segmented lists, radio
-//! buttons, switches, dividers, app bars, loading indicators and wavy progress
-//! indicators.
+//! buttons, switches, dividers, app bars, bottom sheets, loading indicators and
+//! wavy progress indicators.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
@@ -166,7 +166,7 @@
 //! Use [`HorizontalDivider`] in a column or [`VerticalDivider`] in a row.
 //! Give the parent a bounded width or height along the line.
 //!
-//! # App bars
+//! # App bars and bottom sheets
 //!
 //! [`TopAppBar`] places the title and subtitle between navigation and actions.
 //! Use [`MediumFlexibleTopAppBar`] or [`LargeFlexibleTopAppBar`] for an expanded
@@ -176,6 +176,12 @@
 //! the single-row scope for color changes. For scroll behavior, retain and
 //! poll a [`TopAppBarState`] or [`BottomAppBarState`] and attach it to both
 //! the bar and its scrolling content.
+//!
+//! [`BottomSheet`] shares the layout with the rest of the page. Mount a
+//! [`ModalBottomSheet`] for a scrim and modal focus. Retain a [`BottomSheetScope`]
+//! and a [`SheetState`] per sheet and poll both while mounted. Consume
+//! [`SheetState::take_dismissed`] after polling to remove a dismissed modal
+//! and clear its retained state.
 
 #![deny(deprecated)]
 
@@ -207,6 +213,13 @@ pub use components::app_bar::TopAppBarDefaults;
 pub use components::app_bar::TopAppBarScope;
 pub use components::app_bar::TopAppBarState;
 pub use components::app_bar::TwoRowsTopAppBar;
+pub use components::bottom_sheet::BottomSheet;
+pub use components::bottom_sheet::BottomSheetDefaults;
+pub use components::bottom_sheet::BottomSheetScope;
+pub use components::bottom_sheet::ModalBottomSheet;
+pub use components::bottom_sheet::SheetState;
+pub use components::bottom_sheet::SheetStateError;
+pub use components::bottom_sheet::SheetValue;
 pub use components::button::Button;
 pub use components::button::ButtonColors;
 pub use components::button::ButtonDefaults;
