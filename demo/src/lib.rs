@@ -830,24 +830,20 @@ fn status(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> El {
                 )),
         )
         .child(label(message, 14.0, 500.0, scheme.on_surface).shrink());
-    // Keep the controls reachable while scrolling, even when feedback needs its own line.
-    let mut footer = col().w_full().h_fit();
+    // Only the feedback changes parents. Keep both controls on the same Rune
+    // paths when resizing or changing the system text scale.
+    let mut footer = col().key("playground-footer").w_full().h_fit();
     let feedback = if cx.window_size().0 < 560.0 * cx.system_text_scale().max(1.0) {
         footer = footer.child(feedback.px(12.0).py(4.0));
         None
     } else {
-        Some(feedback)
+        Some(feedback.grow(1.0))
     };
     let bar = FlexibleBottomAppBar::new().view(cx, &s.footer, |cx| {
-        let [toggle, reset] = status_controls(s, cx).expect("valid playground controls");
-        if let Some(feedback) = feedback {
-            let controls = row().items_center().gap(8.0).child(toggle).child(reset);
-            [feedback, controls]
-        } else {
-            [toggle, reset]
-        }
+        let controls = status_controls(s, cx).expect("valid playground controls");
+        feedback.into_iter().chain(controls)
     });
-    footer.child(bar.label("Playground controls"))
+    footer.child(bar.key("playground-bar").label("Playground controls"))
 }
 
 fn status_controls(s: &State, cx: &Cx<State>) -> Result<[El; 2], RippleError> {
@@ -873,13 +869,15 @@ fn status_controls(s: &State, cx: &Cx<State>) -> Result<[El; 2], RippleError> {
         state.clear_feedback();
     })?;
     let toggle = row()
+        .key("playground-enable")
         .items_center()
         .gap(8.0)
+        .mr(8.0)
         .shrink()
         .min_w(0.0)
         .child(toggle)
         .child(control_label(cx, "Enable examples"));
-    Ok([toggle, reset])
+    Ok([toggle, reset.key("playground-reset")])
 }
 
 fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
