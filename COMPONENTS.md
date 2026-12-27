@@ -1,6 +1,6 @@
 # Selected Material 3 Expressive components
 
-**20 selected** · [13 added](#added) · [1 deferred](#deferred) · [6 planned](#planned)
+**20 selected** · [14 added](#added) · [1 deferred](#deferred) · [5 planned](#planned)
 
 Only these 20 components are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
 
@@ -21,6 +21,7 @@ Only these 20 components are in scope. **Wait for an explicit implementation req
 | Radio button | [`RadioButton`](src/components/radio_button.rs) | [Single selection](site/content/components/radio-buttons.md) |
 | Divider | [`HorizontalDivider`](src/components/divider.rs), [`VerticalDivider`](src/components/divider.rs) | [Dividers](site/content/components/dividers.md) |
 | Switches | [`Switch`](src/components/switch.rs) | [Independent settings](site/content/components/switches.md) |
+| Menus | [`DropdownMenuPopup`](src/components/menu/mod.rs), [`DropdownMenuGroup`](src/components/menu/group.rs), [action, checkable and selectable items](src/components/menu/item.rs) | [Vertical menus](site/content/components/menus.md) |
 
 ## Deferred
 
@@ -32,7 +33,7 @@ Only these 20 components are in scope. **Wait for an explicit implementation req
 | --- | --- |
 | Navigation | App bars, Navigation bar, Navigation rail |
 | Layout | Bottom sheets |
-| Input and selection | Menus, Search |
+| Input and selection | Search |
 
 ## How to read the sources
 

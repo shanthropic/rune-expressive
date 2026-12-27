@@ -41,6 +41,7 @@ The [desktop example](site/content/get-started.md#srcmainrs) shows how to wrap y
 
 - [Buttons](site/content/components/buttons.md), [icon buttons](site/content/components/icon-buttons.md), [split buttons](site/content/components/split-buttons.md), and [button groups](site/content/components/button-groups.md)
 - [Floating action buttons](site/content/components/floating-action-buttons.md), [extended FABs](site/content/components/extended-fabs.md), and [FAB menus](site/content/components/fab-menu.md)
+- [Vertical menus](site/content/components/menus.md) with actions, independent checks, and single selection
 - [Segmented lists](site/content/components/lists.md), [radio buttons](site/content/components/radio-buttons.md), [switches](site/content/components/switches.md), and [dividers](site/content/components/dividers.md)
 - [Loading indicators](site/content/components/loading-indicators.md) and [wavy progress indicators](site/content/components/wavy-progress.md)
 
