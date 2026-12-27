@@ -4,17 +4,19 @@
 mod glyphs;
 mod lists;
 mod map;
+mod menus;
 
 use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el, icon, row, text};
 use rune_expressive::{
     Button, ButtonColors, ButtonGroup, ButtonGroupItem, ButtonInteractions, ButtonSize,
     ButtonStyle, CircularWavyProgressIndicator, ColorScheme, ContainedLoadingIndicator,
-    FloatingActionButtonMenu, FloatingActionButtonMenuItem, IconButton, IconButtonStyle,
-    IconButtonWidthOption, LargeExtendedFloatingActionButton, LinearWavyProgressIndicator,
-    LoadingIndicator, MaterialExpressiveTheme, MediumExtendedFloatingActionButton,
-    MediumFloatingActionButton, RippleError, ScrollViewport, SmallExtendedFloatingActionButton,
-    SplitButtonAction, SplitButtonLayout, SurfaceScope, Switch, SwitchState, TextStyleScope,
-    ThemeScope, ThemeValues, ToggleFloatingActionButton, text_with_style,
+    DropdownMenuPopup, FloatingActionButtonMenu, FloatingActionButtonMenuItem, IconButton,
+    IconButtonStyle, IconButtonWidthOption, LargeExtendedFloatingActionButton,
+    LinearWavyProgressIndicator, LoadingIndicator, MaterialExpressiveTheme,
+    MediumExtendedFloatingActionButton, MediumFloatingActionButton, RippleError, ScrollViewport,
+    SmallExtendedFloatingActionButton, SplitButtonAction, SplitButtonLayout, SurfaceScope, Switch,
+    SwitchState, TextStyleScope, ThemeScope, ThemeValues, ToggleFloatingActionButton,
+    text_with_style,
 };
 
 const SIZES: [&str; 5] = ["XS", "S", "M", "L", "XL"];
@@ -65,6 +67,7 @@ struct Examples {
     wavy: FeedbackPreview,
     plan: lists::Plan,
     map: map::Settings,
+    route: menus::Route,
     count: u32,
     last: String,
 }
@@ -112,6 +115,8 @@ struct State {
     progress_mode: SwitchState,
     lists: lists::Lists,
     map: map::Controls,
+    route_options: ButtonInteractions,
+    route_popup: DropdownMenuPopup,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -156,6 +161,8 @@ impl State {
             progress_mode: Default::default(),
             lists: lists::Lists::new(),
             map: Default::default(),
+            route_options: ButtonInteractions::new(),
+            route_popup: DropdownMenuPopup::new(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -190,6 +197,8 @@ impl State {
         changed |= self.menu.poll(tx).map_err(demo_error)?;
         changed |= self.lists.poll(&self.demo.plan, tx).map_err(demo_error)?;
         changed |= self.map.poll(tx).map_err(demo_error)?;
+        changed |= self.route_options.poll_button(tx).map_err(demo_error)?;
+        changed |= self.route_popup.poll(tx).map_err(demo_error)?;
         for indicator in &self.loading {
             changed |= indicator.poll(tx).map_err(demo_error)?;
         }
@@ -210,6 +219,9 @@ impl State {
         self.progress_mode.clear();
         self.lists.clear();
         self.map.clear_switches();
+        self.demo.route.expanded = false;
+        self.route_options.clear();
+        self.route_popup.clear();
     }
 
     fn clear_feedback(&self) {
@@ -846,13 +858,15 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(wavy_progress(s, cx, scheme, width)?)
         .child(lists::view(s, cx, scheme, width).map_err(demo_error)?)
         .child(map::view(s, cx, scheme, width, half).map_err(demo_error)?)
+        .child(menus::view(s, cx, scheme, width).map_err(demo_error)?)
         .child(status(s, cx, scheme).map_err(demo_error)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     MaterialExpressiveTheme::provide(&s.theme, &s.scope, cx, |cx| {
         let content = gallery(s, cx).expect("valid component gallery geometry");
-        s.viewport
+        let viewport = s
+            .viewport
             .view(cx, content)
             .scroll_mouse_drag(true)
             .key("playground")
@@ -863,7 +877,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .label("Component examples")
             .focusable(true)
             .keyboard_focus_only()
-            .scroll_margin(8.0)
+            .scroll_margin(8.0);
+        // The menu uses window coordinates and must escape the viewport's clip.
+        let popup = menus::popup(s, cx).expect("valid route menu geometry");
+        el().w_full().h_full().child(viewport).children(popup)
     })
 }
 

@@ -81,6 +81,16 @@ pub static ROUTE: Icon = Icon {
     view: 24.0,
     body: r#"<g stroke="currentColor" stroke-width="1.8" fill="none"><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M7.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7H16.5"/></g>"#,
 };
+pub static MORE: Icon = Icon {
+    name: "route-options",
+    view: 24.0,
+    body: r#"<g fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></g>"#,
+};
+pub static REVERSE: Icon = Icon {
+    name: "reverse-route",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" d="M4 8H20L16 4M20 16H4L8 20"/>"#,
+};
 pub static EXPAND: Icon = Icon {
     name: "expand",
     view: 24.0,
