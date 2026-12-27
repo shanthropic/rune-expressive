@@ -225,7 +225,7 @@ impl RadioButton {
         if let Some(driver) = &motion.driver {
             visual = visual.child(driver.view());
         } else if motion.needs_retarget() {
-            visual = visual.child(ButtonInteractions::poll_after_build());
+            visual = visual.child(crate::motion::poll_after_build());
         }
         Ok(match target {
             Some(action) => action.child(visual),
@@ -366,7 +366,7 @@ impl FrameDriver {
 
     fn view(&self) -> El {
         let threshold = DEFAULT_VISIBILITY_THRESHOLD / (RadioButtonDefaults::DOT_SIZE_DP * 0.5);
-        ButtonInteractions::poll_after_build_at(self.generation)
+        crate::motion::poll_after_build_at(self.generation)
             .live_w_frac(self.progress.smooth_with(self.anim).rest_within(threshold))
     }
 }

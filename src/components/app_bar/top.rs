@@ -13,7 +13,6 @@ use std::time::Duration;
 use rune::{Color, Cx, El, Live, Provided, Tx, row};
 
 use super::TopAppBarState;
-use crate::components::button::ButtonInteractions;
 use crate::motion::{
     ColorLane, MaterialEasing, MaterialValue, MotionError, MotionRole, MotionSpec,
 };
@@ -178,7 +177,7 @@ impl TopAppBarScope {
         }
         let bar = bar.live_fill(&fill.live);
         if fill.lane.target() != target {
-            bar.child(ButtonInteractions::poll_after_build())
+            bar.child(crate::motion::poll_after_build())
         } else {
             bar
         }

@@ -641,7 +641,7 @@ fn view<S: 'static>(
         .fill(container_color)
         .child(visual);
     if needs_wake {
-        root = root.child(wake_after_build());
+        root = root.child(crate::motion::poll_after_build());
     }
     Ok(root)
 }
@@ -803,18 +803,4 @@ fn render_path(
         );
     }
     Ok(path.close())
-}
-
-fn wake_after_build() -> El {
-    let generation = rune::commit_generation();
-    el().key(format!("material-loading-indicator-wake-{generation}"))
-        .absolute(0.0, 0.0)
-        .size(0.0, 0.0)
-        .transition(rune::Transition::none())
-        .inert()
-        .a11y_hidden()
-        .on_mount_any(|tx| {
-            tx.live_only();
-            tx.request_poll();
-        })
 }
