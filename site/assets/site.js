@@ -15,12 +15,10 @@ theme.onclick = () => {
   setTheme()
 }
 
-const menu = document.querySelector('header details')
-document.addEventListener('click', event => {
-  if (!menu.contains(event.target) || event.target.closest('a')) menu.open = false
-})
-menu.addEventListener('focusout', event => {
-  if (!menu.contains(event.relatedTarget)) menu.open = false
+// Native popovers handle Escape and outside presses, but stay open on Tab out.
+const mobile = document.querySelector('.mobile')
+mobile.addEventListener('focusout', event => {
+  if (event.relatedTarget && !mobile.contains(event.relatedTarget)) mobile.querySelector('nav').hidePopover?.()
 })
 
 const search = document.querySelector('#search')
@@ -80,10 +78,6 @@ dialog.addEventListener('keydown', event => {
 })
 document.addEventListener('keydown', event => {
   if (dialog.open) return
-  if (event.key === 'Escape' && menu.open) {
-    menu.open = false
-    menu.querySelector('summary').focus()
-  }
   if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault()
     search.click()

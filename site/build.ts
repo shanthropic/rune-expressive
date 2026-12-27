@@ -155,7 +155,7 @@ function listStyles() {
   const insets = Array.from(padding.matchAll(/MeasurementToken::(Space\d+)/g), ([, token]) => space(token))
   if (insets.length !== 4) throw Error('Expected four list padding tokens.')
   const [start, top, end, bottom] = insets
-  const colors = previewColors('list', ['surface', 'on_surface', 'on_surface_variant', 'secondary_container', 'on_secondary_container'])
+  const colors = previewColors('list', ['surface', 'on_surface', 'secondary_container', 'on_secondary_container'])
   return `\n.segments {
   ${colors};
   font-weight: ${bodyLarge.weight};
@@ -343,7 +343,10 @@ function page(url: string, title: string, description: string, main: string, raw
 <body>
   <a class="skip" href="#content">Skip to content</a>
   <header>
-    <details><summary aria-label="Menu">${icon('menu')}</summary><nav class="segments" aria-label="Menu">${links}</nav></details>
+    <div class="mobile">
+      <button popovertarget="navigation" aria-label="Menu">${icon('menu')}</button>
+      <nav id="navigation" popover class="vertical-menu" aria-label="Main"><div class="menu-group">${links}</div></nav>
+    </div>
     <a class="brand" href="/"><img src="/assets/mark.svg" width="30" height="30" alt="">Rune Expressive</a>
     <button id="search" aria-label="Search docs" aria-haspopup="dialog" title="Search docs (/)" hidden>${icon('search')}</button>
     <nav aria-label="Main">${links}</nav>
