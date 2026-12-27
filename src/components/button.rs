@@ -693,8 +693,10 @@ impl Button {
                 ButtonDefaults::shapes_for_state(self.size, &theme.shapes, checked_toggle)
             }),
             elevation: ButtonDefaults::elevation(self.style),
-            border: if checked_toggle {
-                None
+            // Keep a zero-width endpoint for the retained outline, including
+            // when the first build is already checked.
+            border: if checked_toggle && self.style == ButtonStyle::Outlined {
+                Some((0.0, Color::TRANSPARENT))
             } else {
                 ButtonDefaults::border(self.style, self.enabled, &theme.color_scheme)
             },

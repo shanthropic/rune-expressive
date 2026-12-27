@@ -195,7 +195,12 @@ impl ButtonFace {
                 .a11y_hidden()
         };
         outer = outer.child(inner);
-        let border = border.map(|(width, color)| layer().border(width, color));
+        let outline = interactions.and_then(ButtonInteractions::outline);
+        let border = if let Some((width, ink)) = outline {
+            (width > 0.0).then(|| layer().border(width, ink.get()).live_border(&ink))
+        } else {
+            border.map(|(width, color)| layer().border(width, color))
+        };
         if let Some(state) = interactions {
             outer = outer.child(state.overlay_with_border(border)?);
         } else if let Some(border) = border {

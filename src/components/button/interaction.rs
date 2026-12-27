@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rune::{BoolHandler, Cx, El, Pick, PointerButton, Tx, WakeKey};
+use rune::{BoolHandler, Color, Cx, El, Live, Pick, PointerButton, Tx, WakeKey};
 
 use super::{
     ButtonDefaults, ButtonElevation, ButtonFace, ButtonShapes, ButtonSize, ButtonSizing,
@@ -26,7 +26,7 @@ use crate::theme::ThemeValues;
 
 #[path = "motion.rs"]
 mod motion;
-use motion::ButtonMotion;
+use motion::{ButtonMotion, Selection};
 
 /// Retained interaction state for one button. Clones share the same visual and source.
 ///
@@ -417,6 +417,7 @@ impl ButtonInteractions {
                 None,
             ),
         };
+        let text_toggle = spec.checked.is_some() && spec.sizing == ButtonSizing::ExactWidth;
         let layout = ButtonLayout {
             size: self.visual_size(spec.size, spec.sizing.exact_width()),
             exact_width: spec.sizing.exact_width(),
@@ -426,7 +427,7 @@ impl ButtonInteractions {
             scheme: *theme.motion_scheme,
             // Only text toggle buttons use FastSpatial. IconButton.kt and
             // SplitButton.kt keep DefaultEffects even for checked actions.
-            shape_role: if spec.checked.is_some() && spec.sizing == ButtonSizing::ExactWidth {
+            shape_role: if text_toggle {
                 MotionRole::FastSpatial
             } else {
                 MotionRole::DefaultEffects
@@ -439,7 +440,10 @@ impl ButtonInteractions {
             &spec.shapes,
             spec.elevation,
             spec.enabled,
-            spec.checked,
+            spec.checked.map(|checked| Selection {
+                checked,
+                outline: if text_toggle { spec.border } else { None },
+            }),
             layout,
         )
     }
@@ -450,18 +454,19 @@ impl ButtonInteractions {
         shapes: &ButtonShapes,
         levels: ButtonElevation,
         enabled: bool,
-        checked: Option<bool>,
+        selection: Option<Selection>,
         layout: ButtonLayout,
     ) -> Result<Shape, RippleError> {
-        let motion = ButtonMotion::sync(
+        let mut motion = ButtonMotion::sync(
             self.0.motion.borrow().as_ref(),
             cx,
             &self.0.source,
             shapes,
             levels,
             enabled,
-            checked,
+            selection,
         )?;
+        motion.resolve_outline(&layout)?;
         let shape = motion.shape();
         let (resolved, radius) = layout.resolve(&shape)?;
         if enabled {
@@ -491,6 +496,10 @@ impl ButtonInteractions {
             .borrow()
             .as_ref()
             .map_or(0.0, |m| m.elevation_dp)
+    }
+
+    pub(super) fn outline(&self) -> Option<(f32, Live<Color>)> {
+        self.0.motion.borrow().as_ref()?.outline()
     }
 
     pub(super) fn visual_size(&self, fallback: [f32; 2], exact_width: bool) -> [f32; 2] {
@@ -568,7 +577,7 @@ impl ButtonInteractions {
         self.0.indication.poll(tx)
     }
 
-    /// Polls shape and elevation. A true result requests a geometry rebuild.
+    /// Polls shape, elevation and toggle outline. A true result requests a rebuild.
     pub fn poll_button_motion(&self, tx: &mut Tx) -> Result<bool, RippleError> {
         if self.0.suspended(tx) {
             return Ok(false);
@@ -582,9 +591,8 @@ impl ButtonInteractions {
         let layout = layout.as_ref().ok_or(RippleError::MissingLayout)?;
         motion.poll(
             self.0.source.is_pressed(),
-            layout.size,
+            layout,
             &mut self.0.elevation_receiver.borrow_mut(),
-            layout.scheme.get(layout.shape_role),
             tx,
             |shape| {
                 let (resolved, radius) = layout.resolve(shape)?;
