@@ -101,6 +101,30 @@ impl Anchors {
         }
     }
 
+    // AnchoredDragScope.dragTo compares the distance from the accepted anchor
+    // to half the span around the new offset. At a midpoint the direction of
+    // travel decides the crossing, independently of closest()'s tie break.
+    fn crossing(self, accepted: SheetValue, offset: f32, forward: bool) -> Option<SheetValue> {
+        let offset = self.clamp(offset);
+        if offset == self.at(accepted) {
+            return None;
+        }
+        let (upper, lower) = self.bounds(offset);
+        let span = self.at(lower) - self.at(upper);
+        let next = if offset == self.at(upper) {
+            upper
+        } else if offset == self.at(lower) {
+            lower
+        } else if (offset - self.at(accepted)).abs() < span * 0.5 {
+            return None;
+        } else if forward {
+            lower
+        } else {
+            upper
+        };
+        (next != accepted).then_some(next)
+    }
+
     fn release_velocity(self, offset: f32, velocity: f32) -> f32 {
         let mut safe = velocity.clamp(-MAX_FLING_VELOCITY, MAX_FLING_VELOCITY);
         if self.hidden && safe > 0.0 {
@@ -140,6 +164,41 @@ impl Anchors {
 }
 
 impl SheetState {
+    pub(super) fn publish_movement(&self, frame: Frame) {
+        // Publish only validated samples, and let the callback see the new
+        // offset with the previous accepted anchor, as in dragTo.
+        let previous = self.0.frame.replace(frame);
+        if !frame.anchors.measured() || matches!(frame.activity, Activity::Idle) {
+            return;
+        }
+        let forward = if frame.anchors != previous.anchors {
+            // Resizing can move the anchors beneath a stationary pointer.
+            frame.offset > frame.anchors.at(frame.accepted)
+        } else if frame.offset != previous.offset {
+            frame.offset > previous.offset
+        } else {
+            return;
+        };
+        let Some(next) = frame
+            .anchors
+            .crossing(frame.accepted, frame.offset, forward)
+        else {
+            return;
+        };
+        if !self.confirms(next) {
+            return;
+        }
+        // Preserve any changes made through a clone during confirmation.
+        let mut latest = self.0.frame.get();
+        if latest.anchors == frame.anchors
+            && latest.offset == frame.offset
+            && latest.accepted == frame.accepted
+        {
+            latest.accepted = next;
+            self.0.frame.set(latest);
+        }
+    }
+
     /// Custom child scroll pipelines only: offer upward user input before the
     /// child. Positive Y points down. Returns the consumed delta in logical
     /// points. Forward only while gestures are enabled, never from a native
@@ -163,7 +222,7 @@ impl SheetState {
         let consumed = frame.drag_by(available_y);
         if consumed != 0.0 {
             frame.activity = Activity::NestedScroll;
-            self.0.frame.set(frame);
+            self.publish_movement(frame);
         }
         consumed
     }
@@ -197,8 +256,9 @@ impl SheetState {
             if !matches!(frame.activity, Activity::NestedScroll) {
                 return;
             }
-            if frame.offset == frame.anchors.at(frame.current) {
+            if frame.offset == frame.anchors.at(frame.settled) {
                 frame.activity = Activity::Idle;
+                frame.accepted = frame.settled;
                 self.0.frame.set(frame);
                 return;
             }
@@ -249,7 +309,7 @@ impl SheetState {
             drag.data = 0.0;
             return;
         } else {
-            if drag.data < 0.0 || frame.current == Hidden || !frame.anchors.measured() {
+            if drag.data < 0.0 || frame.settled == Hidden || !frame.anchors.measured() {
                 return;
             }
             if drag.data == 0.0 {
@@ -280,7 +340,8 @@ impl SheetState {
             frame.drag_by(drag.dy - last_y);
             frame.activity = Activity::Dragging { last_y: drag.dy };
         }
-        self.0.frame.set(frame);
+        self.publish_movement(frame);
+        let frame = self.0.frame.get();
         if drag.phase == Phase::Up && matches!(frame.activity, Activity::Dragging { .. }) {
             self.release(&frame, velocity, tx);
         } else {
@@ -293,7 +354,7 @@ impl Frame {
     fn accepts_nested_input(&self) -> bool {
         self.anchors.measured()
             && self.anchors.bottom() != Expanded
-            && self.current != Hidden
+            && self.settled != Hidden
             && !matches!(self.activity, Activity::Dragging { .. })
     }
 
@@ -314,7 +375,7 @@ impl Frame {
             Activity::Dragging { .. } | Activity::NestedScroll
         ) {
             self.activity = Activity::Moving {
-                to: self.current,
+                to: self.settled,
                 action: Action::Fling(0.0),
             };
             self.dirty = true;

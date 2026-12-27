@@ -90,7 +90,10 @@ enum Activity {
 #[derive(Clone, Copy)]
 struct Frame {
     anchors: Anchors,
-    current: SheetValue,
+    // SheetState.currentValue maps to Foundation's settledValue, whereas
+    // isVisible observes its currentValue as each crossing is accepted.
+    settled: SheetValue,
+    accepted: SheetValue,
     activity: Activity,
     modal: bool,
     reduced: bool,
@@ -142,7 +145,8 @@ impl SheetState {
     }
 
     /// Install a veto for programmatic and user transitions, shared by all
-    /// clones. A rejected drag settles back to its last resting value.
+    /// clones. Crossing an anchor during motion can also invoke this callback.
+    /// A rejected release settles back to its last resting value.
     #[must_use]
     pub fn confirm_value_change(self, confirm: impl Fn(SheetValue) -> bool + 'static) -> Self {
         self.0.confirm.replace(Rc::new(confirm));
@@ -151,7 +155,7 @@ impl SheetState {
 
     /// Last settled value, unchanged throughout a drag or animation.
     pub fn current_value(&self) -> SheetValue {
-        self.0.frame.get().current
+        self.0.frame.get().settled
     }
 
     /// Pending destination, or the nearest anchor while dragging.
@@ -159,14 +163,9 @@ impl SheetState {
         self.0.frame.get().target()
     }
 
-    /// Visibility tracks the nearest anchor as the sheet moves.
+    /// Visibility follows the last accepted anchor crossing during motion.
     pub fn is_visible(&self) -> bool {
-        let frame = self.0.frame.get();
-        if frame.anchors.measured() {
-            frame.anchors.closest(frame.offset) != Hidden
-        } else {
-            frame.current != Hidden
-        }
+        self.0.frame.get().accepted != Hidden
     }
 
     pub fn has_expanded_state(&self) -> bool {
@@ -237,18 +236,23 @@ impl SheetState {
         }
     }
 
+    fn confirms(&self, to: SheetValue) -> bool {
+        // The callback can read the state or replace itself through a clone.
+        let confirm = self.0.confirm.borrow().clone();
+        confirm(to)
+    }
+
     fn request(&self, to: SheetValue, action: Action) {
         if !self.0.enabled.contains(&to) {
             return;
         }
-        let confirm = self.0.confirm.borrow().clone();
-        let accepted = confirm(to);
+        let accepted = self.confirms(to);
         let mut frame = self.0.frame.get();
         if accepted {
             frame.activity = Activity::Moving { to, action };
         } else if matches!(action, Action::Fling(_)) {
             frame.activity = Activity::Moving {
-                to: frame.current,
+                to: frame.settled,
                 action,
             };
         } else {
@@ -290,11 +294,11 @@ impl SheetState {
         }
         frame.modal = modal && (frame.modal || anchors.measured());
         if !modal || mounting {
-            frame.alpha = f32::from(modal && frame.current != Hidden);
+            frame.alpha = f32::from(modal && frame.settled != Hidden);
             frame.scrim = ScalarMotion::Rest(frame.alpha);
         }
-        self.0.frame.set(frame);
-        if mounting && frame.current == Hidden && matches!(frame.activity, Activity::Idle) {
+        self.publish_movement(frame);
+        if mounting && frame.settled == Hidden && matches!(frame.activity, Activity::Idle) {
             self.show();
         }
         if frame.reduced && anchors.measured() {
@@ -323,23 +327,24 @@ impl SheetState {
             return Ok(false);
         }
         let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| MotionError::InvalidTime)?;
-        let before = (frame.offset, frame.alpha, frame.current);
+        let before = (frame.offset, frame.alpha, frame.settled);
         frame.advance(now)?;
-        let changed = frame.dirty || before != (frame.offset, frame.alpha, frame.current);
+        let changed = frame.dirty || before != (frame.offset, frame.alpha, frame.settled);
         frame.dirty = false;
         if frame.position.running(now) || frame.scrim.running(now) {
             tx.wake_after(Duration::ZERO);
         }
-        self.0.frame.set(frame);
+        self.publish_movement(frame);
         Ok(changed)
     }
 }
 
 impl Frame {
-    fn new(current: SheetValue) -> Self {
+    fn new(settled: SheetValue) -> Self {
         Self {
             anchors: Anchors::default(),
-            current,
+            settled,
+            accepted: settled,
             activity: Activity::Idle,
             modal: false,
             reduced: false,
@@ -355,7 +360,7 @@ impl Frame {
 
     fn target(&self) -> SheetValue {
         match self.activity {
-            Activity::Idle => self.current,
+            Activity::Idle => self.settled,
             Activity::Dragging { .. } | Activity::NestedScroll => self.anchors.closest(self.offset),
             Activity::Moving { to, .. } => to,
         }
@@ -371,7 +376,8 @@ impl Frame {
             || matches!(self.activity, Activity::Idle)
         {
             self.cancel_drag();
-            self.offset = anchors.at(self.current);
+            self.accepted = self.settled;
+            self.offset = anchors.at(self.settled);
         } else if matches!(self.activity, Activity::Moving { .. })
             && self.anchors.scale == anchors.scale
         {
@@ -389,7 +395,8 @@ impl Frame {
     fn finish(&mut self) {
         if let Activity::Moving { to, action } = self.activity {
             self.dismissed |= to == Hidden && matches!(action, Action::Dismiss | Action::Fling(_));
-            self.current = to;
+            self.settled = to;
+            self.accepted = to;
             self.activity = Activity::Idle;
             self.offset = self.anchors.at(to);
             self.position = ScalarMotion::Rest(self.offset * self.anchors.scale);
