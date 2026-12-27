@@ -398,8 +398,12 @@ impl ButtonGroup {
     /// requests a rebuild for changed button geometry or a new pixel width.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
         let mut state = self.state.borrow_mut();
+        // A delayed touch can publish its first press in this poll, even when
+        // no indication, corner or elevation change will request another frame.
+        // Hidden buttons still need to cancel pending contacts and held keys.
+        let mut rebuild = state.poll_buttons(tx)?;
         if !tx.window_visible() {
-            return state.poll_buttons(tx);
+            return Ok(false);
         }
         let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| RippleError::InvalidTime)?;
         let animate = state.members.len() > 1 && self.expanded_ratio > 0.0 && !state.reduced;
@@ -428,7 +432,6 @@ impl ButtonGroup {
             };
             next.push((motion, cursor));
         }
-        let mut rebuild = state.poll_buttons(tx)?;
         let mut changed = false;
         for (member, (motion, cursor)) in state.members.iter_mut().zip(next) {
             changed |= motion.progress != member.motion.progress;

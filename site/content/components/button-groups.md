@@ -25,8 +25,10 @@ With `view_with_overflow`, use `slot.index` to find the first hidden action. Con
 
 ## Interaction
 
-Call `state.group.poll(tx)` once per row. Call `clear()` before replacing, reordering or removing actions. The group tracks them by index.
+Call `state.group.poll(tx)` once per row and rebuild when it returns `Ok(true)`. Call `clear()` before replacing, reordering or removing actions. The group tracks them by index.
+
+`slot.button` animates an outlined choice’s border as selection changes. For enabled, unchecked choices, `slot.icon_button` uses `on_surface_variant` for standard and outlined icons and `outline_variant` for the border.
 
 ## Accessibility
 
-Use `checked` for choices. Omit it for commands like **Previous** and **Next**. Give each slot enough resting width for its label.
+Use `checked` for choices. Omit it for commands like **Previous** and **Next**. Give each slot enough resting width for its label. Space activates on release. Press Escape or move focus before releasing Space to cancel.
