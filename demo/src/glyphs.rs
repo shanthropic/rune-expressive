@@ -123,3 +123,47 @@ pub static PACK: [Icon; 2] = [
         body: r#"<g stroke="currentColor" stroke-width="2" fill="none"><rect x="4" y="4" width="16" height="16" rx="3"/><path stroke-linecap="round" stroke-linejoin="round" d="M8 12L11 15L16 9"/></g>"#,
     },
 ];
+
+pub static RAIL_MENU: Icon = Icon {
+    name: "rail-menu",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 6H20M4 12H16M4 18H20"/>"#,
+};
+pub static CAMP: Icon = Icon {
+    name: "camp",
+    view: 24.0,
+    body: r#"<path stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-linecap="round" d="M10 3L21 20H3L14 3M8 20L12 13L16 20"/>"#,
+};
+
+pub static PEAKS: Icon = Icon {
+    name: "guide-peaks",
+    view: 120.0,
+    body: r#"<g fill="currentColor">
+        <circle cx="60" cy="60" r="58" opacity=".09"/>
+        <circle cx="82" cy="37" r="16" opacity=".48"/>
+        <path d="M8 89L45 24L82 89Z"/>
+        <path d="M35 90L78 53L112 90Z" opacity=".56"/>
+        <path d="M29 98H88M43 105H71" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+    </g>"#,
+};
+pub static TENT: Icon = Icon {
+    name: "guide-tent",
+    view: 120.0,
+    body: r#"<g fill="currentColor">
+        <circle cx="60" cy="60" r="58" opacity=".09"/>
+        <path d="M49 16A16 16 0 1 0 63 40A19 19 0 0 1 49 16Z" opacity=".6"/>
+        <path d="M71 60L89 22L106 60H100L112 85H66L78 60Z" opacity=".35"/>
+        <path d="M9 91L37 50L64 91H50L37 69L24 91ZM42 50H68L95 91H69Z"/>
+        <path d="M40 99H82" stroke="currentColor" stroke-linecap="round" stroke-width="4"/>
+    </g>"#,
+};
+pub static SHORE: Icon = Icon {
+    name: "guide-shore",
+    view: 120.0,
+    body: r#"<g fill="currentColor">
+        <circle cx="60" cy="60" r="58" opacity=".09"/>
+        <circle cx="62" cy="49" r="24" opacity=".36"/>
+        <path d="M7 70Q23 37 51 59L64 70ZM58 70Q91 31 113 70Z"/>
+        <path d="M17 79H51M64 79H103M31 88H83M45 97H67" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+    </g>"#,
+};

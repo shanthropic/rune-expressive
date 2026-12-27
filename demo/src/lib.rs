@@ -5,6 +5,7 @@ mod glyphs;
 mod lists;
 mod map;
 mod menus;
+mod navigation;
 
 use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el, icon, row, text};
 use rune_expressive::{
@@ -68,6 +69,7 @@ struct Examples {
     plan: lists::Plan,
     map: map::Settings,
     route: menus::Route,
+    destination: usize,
     count: u32,
     last: String,
 }
@@ -93,7 +95,7 @@ struct State {
     viewport: ScrollViewport,
     sizes: ButtonGroup,
     periods: ButtonGroup,
-    navigation: ButtonGroup,
+    period_steps: ButtonGroup,
     buttons: [ButtonInteractions; 5],
     icons: [ButtonInteractions; 4],
     split: [ButtonInteractions; 2],
@@ -118,6 +120,7 @@ struct State {
     route_options: ButtonInteractions,
     route_popup: DropdownMenuPopup,
     style_popup: DropdownMenuPopup,
+    navigation: navigation::Controls,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -138,7 +141,7 @@ impl State {
             viewport: ScrollViewport::new(),
             sizes: ButtonGroup::connected(),
             periods: ButtonGroup::connected(),
-            navigation: ButtonGroup::new(),
+            period_steps: ButtonGroup::new(),
             buttons: Default::default(),
             icons: Default::default(),
             split: Default::default(),
@@ -167,6 +170,7 @@ impl State {
             style_popup: DropdownMenuPopup::new().focusable(false).position_provider(
                 DropdownMenuPopupPositionProvider::new(MenuAnchorPosition::End),
             ),
+            navigation: Default::default(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -194,7 +198,7 @@ impl State {
         }
         changed |= self.fab.poll_button(tx).map_err(demo_error)?;
         changed |= ButtonInteractions::poll_all(&self.extended, tx).map_err(demo_error)?;
-        for group in [&self.sizes, &self.periods, &self.navigation] {
+        for group in [&self.sizes, &self.periods, &self.period_steps] {
             changed |= group.poll(tx).map_err(demo_error)?;
         }
         changed |= self.toggle.poll(tx).map_err(demo_error)?;
@@ -204,6 +208,7 @@ impl State {
         changed |= self.route_options.poll_button(tx).map_err(demo_error)?;
         changed |= self.route_popup.poll(tx).map_err(demo_error)?;
         changed |= self.style_popup.poll(tx).map_err(demo_error)?;
+        changed |= self.navigation.poll(tx).map_err(demo_error)?;
         for indicator in &self.loading {
             changed |= indicator.poll(tx).map_err(demo_error)?;
         }
@@ -228,6 +233,7 @@ impl State {
         self.route_options.clear();
         self.route_popup.clear();
         self.style_popup.clear();
+        self.navigation.clear();
     }
 
     fn clear_feedback(&self) {
@@ -455,7 +461,7 @@ fn groups(
         })
     })?;
     let standard = s
-        .navigation
+        .period_steps
         .view(cx, &[ButtonGroupItem::new(104.0); 2], |cx, slot| {
             let previous = slot.index == 0;
             let button =
@@ -804,6 +810,7 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
         state.size = 1;
         state.enable_examples.clear();
         state.cancel_selection_input();
+        state.navigation.reset();
         state.clear_feedback();
     })?;
     // Keep the focused action in place when a longer status replaces a short one.
@@ -865,6 +872,8 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(lists::view(s, cx, scheme, width).map_err(demo_error)?)
         .child(map::view(s, cx, scheme, width, half).map_err(demo_error)?)
         .child(menus::view(s, cx, scheme, width).map_err(demo_error)?)
+        .child(navigation::bar(s, cx, scheme, width).map_err(demo_error)?)
+        .child(navigation::rail(s, cx, scheme, width).map_err(demo_error)?)
         .child(status(s, cx, scheme).map_err(demo_error)?))
 }
 
@@ -884,8 +893,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .focusable(true)
             .keyboard_focus_only()
             .scroll_margin(8.0);
-        // Both menus use window coordinates and must escape the viewport's clip.
-        let root = el().w_full().h_full().child(viewport);
+        // Mount the modal rail, its scrim and both menus outside the gallery clip.
+        let root = el().w_full().h_full().child(viewport).child(
+            navigation::modal(s, cx)
+                .expect("valid modal rail geometry")
+                .absolute(0.0, 0.0),
+        );
         menus::with_popups(s, cx, root).expect("valid route menu geometry")
     })
 }
