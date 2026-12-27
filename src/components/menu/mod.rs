@@ -307,6 +307,7 @@ impl DropdownMenuPopup {
             .role("menu")
             .labelled_by(anchor_key)
             .focus_group()
+            .preserve_focus_on_press(true)
             .no_focus_follows();
         if !expanded {
             // Keep the modal scope until removal so focus returns exactly once.

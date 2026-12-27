@@ -355,7 +355,6 @@ impl<S: 'static> MenuItem<S> {
         target = target
             .label(&self.slots.label)
             .focusable(self.enabled)
-            .keyboard_focus_only()
             .press_on_return()
             .disabled(!self.enabled)
             .motion(Spring::NONE)
@@ -406,13 +405,14 @@ impl<S: 'static> MenuItem<S> {
             )?;
             target = state
                 .input
-                .attach::<S>(target.on_press(self.on_click), true);
+                .attach::<S>(target.focus_on_press().on_press(self.on_click), true);
             visual = visual.child(state.input.overlay()?);
         } else {
             state.input.clear_with_source();
             // Rune needs a passive handler to block click-through on disabled
             // radio and checkbox targets without registering an action.
             target = target
+                .keyboard_focus_only()
                 .hit()
                 .on_hover_handler(TxHandler::any(|tx| tx.live_only()));
         }
