@@ -28,7 +28,9 @@ poll: Some(|state, _, tx| {
 
 `poll` can update live drawing and return `false`; that does not mean the indicator has stopped. Let its controller schedule motion. Call `state.loading.clear()` when removing it, and retain a separate controller for each visible indicator. The contained variant follows the same lifecycle. Reduced-motion settings are synchronized during view builds.
 
-Indeterminate loading combines spring-driven morphs with continuous rotation. A new morph starts on an animation frame; delayed frames do not skip unseen shapes. Keep the spring overshoot rather than clamping the morph to a rigid transition.
+Indeterminate loading combines spring-driven morphs with continuous rotation. Both pause while the window is hidden and resume from the last frame. A delayed frame does not skip unseen shapes.
+
+For a custom sequence, pass at least two polygons to `.polygons(...)`. Rebuilding the same ordered sequence on a retained controller preserves the current morph. Changing the shapes or their order starts a new cycle.
 
 ## Accessibility and web preview
 

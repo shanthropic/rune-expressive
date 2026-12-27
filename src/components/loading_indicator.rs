@@ -647,6 +647,14 @@ fn view<S: 'static>(
 }
 
 fn poll(state: &State, tx: &mut Tx) -> Result<bool, LoadingIndicatorError> {
+    if !tx.window_visible() {
+        // Rune polls on visibility changes. Rebase the clock on return so the
+        // hidden interval advances neither the morph nor the global rotation.
+        if let Some(active) = state.active.borrow_mut().as_mut() {
+            active.last_poll = None;
+        }
+        return Ok(false);
+    }
     if let Some(error) = state.paint_error.get() {
         return Err(error);
     }
