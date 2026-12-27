@@ -269,9 +269,9 @@ impl ToggleFloatingActionButton {
     }
 
     /// Like [`Self::view`], also passing checked progress: unchecked = 0 and
-    /// checked = 1, with spatial overshoot preserved. Content can switch glyphs
-    /// or shape at a threshold, as Compose's
-    /// `ToggleFloatingActionButtonScope.checkedProgress` does.
+    /// checked = 1, with spatial overshoot preserved. Colors stop at their
+    /// endpoints. Use a threshold to switch glyphs or shapes, as in Compose's
+    /// `ToggleFloatingActionButtonScope.checkedProgress`.
     pub fn view_with_progress<S: 'static>(
         &self,
         cx: &Cx<S>,
@@ -284,13 +284,15 @@ impl ToggleFloatingActionButton {
         self.state.spec.set(theme.motion(MotionRole::FastSpatial));
         let reduced = cx.is_reduced_motion();
         self.state.reduced.set(reduced);
-        let desired_changed = self.state.desired.replace(checked) != checked;
+        self.state.desired.set(checked);
         let initialized = self.state.initialized.replace(true);
 
+        let desired_progress = if checked { 1.0 } else { 0.0 };
         if !initialized || reduced {
-            let progress = if checked { 1.0 } else { 0.0 };
-            self.state.progress.set(ScalarMotion::Rest(progress));
-            self.state.presented.set(progress);
+            self.state
+                .progress
+                .set(ScalarMotion::Rest(desired_progress));
+            self.state.presented.set(desired_progress);
         }
         let progress = self.state.presented.get();
         let config = self.config;
@@ -377,6 +379,7 @@ impl ToggleFloatingActionButton {
             .focusable(true)
             .keyboard_focus_only()
             .press_on_return()
+            .press_on_space_release()
             .motion(Spring::NONE)
             .on_press(move |s: &mut S| on_checked_change(s, !checked));
         target = state.interactions.attach::<S>(target, true);
@@ -390,15 +393,20 @@ impl ToggleFloatingActionButton {
             .size(initial_size, initial_size)
             .child(target.center().child(visual));
 
-        if initialized && desired_changed && !reduced {
+        // A layout read can repeat the build before the first poll.
+        if self.state.progress.get().target() != desired_progress {
             aligned = aligned.child(crate::motion::poll_after_build());
         }
-        Ok(aligned)
+        Ok(super::with_direction(cx, aligned))
     }
 
     /// Advances the toggle transitions and indication. Returns true when the
     /// presented geometry or icon color changed and the app should rebuild.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        if !tx.window_visible() {
+            // Release held input and cancel delayed presses before suspending.
+            return self.state.interactions.poll_button(tx);
+        }
         let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| RippleError::InvalidTime)?;
         let target = if self.state.desired.get() { 1.0 } else { 0.0 };
         let mut motion = self.state.progress.get();
@@ -447,6 +455,8 @@ fn lerp(from: f32, to: f32, progress: f32) -> f32 {
 }
 
 fn lerp_color(from: Color, to: Color, progress: f32) -> Color {
+    // Compose's graphics lerp clamps the fraction before mixing Oklab lanes.
+    let progress = progress.clamp(0.0, 1.0);
     let a = from.to_vector();
     let b = to.to_vector();
     Color::from_vector(std::array::from_fn(|i| lerp(a[i], b[i], progress)))

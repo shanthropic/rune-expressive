@@ -21,7 +21,7 @@
 //! alpha motion. The optional `enabled` builder is an adapter extension;
 //! AndroidX FABs have no disabled parameter.
 
-use rune::{Color, Cx, El, el, text};
+use rune::{Color, Cx, Direction, El, el, text};
 
 use super::button::{
     ButtonElevation, ButtonFace, ButtonInteractions, ButtonShapes, ButtonSizing, button_direction,
@@ -31,7 +31,7 @@ use crate::color::{ColorScheme, material_copy_alpha};
 use crate::elevation::{AbsoluteTonalElevation, Elevation, apply_tonal_elevation};
 use crate::interaction::RippleError;
 use crate::layout::MinimumInteractiveComponentSize;
-use crate::shape::{Shape, ShapeRole, Shapes};
+use crate::shape::{LayoutDirection, Shape, ShapeRole, Shapes};
 use crate::theme::{SurfaceScope, TextStyleScope, ThemeValues};
 
 mod menu;
@@ -41,6 +41,16 @@ pub use menu::FloatingActionButtonMenuItem;
 pub use toggle::FloatingActionButtonAlignment;
 pub use toggle::ToggleFloatingActionButton;
 pub use toggle::ToggleFloatingActionButtonDefaults;
+
+// Let Rune mirror the menu's logical alignments, including the row inside an
+// animating clip. Without an explicit scope, inherit the parent's direction.
+fn with_direction<S: 'static>(cx: &Cx<S>, element: El) -> El {
+    match cx.provided::<LayoutDirection>().as_deref() {
+        Some(LayoutDirection::Ltr) => element.dir(Direction::Ltr),
+        Some(LayoutDirection::Rtl) => element.dir(Direction::Rtl),
+        None => element,
+    }
+}
 
 /// The four selected FAB layouts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
