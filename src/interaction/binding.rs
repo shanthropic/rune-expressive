@@ -33,6 +33,7 @@ pub struct IndicationBinding(RefCell<Option<Attachment>>);
 struct Attachment {
     factory: Option<RippleParameters>,
     receiver: PressInteractionReceiver,
+    offset: [f32; 2],
     input: Rc<Input>,
     ripple: RippleState,
     overlay_id: usize,
@@ -89,6 +90,21 @@ impl IndicationBinding {
         config: Option<ResolvedRipple>,
         layout: Option<RippleLayout>,
     ) -> Result<bool, RippleError> {
+        let size = layout.as_ref().map(|layout| layout.size);
+        self.sync_mapped(cx, source, config, layout, size, [0.0; 2])
+    }
+
+    // Input can cover a larger target than the ripple. Keep events in target
+    // coordinates until this visual consumes them, including keyboard presses.
+    pub(crate) fn sync_mapped<S: 'static>(
+        &self,
+        cx: &Cx<S>,
+        source: &PressInteractionSource,
+        config: Option<ResolvedRipple>,
+        layout: Option<RippleLayout>,
+        target_size: Option<[f32; 2]>,
+        offset: [f32; 2],
+    ) -> Result<bool, RippleError> {
         let factory = config.map(|c| RippleParameters {
             bounded: c.bounded,
             radius_dp: c.radius_dp,
@@ -98,7 +114,7 @@ impl IndicationBinding {
             enable_hover_indication: c.hovered_alpha.is_some(),
             enable_drag_indication: c.dragged_alpha.is_some(),
         });
-        let center = layout.as_ref().map(|layout| layout.size.map(|v| v * 0.5));
+        let center = target_size.map(|size| size.map(|v| v * 0.5));
         let sync = |ripple: &RippleState| {
             layout.map_or(Ok(false), |layout| ripple.sync(cx, config, layout))
         };
@@ -119,6 +135,7 @@ impl IndicationBinding {
             (slot.insert(new), changed)
         };
         attachment.input.center.set(center);
+        attachment.offset = offset;
         Ok(changed)
     }
 
@@ -314,7 +331,7 @@ impl IndicationBinding {
         };
         attachment
             .ripple
-            .poll_press_source(&mut attachment.receiver, tx)
+            .poll_mapped_source(&mut attachment.receiver, attachment.offset, tx)
     }
 
     /// Use when an earlier handler prevents this binding from seeing a release or focus loss.
@@ -464,6 +481,7 @@ impl Attachment {
         Self {
             factory,
             receiver,
+            offset: [0.0; 2],
             input,
             ripple,
             overlay_id: NEXT_OVERLAY.fetch_add(1, Ordering::Relaxed),

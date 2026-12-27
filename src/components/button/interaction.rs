@@ -336,14 +336,27 @@ impl ButtonInteractions {
         configuration: Option<ResolvedRipple>,
         layout: RippleLayout,
     ) -> Result<bool, RippleError> {
-        let changed = self.0.indication.sync_resolved(
+        self.sync_mapped(cx, configuration, layout.size, [0.0; 2], layout)
+    }
+
+    pub(in crate::components) fn sync_mapped<S: 'static>(
+        &self,
+        cx: &Cx<S>,
+        configuration: Option<ResolvedRipple>,
+        target_size: [f32; 2],
+        offset: [f32; 2],
+        layout: RippleLayout,
+    ) -> Result<bool, RippleError> {
+        let changed = self.0.indication.sync_mapped(
             cx,
             &self.0.source,
             configuration,
             Some(layout.clone()),
+            Some(target_size),
+            offset,
         )?;
         self.0.layout.replace(Some(ButtonLayout {
-            size: layout.size,
+            size: target_size,
             exact_width: true,
             explicit: Some(layout),
             configuration,
