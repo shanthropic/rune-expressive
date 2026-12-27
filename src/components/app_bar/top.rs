@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use rune::{Color, Cx, El, Live, Provided, Tx, row};
 
-use super::TopAppBarState;
+use super::{BarClip, TopAppBarState};
 use crate::motion::{
     ColorLane, MaterialEasing, MaterialValue, MotionError, MotionRole, MotionSpec,
 };
@@ -26,6 +26,9 @@ pub enum TopAppBarAlignment {
     #[default]
     Start,
     Center,
+    /// Material constrains title width by both paddings, then places the
+    /// title against the unpadded action width plus the start offset. Custom
+    /// horizontal padding can therefore put the title under the actions.
     End,
 }
 
@@ -101,7 +104,10 @@ impl TopAppBarDefaults {
 /// large flexible bars estimate its descent from the slot's resolved font;
 /// use [`TwoRowsTopAppBar`] to control the expanded bottom padding yourself.
 /// Inactive title copies are hidden from accessibility and made inert at the
-/// halfway point. Navigation and actions remain independent keyboard targets.
+/// halfway point. Navigation, actions and custom label slots that fall entirely
+/// outside the row are inert. Return each action separately: Rune exposes the
+/// slot's layout rectangle, not individual targets inside caller content or
+/// their animated paint transforms.
 pub struct TopAppBarScope {
     key: String,
     text: [[TextStyleScope; 2]; 2],
@@ -221,6 +227,7 @@ impl Kind {
 }
 
 type IconSlot<'a, S> = Box<dyn FnOnce(&mut Cx<S>) -> El + 'a>;
+type ActionSlot<'a, S> = Box<dyn FnOnce(&mut Cx<S>, &BarClip<'_>) -> El + 'a>;
 type TextSlot<'a, S> = Box<dyn FnMut(&mut Cx<S>, bool) -> El + 'a>;
 
 enum Label<'a, S: 'static> {
@@ -233,7 +240,7 @@ struct Bar<'a, S: 'static> {
     title: Label<'a, S>,
     subtitle: Option<Label<'a, S>>,
     navigation: Option<IconSlot<'a, S>>,
-    actions: Option<IconSlot<'a, S>>,
+    actions: Option<ActionSlot<'a, S>>,
     alignment: TopAppBarAlignment,
     colors: Option<TopAppBarColors>,
     expanded: Option<f32>,
@@ -294,8 +301,11 @@ macro_rules! top_bar {
                 mut self,
                 build: impl FnOnce(&mut Cx<S>) -> I + 'a,
             ) -> Self {
-                self.0.actions = Some(Box::new(move |cx| {
-                    row().items_center().justify_end().children(build(cx))
+                self.0.actions = Some(Box::new(move |cx, clip| {
+                    let actions = build(cx).into_iter().enumerate().map(|(i, action)| {
+                        clip.slot(cx, layout::ACTIONS, action, i)
+                    });
+                    row().items_center().justify_end().children(actions)
                 }));
                 self
             }
