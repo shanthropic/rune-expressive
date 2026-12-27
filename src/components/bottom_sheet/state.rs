@@ -221,10 +221,25 @@ impl SheetState {
 
     /// Back collapses an expanded sheet one step before dismissing it.
     pub fn back(&self) {
-        if self.current_value() == Expanded && self.has_partially_expanded_state() {
-            self.partial_expand();
+        if let Some((to, action)) = self.back_destination() {
+            self.request(to, action);
+        }
+    }
+
+    pub(super) fn can_go_back(&self) -> bool {
+        self.back_destination().is_some()
+    }
+
+    fn back_destination(&self) -> Option<(SheetValue, Action)> {
+        if !self.is_visible() {
+            None
+        } else if self.current_value() == Expanded && self.has_partially_expanded_state() {
+            Some((PartiallyExpanded, Action::Hide))
         } else {
-            self.dismiss();
+            self.0
+                .enabled
+                .contains(&Hidden)
+                .then_some((Hidden, Action::Dismiss))
         }
     }
 

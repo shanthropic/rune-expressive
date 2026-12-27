@@ -143,7 +143,8 @@ impl BottomSheet {
         }
     }
 
-    /// Enable Escape and platform Back while visible. Defaults to `true`.
+    /// Handle Escape and platform Back while visible with an enabled lower
+    /// destination. Otherwise the event passes through. Defaults to `true`.
     pub fn back_handler_enabled(mut self, enabled: bool) -> Self {
         self.sheet.back = enabled;
         self

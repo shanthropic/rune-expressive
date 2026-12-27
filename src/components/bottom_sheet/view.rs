@@ -205,7 +205,7 @@ impl Sheet {
                 back.snap(0.0);
                 input.clear_with_source();
             });
-        if self.back && state.is_visible() {
+        if self.back && state.has_expanded_state() && state.can_go_back() {
             host = scope.back.bind::<S>(host, state);
         } else if modal {
             // Even when dismissal is disabled, Back cannot reach the page
