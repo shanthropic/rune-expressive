@@ -4,7 +4,8 @@
 //! Retained Material indication attachment and Rune input observation.
 
 use std::cell::{Cell, Ref, RefCell};
-use std::rc::Rc;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rune::{
@@ -18,6 +19,8 @@ use super::{
 };
 use crate::color::ContentColor;
 use crate::theme::ThemeValues;
+
+const INPUT_MARKER: &str = "material-indication-input-";
 
 /// One retained indication per visual. Call [`Self::sync`] on each build, append
 /// the returned live overlay after the content and call [`Self::poll`] in the app
@@ -176,8 +179,8 @@ impl IndicationBinding {
     /// The gesture owner supplies pointer presses, release outside, drag starts
     /// and scroll handoff. Set `suppress_default_ring` for Material focus visuals.
     /// A private zero-size child preserves caller keys while identifying direct
-    /// focus. If focus exists on mount, inspect the presented elements once to
-    /// find the marker's parent, excluding focused inline links. Activation-key
+    /// focus. When focus exists, mounts share one pass over presented elements
+    /// to find their markers' parents, excluding focused inline links. Activation-key
     /// down checks Rune's direct-focus flag. No element inspection runs while
     /// idle or on animation-only polls.
     pub fn bind_input(&self, target: El, suppress_default_ring: bool) -> El {
@@ -204,14 +207,13 @@ impl IndicationBinding {
         let down = input();
         let up = input();
         let mounted = input();
-        let marker = format!("material-indication-input-{}", attachment.overlay_id);
-        let mount_marker = marker.clone();
+        let marker = attachment.overlay_id;
         let target = target
             // A private, layout-neutral child identifies its parent without
             // taking the caller's key or using Rune's hidden path-bind API.
             .child(
                 rune::el()
-                    .key(marker)
+                    .key(format!("{INPUT_MARKER}{marker}"))
                     .absolute(0.0, 0.0)
                     .size(0.0, 0.0)
                     .inert()
@@ -226,16 +228,7 @@ impl IndicationBinding {
                             }
                             return;
                         }
-                        let weak = mounted.clone();
-                        let marker = mount_marker.clone();
-                        tx.read_elements_erased(move |_, elements, tx| {
-                            tx.live_only();
-                            if let Some(input) = weak.upgrade()
-                                && let Some(focused) = owns_focus(elements, &marker)
-                            {
-                                input.sync_focus(focused, tx);
-                            }
-                        });
+                        sync_mounted_focus(tx, marker, mounted.clone());
                     })),
             )
             .chain_on_hover_change_handler(BoolHandler::any(move |inside, tx| {
@@ -423,25 +416,54 @@ impl IndicationBinding {
     }
 }
 
-// ElementInfo publishes inline links as separate focused entries and clears
-// their text host's focused flag. The marker's immediate parent therefore
-// distinguishes direct control focus from descendant and inline-link focus,
-// including duplicate keys and keys requiring Rune's canonical path encoding.
-// Returns None when the marker is not yet presented so mount checks never
-// falsely blur a focused control during deliver_mounts before step_motion.
-fn owns_focus(elements: &[rune::ElementInfo], marker: &str) -> Option<bool> {
-    let target = elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some(marker) && !element.exiting)
-        .and_then(|element| element.parent)
-        .and_then(|parent| elements.get(parent))?;
-    Some(
-        target.focused
-            && !target.inert
-            && !target.disabled
-            && !target.exiting
-            && target.role != "textbox",
-    )
+// Rune merges the mount handlers' deferred reads. The read owns the batch;
+// once it runs (or is discarded) the next mount starts a fresh one. Commit
+// generations are thread-wide across windows. Never retain a presented tree.
+fn sync_mounted_focus(tx: &mut Tx, marker: usize, input: Weak<Input>) {
+    type Batch = RefCell<HashMap<usize, Weak<Input>>>;
+    thread_local! {
+        static PENDING: RefCell<(u64, Weak<Batch>)> = const { RefCell::new((0, Weak::new())) };
+    }
+    let generation = rune::commit_generation();
+    PENDING.with_borrow_mut(|(last, pending)| {
+        if *last == generation
+            && let Some(batch) = pending.upgrade()
+        {
+            batch.borrow_mut().insert(marker, input);
+            return;
+        }
+        let batch = Rc::new(RefCell::new(HashMap::from([(marker, input)])));
+        *last = generation;
+        *pending = Rc::downgrade(&batch);
+        tx.read_elements_erased(move |_, elements, tx| {
+            tx.live_only();
+            let mut markers = batch.take();
+            for element in elements {
+                if !element.exiting
+                    && let Some(key) = element.key.as_deref()
+                    && let Some(id) = key.strip_prefix(INPUT_MARKER)
+                    && let Ok(id) = id.parse::<usize>()
+                    && let Some(input) = markers.remove(&id).and_then(|weak| weak.upgrade())
+                    && let Some(target) = element.parent.and_then(|i| elements.get(i))
+                {
+                    // Inline links have their own focused entry. Only direct
+                    // parent focus counts. An absent marker may simply be too
+                    // new for this snapshot, so leave its focus untouched.
+                    input.sync_focus(
+                        target.focused
+                            && !target.inert
+                            && !target.disabled
+                            && !target.exiting
+                            && target.role != "textbox",
+                        tx,
+                    );
+                }
+                if markers.is_empty() {
+                    break;
+                }
+            }
+        });
+    });
 }
 
 impl Attachment {
