@@ -307,7 +307,7 @@ impl<S: 'static> DropdownMenuGroup<S> {
             // Only transitions after the first entry can change the outline.
             if let Some(previous) = hover.get() {
                 hover.set(Some(inside));
-                if inside != previous {
+                if inside != previous && tx.window_visible() {
                     tx.wake_after(Duration::ZERO);
                 }
             } else if inside {
