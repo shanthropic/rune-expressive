@@ -1,6 +1,6 @@
 # Selected Material 3 Expressive components
 
-**33 selected** · [18 added](#added) · [1 deferred](#deferred) · [14 planned](#planned)
+**27 selected** · [18 added](#added) · [1 deferred](#deferred) · [8 planned](#planned)
 
 Only the [selected components](#selected-components) are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
 
@@ -39,16 +39,10 @@ Only the [selected components](#selected-components) are in scope. **Wait for an
 | 2 | [Search][search] | Expressive |
 | 3 | [Toggle buttons][toggles] | Expressive |
 | 4 | [Chips][chips] | Expressive |
-| 5 | [Checkboxes][checkboxes] | Shared |
-| 6 | [Sliders][sliders] | Expressive |
-| 7 | [Tooltips][tooltips] | Shared |
-| 8 | [Dialogs][dialogs] | Shared |
-| 9 | [Snackbars][snackbars] | Shared |
-| 10 | [Floating toolbars][toolbars] | Expressive |
-| 11 | [Navigation suite scaffold][suite] | Expressive |
-| 12 | [Scroll field][scroll-field] | Expressive |
-| 13 | [Time pickers][time] | Expressive |
-| 14 | [Pull-to-refresh][refresh] | Expressive |
+| 5 | [Floating toolbars][toolbars] | Expressive |
+| 6 | [Scroll field][scroll-field] | Expressive |
+| 7 | [Time pickers][time] | Expressive |
+| 8 | [Pull-to-refresh][refresh] | Expressive |
 
 The [selection table](#selected-components) also marks six planned improvements to existing families. These count under their current entries.
 
@@ -58,7 +52,7 @@ Use the latest Expressive or modern API in [AndroidX Material3 `1.6.0-alpha03`][
 
 - **When an Expressive variant exists, use it exclusively.** Check the exact overload, its defaults, the [tokens][tokens] it consumes, and the [samples][samples]. Look for `@material3expressive` and [catalog examples][catalog] marked `isExpressive = true`. Some designs require explicit styling on a shared API. Use an experimental API when it provides the current design. Skip deprecated, hidden, and legacy overloads even if they carry an Expressive annotation.
 - Follow the component's actual behavior. For example, the Expressive FAB menu uses `FabMenuBaselineTokens` internally. A shared token name does not authorize a baseline variant. Never expose a baseline or old design as a default, option, or fallback.
-- Use shared APIs only for selected components without a separate Expressive variant at this pin: bottom sheets, checkboxes, dialogs, divider, radio button, snackbars, switches and tooltips. Apply the [Expressive theme][theme] and the component's own defaults.
+- Use shared APIs only for selected components without a separate Expressive variant at this pin: bottom sheets, divider, radio button and switches. Apply the [Expressive theme][theme] and the component's own defaults.
 - A slot, sample, or internal dependency does not expand the selection. Reuse existing foundations or accept caller content. For example, a split button can expose a trailing action without implementing a menu. Apply the vertical menu rule to overflow menus too, even where an upstream sample or component uses `DropdownMenu`.
 
 The short navigation bar and wide navigation rail share [item measurement, indication and selection motion][navigation-item].
@@ -81,13 +75,9 @@ Component names link to the implementation references. The Kotlin names identify
 | [Loading indicator][loading] | Use `LoadingIndicator` or `ContainedLoadingIndicator` with the [official morph sequences][polygons]. Determinate progress morphs a rotated circle into `SoftBurst`. Indeterminate loading cycles through seven shapes with the component's [spring and rotation][loading-motion]. |
 | [Progress indicators][progress] | Use `LinearWavyProgressIndicator` and `CircularWavyProgressIndicator` for determinate and indeterminate progress. Preserve the [default amplitude function][amplitude], including its zero targets at or below 10% and at or above 95%. Exclude the flat variants. |
 | [Pull-to-refresh][refresh] | Use `PullToRefreshBox` with `enabled` and `threshold` (80 dp by default). Share `PullToRefreshState` with the [morphing loading indicator][refresh-indicator]. Explicitly replace the default spinner. Follow the [scroll and release behavior][refresh-scroll] and document any Rune gesture handoff limits. |
-| [Snackbars][snackbars] | Use `Snackbar` with [SnackbarHost and SnackbarHostState][snackbar-host]. Queue one visible message at a time. Default `showSnackbar` to short duration without an action label and indefinite duration with one. Preserve action and dismissal results. |
-| [Tooltips][tooltips] | Use `TooltipBox` with `PlainTooltip` or `RichTooltip`. Start hidden and nonpersistent. Use the [position provider][tooltip-position] that accepts `TooltipAnchorPosition`. Skip deprecated providers. |
 | [Navigation bar][bar] | Use `ShortNavigationBar` and `ShortNavigationBarItem`. Default to equal item weights and icons above labels. Centered arrangement and start icons belong to the same API. Exclude the older `NavigationBar` family. |
 | [Navigation rail][rail] | Use `WideNavigationRail` with `contentPadding` and [WideNavigationRailItem][rail-item] with `indicatorPadding`. [State starts collapsed][rail-state]. Icons move from top to start on expansion. Use [ModalWideNavigationRail][modal-rail] for modal presentation. Exclude the older `NavigationRail` family. |
-| [Navigation suite scaffold][suite] | Use `NavigationSuiteScaffold` with `navigationItems` and `NavigationSuiteItem`. Follow [navigationSuiteType][suite-type]: compact width selects the compact short bar; otherwise tabletop posture or compact height selects the medium short bar. Use the collapsed wide rail elsewhere and allow explicit expansion. Exclude legacy bars, rails and drawers. |
 | [Bottom sheets][bottom] | `BottomSheet` renders in the layout without an automatic scrim. [ModalBottomSheet][modal] owns the scrim and focus. Use [rememberBottomSheetState][sheet-state] with `initialValue` and `enabledValues` for both. Skip the deprecated modal and standard state factories. |
-| [Dialogs][dialogs] | Use `AlertDialog` with confirmation, optional dismissal, icon, title and text slots. Use `BasicAlertDialog` for caller-defined content. Keep modal focus and dismissal requests separate from button actions. Skip the deprecated content-only `AlertDialog`. |
 | [Side sheets][side-spec] | Selected, with a source gap. The pinned Compose Material3 module has no `SideSheet` API. Use the official side sheet specification to verify the requested presentation and logical start/end behavior. Use [the web port][side-web] in `sources/material/src/components/side-sheet/` for comparison only. Do not substitute a navigation rail or drawer. |
 | [App bars][app-bars] | Use the `TopAppBar` overload with subtitle and title alignment, [MediumFlexibleTopAppBar][medium-bar], [LargeFlexibleTopAppBar][large-bar], or [TwoRowsTopAppBar][two-rows]. For bottom placement use [FlexibleBottomAppBar][bottom-bar]. Skip the older fixed layouts. **Planned:** [AppBarRow][app-bar-row] for adaptive action overflow into a vertical menu. |
 | [Lists][lists] | **Segmented lists by default.** Use `SegmentedListItem`, `segmentedColors()`, [`segmentedShapes(index, count)`][list-shapes], and `ListItemDefaults.SegmentedGap`. Apply the correct outer corners for a single item and for the first and last items. Exclude the old `headlineContent` API. |
@@ -96,8 +86,6 @@ Component names link to the implementation references. The Kotlin names identify
 | [Text fields][fields] | Default to filled `TextField`. For filled and [outlined][outlined-field] fields, explicitly set [`roundedShape`, `tonalColors()` and `TextFieldLabelPosition.Inside()`][field-style] using the matching defaults object. Apply the same styles to [SecureTextField and OutlinedSecureTextField][secure-fields]. Use a 56 dp minimum height. Exclude underlines and cutout labels. For [connected fields][connected-fields] use 12 dp outer corners, 4 dp inner corners and 2 dp gaps. |
 | [Search][search] | Share `SearchBarState` and the input field between the collapsed `SearchBar` and expanded results. Pair `ExpandedFullScreenContainedSearchBar` with `rememberContainedSearchBarState`, or [ExpandedDockedSearchBarWithGap][docked] with `rememberSearchBarWithGapState`. Exclude divided and deprecated search APIs. |
 | [Chips][chips] | Use the `ChipShapes` overloads of `FilterChip`, [ElevatedFilterChip][elevated-chip] and [InputChip][input-chip] with tonal colors. Animate between resting, pressed and selected shapes. Exclude single-shape overloads, assist and suggestion chips. |
-| [Checkboxes][checkboxes] | Use `Checkbox` for binary values and `TriStateCheckbox` for an indeterminate state. Use `CheckboxDefaults.colors()` and default strokes. Omit the handler when the parent row owns activation. |
-| [Sliders][sliders] | Use `SliderState` and `onValueChange` for [centered and track-icon sliders][slider-samples] and [VerticalSlider][vertical-slider]. Use `SliderDefaults.CenteredTrack` for centered values in either orientation. Vertical values increase top to bottom by default. Exclude legacy and range sliders. |
 | [Scroll field][scroll-field] | Use `rememberScrollFieldState` and the `ScrollField` overload with `contentDescription` and `fieldAccessibilityDescription`. Preserve wrapping, snapping, selection animation and configurable fling behavior for numbers, units and time. |
 | [Time pickers][time] | Use the `TimePickerShapes` overloads of `TimePicker`, `TimeInput` and `TimeScroll` with vibrant colors. Share state across [switchable and uncontained modes][time-modes]. Use [VibrantTimePickerDialog][time-dialog] for modal presentation. Exclude baseline pickers and dialogs. |
 | [Radio button][radio] | Use `RadioButton` with caller-owned selection. Animate the dot with `FastSpatial` and enabled color with `DefaultEffects`. When the parent row handles selection, pass no click handler to the indicator so there is one interactive target. |
@@ -136,22 +124,15 @@ Component names link to the implementation references. The Kotlin names identify
 [refresh]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/pulltorefresh/PullToRefresh.kt#L139-L169
 [refresh-indicator]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/pulltorefresh/PullToRefresh.kt#L643-L695
 [refresh-scroll]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/pulltorefresh/PullToRefresh.kt#L307-L411
-[snackbars]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Snackbar.kt#L101-L251
-[snackbar-host]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/SnackbarHost.kt#L63-L241
-[tooltips]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Tooltip.kt#L169-L451
-[tooltip-position]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Tooltip.kt#L741-L751
 [bar]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/ShortNavigationBar.kt#L94-L284
 [navigation-item]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/NavigationItem.kt
 [rail]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/WideNavigationRail.kt#L159-L186
 [modal-rail]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/WideNavigationRail.kt#L524-L733
 [rail-item]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/WideNavigationRail.kt#L846-L865
 [rail-state]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/WideNavigationRailState.kt#L83-L91
-[suite]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3-adaptive-navigation-suite/src/commonMain/kotlin/androidx/compose/material3/adaptive/navigationsuite/NavigationSuiteScaffold.kt#L193-L232
-[suite-type]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3-adaptive-navigation-suite/src/commonMain/kotlin/androidx/compose/material3/adaptive/navigationsuite/NavigationSuiteScaffold.kt#L1168-L1181
 [bottom]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/BottomSheet.kt#L70-L136
 [modal]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/ModalBottomSheet.kt#L94-L111
 [sheet-state]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/SheetDefaults.kt#L714-L734
-[dialogs]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/AlertDialog.kt#L93-L152
 [side-spec]: https://m3.material.io/components/side-sheets/specs
 [side-web]: https://github.com/floor/material/blob/fb3661eede1011286667f4943f5fd3d8b812dd9e/src/components/side-sheet/constants.ts#L3-L42
 [app-bars]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/AppBar.kt#L438-L454
@@ -176,10 +157,6 @@ Component names link to the implementation references. The Kotlin names identify
 [chips]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Chip.kt#L727-L760
 [elevated-chip]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Chip.kt#L1002-L1035
 [input-chip]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Chip.kt#L1295-L1332
-[checkboxes]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Checkbox.kt#L93-L217
-[sliders]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Slider.kt#L297-L333
-[slider-samples]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/samples/src/main/java/androidx/compose/material3/samples/SliderSamples.kt#L216-L436
-[vertical-slider]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Slider.kt#L449-L492
 [scroll-field]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/ScrollField.kt#L164-L254
 [time]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/TimePicker.kt#L295-L478
 [time-modes]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/samples/src/main/java/androidx/compose/material3/samples/TimePickerSamples.kt#L307-L457
