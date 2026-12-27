@@ -3,7 +3,7 @@
 
 //! `TopAppBarMeasurePolicy`, using bounded flex rows and scoped layout reads.
 
-use rune::{Color, Cx, Direction, Easing, El, Spring, TxHandler, col, row, text};
+use rune::{Color, Cx, Direction, Easing, El, Spring, TextStyle, TxHandler, col, row, text};
 
 use super::super::rounded;
 use super::{
@@ -16,6 +16,21 @@ const NAVIGATION: &str = "material-navigation";
 const ACTIONS: &str = "material-actions";
 const TITLES: [&str; 2] = ["material-upper-title", "material-lower-title"];
 const TOP_TITLE_ALPHA: Easing = Easing::cubic(0.8, 0.0, 0.8, 0.15);
+
+type MetricsKey = (u64, (u64, u64));
+
+fn metrics_key() -> Option<MetricsKey> {
+    let stamp = rune::text::metrics_stamp()?;
+    Some((rune::text::font_epoch(), stamp))
+}
+
+pub(super) struct BaselineMeasurement {
+    metrics: MetricsKey,
+    font: TextStyle,
+    scale: f32,
+    sample: Box<str>,
+    below: f32,
+}
 
 struct RowLayout {
     height: f32,
@@ -75,7 +90,7 @@ impl RowLayout {
                 Some(label) => (label, subtitle),
                 None => (&bar.title, title),
             };
-            (baseline_padding - label.below_baseline(cx, role))
+            (baseline_padding - label.below_baseline(cx, scope, role))
                 .max(0.0)
                 .min(full - height)
         } else {
@@ -142,7 +157,7 @@ impl<S: 'static> Label<'_, S> {
         })
     }
 
-    fn below_baseline(&self, cx: &Cx<S>, role: TypographyRole) -> f32 {
+    fn below_baseline(&self, cx: &Cx<S>, scope: &TopAppBarScope, role: TypographyRole) -> f32 {
         let style = ThemeValues::current(cx).text_style(role);
         let scale = cx.env().scale;
         let Ok(font) = TextStyleScope::current(cx)
@@ -157,9 +172,35 @@ impl<S: 'static> Label<'_, S> {
             Self::Text(value) => value.as_str(),
             Self::Custom(_) => "H",
         };
-        rune::text::measure_line_metrics(sample, font, None)
+        let metrics = metrics_key();
+        if let Some(cached) = scope.baseline.borrow().as_ref()
+            && Some(cached.metrics) == metrics
+            && cached.font == font
+            && cached.scale == scale
+            && cached.sample.as_ref() == sample
+        {
+            return cached.below;
+        }
+
+        let below = rune::text::measure_line_metrics(sample, font, None)
             .first()
-            .map_or(0.0, |line| rounded(line.block_max - line.baseline, scale))
+            .map_or(0.0, |line| rounded(line.block_max - line.baseline, scale));
+        // Shaping can start a fallback load or change the font collection.
+        // Only retain measurements made with settled, unchanged fonts.
+        if let Some(metrics) = metrics
+            && metrics_key() == Some(metrics)
+        {
+            scope.baseline.replace(Some(BaselineMeasurement {
+                metrics,
+                font,
+                scale,
+                sample: sample.into(),
+                below,
+            }));
+        } else {
+            scope.baseline.take();
+        }
+        below
     }
 }
 

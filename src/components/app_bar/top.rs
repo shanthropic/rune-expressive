@@ -106,6 +106,7 @@ impl TopAppBarDefaults {
 pub struct TopAppBarScope {
     key: String,
     text: [[TextStyleScope; 2]; 2],
+    baseline: RefCell<Option<layout::BaselineMeasurement>>,
     icons: [RefCell<Option<Provided<ContentColor>>>; 2],
     fill: RefCell<Option<ContainerMotion>>,
 }
@@ -116,6 +117,7 @@ impl Default for TopAppBarScope {
         Self {
             key: format!("material-top-bar-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
             text: Default::default(),
+            baseline: RefCell::new(None),
             icons: Default::default(),
             fill: RefCell::new(None),
         }
