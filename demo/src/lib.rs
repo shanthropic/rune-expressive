@@ -331,10 +331,10 @@ fn buttons(
     let sizes = std::array::from_fn::<_, 5, _>(|i| ButtonGroupItem::new(50.0).checked(i == s.size));
     let picker = s.sizes.view(cx, &sizes, |cx, slot| {
         let i = slot.index;
-        let button = Button::filled(SIZES[i]);
-        slot.button(cx, button.size(ButtonSize::ExtraSmall), move |state| {
-            state.size = i
-        })
+        let button = Button::filled(SIZES[i])
+            .size(ButtonSize::ExtraSmall)
+            .enabled(s.enabled);
+        slot.button(cx, button, move |state| state.size = i)
     })?;
     let mut examples = row().w_full().flex_wrap().gap(10.0).items_center();
     for (i, (name, style)) in [
