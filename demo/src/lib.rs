@@ -282,15 +282,19 @@ fn control_label(cx: &Cx<State>, name: &str) -> El {
         .a11y_hidden()
 }
 
-fn modal_trigger(button: El, key: &'static str, expanded: bool) -> El {
-    button
+// Modal autofocus and focus return can land outside a short scroll viewport.
+fn reveal_on_focus(control: El, key: &'static str) -> El {
+    control
         .key(key)
         .chain_on_focus_change(move |_: &mut State, focused, tx| {
-            // Resizing or changing fonts can move the trigger behind a dialog.
             if focused {
                 tx.scroll_into_view(key);
             }
         })
+}
+
+fn modal_trigger(button: El, key: &'static str, expanded: bool) -> El {
+    reveal_on_focus(button, key)
         .has_popup(rune::HasPopup::Dialog)
         .expanded(expanded)
 }

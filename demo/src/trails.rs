@@ -7,7 +7,7 @@ use rune_expressive::{
     TypographyStyle, text, text_with_style,
 };
 
-use super::{State, control_label, demo_error, glyphs, panel};
+use super::{State, control_label, demo_error, glyphs, panel, reveal_on_focus};
 
 const BARS: [&str; 4] = ["Small", "Medium flexible", "Large flexible", "Two rows"];
 const MODAL_TRIGGER: &str = "choose-trail";
@@ -517,6 +517,7 @@ pub(super) fn modal(s: &State, cx: &mut Cx<State>) -> Result<Option<El>, String>
                 s.demo.record(trail.name);
             })
             .map_err(demo_error)?;
+        let radio = reveal_on_focus(radio, trail.name);
         let radio = if selected && !s.demo.trails.partial_modal {
             radio.autofocus()
         } else {
@@ -557,7 +558,7 @@ pub(super) fn modal(s: &State, cx: &mut Cx<State>) -> Result<Option<El>, String>
                             "Choose a trail",
                             ThemeValues::current(cx).typography.title_medium,
                         ))
-                        .child(done),
+                        .child(reveal_on_focus(done, "trail-picker-done")),
                 )
                 .child(options);
             picker
