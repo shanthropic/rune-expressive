@@ -3,7 +3,7 @@
 
 //! Measurement, surface composition, and input for both sheet presentations.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -29,6 +29,7 @@ pub struct BottomSheetScope {
     key: String,
     surface: SurfaceScope,
     handle: ButtonInteractions,
+    focus: Rc<SheetFocus>,
     dialog_open: Cell<bool>,
     alternate_key: Cell<bool>,
     back: Rc<PredictiveBack>,
@@ -41,6 +42,7 @@ impl Default for BottomSheetScope {
             key: format!("material-sheet-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
             surface: SurfaceScope::new(),
             handle: ButtonInteractions::new(),
+            focus: Rc::default(),
             dialog_open: Cell::new(false),
             alternate_key: Cell::new(false),
             back: Rc::new(PredictiveBack {
@@ -57,20 +59,22 @@ impl BottomSheetScope {
         Self::default()
     }
 
-    /// Poll alongside [`SheetState::poll`]. A returning Back transform needs
-    /// a rebuild; the handle indication redraws its live layers directly.
+    /// Poll alongside [`SheetState::poll`]. Focus changes and a returning Back
+    /// transform can require a rebuild; the indication redraws directly.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
         self.handle.poll(tx)?;
+        let focus = self.focus.poll(&self.key, tx);
         if self.back.motion.duration().is_zero() || !tx.window_visible() {
-            return Ok(false);
+            return Ok(focus);
         }
         let value = self.back.motion.poll(tx)?.value;
-        Ok(self.back.progress.replace(value) != value)
+        Ok(self.back.progress.replace(value) != value || focus)
     }
 
     /// Clear transient input before reuse. Unmounting also performs this cleanup.
     pub fn clear(&self) {
         self.handle.clear_with_source();
+        self.focus.clear();
         self.back.snap(0.0);
     }
 
@@ -87,6 +91,108 @@ impl BottomSheetScope {
         } else {
             "material-sheet-dialog-a"
         }
+    }
+}
+
+#[derive(Default)]
+struct SheetFocus {
+    within_content: Cell<bool>,
+    partial_target: Cell<Option<&'static str>>,
+    pending: RefCell<Option<FocusAction>>,
+}
+
+enum FocusAction {
+    Enter(SheetState),
+    Collapse,
+}
+
+impl SheetFocus {
+    fn clear(&self) {
+        self.within_content.set(false);
+        self.partial_target.set(None);
+        self.pending.take();
+    }
+
+    fn sync(&self, target: Option<&'static str>) -> bool {
+        let previous = self.partial_target.replace(target);
+        if target.is_none() {
+            self.pending.take();
+        } else if previous.is_none() && self.within_content.get() {
+            // An existing focus does not generate a new focus-within event as
+            // its control slides off screen. Respect the requested collapse.
+            self.pending.replace(Some(FocusAction::Collapse));
+        }
+        // A layout read can settle several builds before Rune runs mounts.
+        self.pending.borrow().is_some()
+    }
+
+    fn content<S: 'static>(self: &Rc<Self>, content: El, state: &SheetState) -> El {
+        let focus = self.clone();
+        let sheet = state.clone();
+        let content = content.chain_on_focus_within_change::<S>(move |_, within, tx| {
+            tx.live_only();
+            focus.within_content.set(within);
+            if !within {
+                focus.pending.take();
+            } else if tx.focus_visible() && focus.partial_target.get().is_some() {
+                focus.enter(&sheet, tx);
+            }
+        });
+        if self.partial_target.get().is_none() {
+            return content;
+        }
+        // Pointer focus can already be inside the content. Moving between its
+        // descendants never fires focus-within again. Let Rune route the key,
+        // then check where focus landed, including backward traversal.
+        let focus = self.clone();
+        let sheet = state.clone();
+        content.chain_on_key_preview::<S>(move |_, event, tx| {
+            if matches!(
+                event.key,
+                Key::Tab
+                    | Key::Up
+                    | Key::Down
+                    | Key::Left
+                    | Key::Right
+                    | Key::Home
+                    | Key::End
+                    | Key::PageUp
+                    | Key::PageDown
+            ) && !(event.mods.ctrl || event.mods.alt || event.mods.cmd || event.mods.logo)
+            {
+                focus.enter(&sheet, tx);
+            }
+            false
+        })
+    }
+
+    fn enter(&self, sheet: &SheetState, tx: &mut Tx) {
+        self.pending
+            .replace(Some(FocusAction::Enter(sheet.clone())));
+        tx.request_poll();
+    }
+
+    fn poll(&self, scope: &str, tx: &mut Tx) -> bool {
+        let (Some(action), Some(target)) = (self.pending.take(), self.partial_target.get()) else {
+            return false;
+        };
+        if !self.within_content.get() || !tx.focus_within(scope) {
+            return false;
+        }
+        if let FocusAction::Enter(sheet) = action {
+            if !tx.focus_visible() || sheet.target_value() != SheetValue::PartiallyExpanded {
+                return false;
+            }
+            sheet.expand();
+            if sheet.target_value() == SheetValue::Expanded {
+                tx.request_poll();
+                return true;
+            }
+        }
+        // Both a collapse and a veto need a reachable landing place. Blurring
+        // would let the modal rescue focus onto the same clipped control.
+        tx.focus_in(scope, target, tx.focus_visible());
+        true
     }
 }
 
@@ -114,6 +220,13 @@ impl Sheet {
                 || (state.is_animation_running()
                     && (scope.dialog_open.get() || state.offset() < parent)));
         let dialog_key = scope.dialog_key(modal && presented);
+        let partial = presented && state.target_value() == SheetValue::PartiallyExpanded;
+        let handle_enabled = self.handle
+            && (state.current_value() != SheetValue::Expanded
+                || self.gestures
+                || state.enabled_values().contains(&SheetValue::Hidden));
+        let focus_target = partial.then_some(if handle_enabled { HANDLE } else { PANEL });
+        let poll_focus = scope.focus.sync(focus_target);
         scope.back.motion.sync(cx);
         if !presented
             || !self.back
@@ -167,12 +280,20 @@ impl Sheet {
                         .scale_xy(1.0, transform.content_y);
                     if self.handle {
                         let marker = handle(cx);
-                        body = body.child(self.handle(cx, state, scope, marker));
+                        let mut target = self.handle(cx, state, scope, marker);
+                        if modal && focus_target == Some(HANDLE) {
+                            target = target.autofocus();
+                        }
+                        body = body.child(target);
                     } else {
                         scope.handle.clear_with_source();
                     }
+                    let mut content = content(cx);
+                    if presented && state.has_partially_expanded_state() {
+                        content = scope.focus.content::<S>(content, state);
+                    }
                     surface(
-                        inset.child(body.child(content(cx))),
+                        inset.child(body.child(content)),
                         size,
                         direction,
                         shape,
@@ -208,12 +329,22 @@ impl Sheet {
         if !modal {
             panel = panel.role("region").label(&self.label);
         }
+        if focus_target == Some(PANEL) {
+            // A handleless modal needs a safe entry before caller autofocus
+            // and before the first Tab stop. Keep it out of sequential order.
+            panel = panel.focusable(true).keyboard_focus_only().tab_index(-1);
+            if modal {
+                panel = panel.autofocus();
+            }
+        }
         if !presented {
             // Keep measuring while hidden so a later show can start at once.
+            scope.focus.clear();
             panel = panel.opacity(0.0).inert().a11y_hidden();
         }
         let back = scope.back.clone();
         let input = scope.handle.clone();
+        let focus = scope.focus.clone();
         let mut host = col()
             .key(&scope.key)
             .w_full()
@@ -225,6 +356,7 @@ impl Sheet {
                 tx.live_only();
                 back.snap(0.0);
                 input.clear_with_source();
+                focus.clear();
             });
         let back_enabled = presented && self.back && state.can_go_back();
         if let Some(properties) = self.modal {
@@ -262,7 +394,7 @@ impl Sheet {
             }
             host = host.child(panel);
         }
-        if state.needs_poll_after_build() {
+        if poll_focus || state.needs_poll_after_build() {
             host = host.child(crate::motion::poll_after_build());
         }
         // Keep the measurement key private so callers can key the returned El.

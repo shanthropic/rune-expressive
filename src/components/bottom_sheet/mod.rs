@@ -14,6 +14,11 @@
 //! A hidden sheet can stay mounted for a later [`SheetState::show`]. When
 //! removing it, call [`SheetState::clear`] to rearm automatic modal entrance.
 //!
+//! Rune's visual clip leaves partially covered controls in the Tab order.
+//! Keyboard navigation into the content requests expansion, even for a control
+//! already in view. Collapsing with content focused or vetoing expansion moves
+//! focus to the handle, or to the panel when the handle is unavailable.
+//!
 //! Rune owns scrolling and gesture arbitration. Supply a shrinkable, bounded
 //! scroll viewport for long content. The host has no Compose nested pre-scroll
 //! or residual-fling handoff. Rounded shapes use Rune's native clip and shadow;
@@ -92,6 +97,9 @@ pub struct BottomSheet {
 /// dismissal. Rune restores focus on hiding or removal. Hiding a mounted modal
 /// remounts its content once to release Rune's dialog path; retain application
 /// state outside the content subtree.
+///
+/// A partial modal initially focuses the handle or, when omitted, the panel.
+/// An expanded modal uses Rune's normal focus order, including caller autofocus.
 #[derive(Clone)]
 pub struct ModalBottomSheet {
     sheet: Sheet,
