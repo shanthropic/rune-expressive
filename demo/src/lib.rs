@@ -17,9 +17,9 @@ use rune_expressive::{
     IconButtonWidthOption, LargeExtendedFloatingActionButton, LinearWavyProgressIndicator,
     LoadingIndicator, MaterialExpressiveTheme, MediumExtendedFloatingActionButton,
     MediumFloatingActionButton, MenuAnchorPosition, RippleError, ScrollViewport,
-    SmallExtendedFloatingActionButton, SplitButtonAction, SplitButtonLayout, SurfaceScope, Switch,
-    SwitchState, TextStyleScope, ThemeScope, ThemeValues, ToggleFloatingActionButton,
-    text_with_style,
+    SmallExtendedFloatingActionButton, SplitButtonAction, SplitButtonDefaults, SplitButtonLayout,
+    SurfaceScope, Switch, SwitchState, TextStyleScope, ThemeScope, ThemeValues,
+    ToggleFloatingActionButton, text_with_style,
 };
 
 const SIZES: [&str; 5] = ["XS", "S", "M", "L", "XL"];
@@ -401,35 +401,40 @@ fn icons(s: &State, cx: &Cx<State>, scheme: &ColorScheme, width: f32) -> Result<
 }
 
 fn split(s: &State, cx: &Cx<State>, scheme: &ColorScheme, width: f32) -> Result<El, RippleError> {
+    let size = ButtonSize::Small;
+    let typography = ThemeValues::current(cx).typography;
     let tint = ButtonColors::for_style(ButtonStyle::Filled, scheme)
         .resolve(s.enabled)
         .1;
-    let action = if s.demo.playing {
-        "Pause mix"
+    let (action, glyph) = if s.demo.playing {
+        ("Pause mix", &glyphs::PAUSE)
     } else {
-        "Play mix"
+        ("Play mix", &glyphs::PLAY)
     };
+    let leading_icon = icon(glyph, SplitButtonDefaults::leading_icon_size_dp(size)).color(tint);
+    let trailing_icon = icon(
+        &glyphs::SHUFFLE,
+        SplitButtonDefaults::trailing_icon_size_dp(size),
+    )
+    .color(tint);
+    let action_label = text_with_style(cx, action, typography.label_large, Default::default())
+        .expect("gallery theme")
+        .expect("valid split button label")
+        .color(tint)
+        .shrink();
     let leading = SplitButtonAction::new(action).enabled(s.enabled).content(
         row()
             .items_center()
-            .gap(6.0)
-            .child(
-                icon(
-                    if s.demo.playing {
-                        &glyphs::PAUSE
-                    } else {
-                        &glyphs::PLAY
-                    },
-                    18.0,
-                )
-                .color(tint),
-            )
-            .child(label(action, 14.0, 500.0, tint)),
+            .shrink()
+            .gap(size.icon_spacing_dp())
+            .child(leading_icon)
+            .child(action_label),
     );
     let trailing = SplitButtonAction::new("Shuffle")
         .enabled(s.enabled)
-        .content(icon(&glyphs::SHUFFLE, 22.0).color(tint));
+        .content(trailing_icon);
     let control = SplitButtonLayout::new(leading, trailing)
+        .size(size)
         .trailing_checked(s.demo.shuffle)
         .view_with_interactions(
             cx,
@@ -448,18 +453,22 @@ fn split(s: &State, cx: &Cx<State>, scheme: &ColorScheme, width: f32) -> Result<
                 state.demo.record(shuffle_label(state.demo.shuffle));
             },
         )?;
+    let status = text_with_style(
+        cx,
+        shuffle_label(s.demo.shuffle),
+        typography.label_medium,
+        Default::default(),
+    )
+    .expect("gallery theme")
+    .expect("valid shuffle status")
+    .color(scheme.on_surface_variant);
     Ok(panel(scheme, "03", "Split button", width, None).child(
         row()
             .items_center()
             .gap(12.0)
             .flex_wrap()
             .child(control)
-            .child(label(
-                shuffle_label(s.demo.shuffle),
-                13.0,
-                500.0,
-                scheme.on_surface_variant,
-            )),
+            .child(status),
     ))
 }
 

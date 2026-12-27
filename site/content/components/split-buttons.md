@@ -22,6 +22,8 @@ SplitButtonLayout::new("Play", "Shuffle")
 
 `SplitButtonLayout::new` starts filled and small. The trailing action becomes a toggle when you supply `trailing_checked`. Your app owns its value and any additional content it opens.
 
+For custom content, pass the same `ButtonSize` to `SplitButtonDefaults::leading_icon_size_dp` and `SplitButtonDefaults::trailing_icon_size_dp`. Use `size.icon_spacing_dp()` between the leading icon and its label. The small [playground](/playground/) example uses a 20 dp leading icon, an 8 dp gap and a 22 dp trailing icon.
+
 ## Interaction
 
 Poll both actions with `ButtonInteractions::poll_all(&state.actions, tx)`. Use the returned boolean to request a rebuild.
