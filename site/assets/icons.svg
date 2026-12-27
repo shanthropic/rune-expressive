@@ -14,6 +14,7 @@
   <symbol id="heart" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 21 3.8 13C-3 5.8 6.5-1 12 5.7 17.5-1 27 5.8 20.2 13Z"/></symbol>
   <symbol id="shuffle" viewBox="0 0 24 24"><path d="M3 6h1c7 0 8 12 14 12h3m-3-3 3 3-3 3M3 18h1c2 0 4-1.6 5-3m6-7c1-1.5 2-2 4-2h2m-3-3 3 3-3 3"/></symbol>
   <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5.5 5.5L20 7"/></symbol>
+  <symbol id="reverse" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></symbol>
   <symbol id="palette" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 1 9-9c0 6-7-1-7 5 0 1 2 4-2 4Z"/><path stroke-width="3" d="M7 12h0m3-4h0m5 0h0"/></symbol>
   <symbol id="type" viewBox="0 0 24 24"><path d="M2 19 8 4l6 15M5 14h6M13 9h9m-4.5 0v10"/></symbol>
   <symbol id="motion" viewBox="0 0 24 24"><path d="M2 13h3m-1 4h6M2 9h4"/><circle cx="15" cy="11" r="6.5"/></symbol>

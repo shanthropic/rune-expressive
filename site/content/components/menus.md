@@ -1,0 +1,85 @@
+# Menus
+
+Open a vertical menu beside a button to run a command, toggle a setting or choose one option.
+
+## Route options
+
+Keep `popup: DropdownMenuPopup` and `press: ButtonInteractions` in `State`. Initialize each with `new()`. Start `expanded`, `reversed`, `round_trip` and `miles` at `false`. Build the window content inside the [theme](/foundations/#theme), using your own `CHECK` icon.
+
+```rust
+use rune::{Cx, El, el};
+use rune_expressive::{
+    Button, CheckableDropdownMenuItem, DropdownMenuGroup, DropdownMenuItem,
+    RippleError, SelectableDropdownMenuItem,
+};
+
+fn route_options(state: &State, cx: &mut Cx<State>) -> Result<El, RippleError> {
+    let anchor = "route-options";
+    let button = Button::filled_tonal("Route options")
+        .view_with_interactions(cx, &state.press, |s| s.expanded = true)?;
+    let trigger = state.popup.trigger(button, anchor, state.expanded);
+
+    let reverse = DropdownMenuItem::new("Reverse route", |s: &mut State| {
+        s.reversed = !s.reversed;
+        s.expanded = false;
+    });
+    let trip = CheckableDropdownMenuItem::new(
+        "Round trip", state.round_trip, |s: &mut State, checked| s.round_trip = checked,
+    )
+    .supporting_text("Include the walk back")
+    .checked_leading_icon(&CHECK);
+    let actions = DropdownMenuGroup::new().item(reverse).item(trip);
+
+    let mut units = DropdownMenuGroup::new().vibrant(true);
+    for (name, miles) in [("Kilometers", false), ("Miles", true)] {
+        let unit = SelectableDropdownMenuItem::new(
+            name, state.miles == miles, move |s: &mut State| s.miles = miles,
+        );
+        units = units.item(unit.selected_leading_icon(&CHECK));
+    }
+
+    let mut root = el().w_full().h_full().center().child(trigger);
+    if let Some(menu) = state.popup.view(
+        cx, state.expanded, anchor, vec![actions, units], |s| s.expanded = false,
+    )? {
+        root = root.child(menu);
+    }
+    Ok(root)
+}
+```
+
+## Actions and choices
+
+In **Vertical menus** in the [playground](/playground/), open **Route options**. **Reverse route** swaps the endpoints and closes the popup. **Round trip** changes the distance and leaves the menu open. Choose **Miles** to change the unit without changing the trip. Both unit rows read the same value, so only one can be selected.
+
+Callbacks decide when to close the menu. A checkable item passes the new boolean to its callback. A selectable item calls its handler even when it already represents the current choice. Use `.enabled(false)` to keep an unavailable action such as **Share route** visible while skipping it during keyboard navigation.
+
+Use `.leading_icon(&ICON)` for a regular icon. Set `.checked_leading_icon(&CHECK)` on a checkable row or `.selected_leading_icon(&CHECK)` on a selectable row. Add a second line with `.supporting_text(...)` or a short suffix with `.trailing_text("km")`.
+
+## Groups and placement
+
+Groups share the width of the widest group and sit 2 dp apart. Add a heading and separator with `.label("Distance units").divider()`. Use `.vibrant(true)` to emphasize a group with the theme’s tertiary colors.
+
+The popup calls `MenuDefaults::group_shape(cx, index, count)` across groups and `MenuDefaults::item_shape(cx, index, count)` within each group. A single group has large corners. A single item uses the same extra-small corners as a middle item. Checked and selected items have medium corners. If you override these defaults with `.shape(...)` on actions or `.shapes(...)` on choices and groups, use rounded corners that Rune can clip.
+
+For an overflow menu, give the [icon button](/components/icon-buttons/) a descriptive name and a unique key. Pass that same key to `view`. The popup prefers the space below the trigger and can open above it. Attach the returned element to the window root outside any [scroll viewport](/foundations/#scrolling). Tall menus scroll as one column. Rune tracks the trigger’s layout position, so avoid paint transforms such as zoom on its ancestors.
+
+For a submenu, retain a second popup with `.position_provider(DropdownMenuPopupPositionProvider::new(MenuAnchorPosition::End))`. Connect its parent action with `.submenu(&child, "units", child_open)` and build the child after the parent using `"units"` as its anchor. Close the child when closing the parent.
+
+## Focus and dismissal
+
+`trigger` exposes the expansion state and links the button to the open popup. Use **Up** and **Down** to move between available items and **Enter** to activate one. **Escape** or a press outside the menu requests dismissal. Set `expanded` to `false` in the dismissal callback so focus can return to the trigger.
+
+## Retained state
+
+Keep one popup per trigger. Continue calling `view` with the groups during the exit animation. Poll both the trigger and popup in the [app poll hook](/get-started/#src-main-rs):
+
+```rust
+poll: Some(|state, _, tx| {
+    let button = state.press.poll_button(tx).expect("button update");
+    let menu = state.popup.poll(tx).expect("menu update");
+    button || menu
+}),
+```
+
+The popup tracks groups and items by position. Call `state.popup.clear()` before replacing, reordering or removing them. Clear the button interactions when removing the trigger.

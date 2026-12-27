@@ -179,6 +179,45 @@ function listPreview() {
   return `<div class="segments">${rows.join('')}</div>`
 }
 
+// The docs header needs working links before scripts or WebGPU are available.
+// The browser owns the popover; its group and the preview share MenuDefaults.
+function menuStyles() {
+  const defaults = librarySource('components/menu/defaults')
+  const label = typeStyle('label_large')
+  const { em, spacing, corner } = geometry(defaults, label.size)
+  const level = sourceMatch(defaults, /SHADOW_ELEVATION_DP:\s*f32\s*=\s*Elevation::(Level\d+)/, 'menu elevation')[1]
+  const elevation = sourceMatch(librarySource('elevation'), new RegExp(`Self::${level}\\s*=>\\s*([0-9.]+)`), level)[1]
+  const hover = sourceMatch(librarySource('interaction'), /Self::Hovered\s*=>\s*([0-9.]+)/, 'hover opacity')[1]
+  return `\n.vertical-menu {
+  ${previewColors('menu', ['surface_container_low', 'tertiary_container', 'on_tertiary_container', 'tertiary', 'on_tertiary'])};
+  ${previewColors('menu', ['text', 'leading_icon'], defaults)};
+  font-size: ${label.size / bodyLarge.size}rem;
+  font-weight: ${label.weight};
+  line-height: ${label.lineHeight};
+  --menu-gap: ${spacing('GROUP_SPACING_DP')};
+  --menu-padding: ${spacing('GROUP_VERTICAL_PADDING_DP')} ${spacing('ITEM_OUTER_HORIZONTAL_PADDING_DP')};
+  --menu-item-padding: ${spacing('ITEM_VERTICAL_PADDING_DP')} ${spacing('ITEM_HORIZONTAL_PADDING_DP')};
+  --menu-item-min: ${em(defaultNumber(defaults, 'ITEM_MIN_WIDTH_DP'))};
+  --menu-item-max: ${em(defaultNumber(defaults, 'ITEM_MAX_WIDTH_DP'))};
+  --menu-height: ${em(defaultNumber(defaults, 'ITEM_MIN_HEIGHT_DP'))};
+  --menu-icon: ${spacing('LEADING_ICON_SIZE_DP')};
+  --menu-spacing: ${spacing('LEADING_SPACING_DP')};
+  --menu-group-inner: ${corner('SMALL')};
+  --menu-group-outer: ${corner('LARGE')};
+  --menu-item-inner: ${corner('EXTRA_SMALL')};
+  --menu-item-outer: ${corner('MEDIUM')};
+  --menu-elevation: ${em(elevation)};
+  --menu-hover: ${Number(hover) * 100}%;
+}\n`
+}
+
+function menuPreview() {
+  return `<div class="vertical-menu">
+    <div class="menu-group"><div>${icon('reverse')}Reverse route</div></div>
+    <div class="menu-group vibrant"><div class="selected">${icon('check')}Kilometers</div><div class="unselected">Miles</div></div>
+  </div>`
+}
+
 function loadingPreview() {
   const source = librarySource('components/loading_indicator')
   const width = defaultNumber(source, 'CONTAINER_WIDTH_DP')
@@ -229,6 +268,7 @@ const previews: [string, string, string, string][] = [
   ['loading-indicators', 'LoadingIndicator', 'loading_indicator', loadingPreview()],
   ['wavy-progress', 'LinearWavyProgressIndicator', 'wavy_progress', wavyPreview()],
   ['lists', 'SegmentedListItem', 'list_item', listPreview()],
+  ['menus', 'DropdownMenuPopup', 'menu', menuPreview()],
   ['radio-buttons', 'RadioButton', 'radio_button', `<div class="control-sample"><div>${radioGlyph(true)}Terrain</div><div>${radioGlyph(false)}Street</div></div>`],
   ['dividers', 'HorizontalDivider', 'divider', '<div class="control-sample"><div>Map summary</div><div>Map style<br>Terrain</div><div>Layers visible<br>2 of 4</div></div>'],
   ['switches', 'Switch', 'switch', `<div class="control-sample"><div>Trails${switchOn}</div><div>Bike routes${switchOff}</div></div>`],
@@ -362,7 +402,7 @@ function article(g: Guide | Component) {
 }
 
 if (!existsSync('demo/web/app_bg.wasm')) throw Error('Run bash demo/build-web.sh first.')
-const styles = controlStyles() + listStyles()
+const styles = controlStyles() + listStyles() + menuStyles()
 rmSync(out, { recursive: true, force: true })
 cpSync('site/assets', `${out}/assets`, { recursive: true })
 appendFileSync(`${out}/assets/site.css`, styles)
