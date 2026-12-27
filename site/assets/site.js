@@ -1,4 +1,4 @@
-const theme = document.querySelector('#theme')
+const theme = document.querySelector('.theme')
 const system = matchMedia('(prefers-color-scheme: dark)')
 const root = document.documentElement
 const searchIndexURL = new URL('../search.json', document.currentScript.src)
@@ -15,13 +15,29 @@ theme.onclick = () => {
   setTheme()
 }
 
-// Native popovers handle Escape and outside presses, but stay open on Tab out.
-const mobile = document.querySelector('.mobile')
-mobile.addEventListener('focusout', event => {
-  if (event.relatedTarget && !mobile.contains(event.relatedTarget)) mobile.querySelector('nav').hidePopover?.()
-})
-
 const search = document.querySelector('#search')
+search.hidden = false
+
+// Wrapped labels, font changes and safe areas can all increase the bar height.
+// Keep at least half the viewport free for reading and keyboard focus.
+const header = document.querySelector('header')
+const bar = document.querySelector('body > .bar')
+function fitNavigation() {
+  const bottom = Math.ceil(bar.getBoundingClientRect().height)
+  const top = Math.ceil(header.getBoundingClientRect().height)
+  const pin = bottom > 0 && (top + bottom) * 2 <= root.clientHeight
+  if (pin) {
+    root.style.setProperty('--header-inset', `${top}px`)
+    root.style.setProperty('--bar-inset', `${bottom}px`)
+  }
+  root.classList.toggle('pinned', pin)
+}
+const navigationSize = new ResizeObserver(fitNavigation)
+navigationSize.observe(header, { box: 'border-box' })
+navigationSize.observe(bar, { box: 'border-box' })
+window.addEventListener('resize', fitNavigation)
+fitNavigation()
+
 const dialog = document.querySelector('dialog')
 const input = dialog.querySelector('input')
 const results = dialog.querySelector('nav')
@@ -43,7 +59,6 @@ function updateResults() {
   status.hidden = matches.length !== 0
   status.textContent = 'No matches'
 }
-search.hidden = false
 search.onclick = async () => {
   input.value = ''
   dialog.showModal()

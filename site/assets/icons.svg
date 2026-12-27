@@ -7,7 +7,8 @@
   <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4.8c0-1.25 1.4-2 2.48-1.37l12 7.2c1.04.62 1.04 2.13 0 2.75l-12 7.2A1.63 1.63 0 0 1 6 19.2Z"/></symbol>
   <symbol id="next" viewBox="0 0 24 24"><path d="M3.5 12h16m-7-7.5L20 12l-7.5 7.5"/></symbol>
   <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14.2A9.2 9.2 0 0 1 9.8 3 9.25 9.25 0 1 0 21 14.2Z"/></symbol>
-  <symbol id="menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
+  <symbol id="trails" viewBox="0 0 24 24"><path d="m2 19 8-15 5 9 3-5 4 11Zm5-9 3 2 3-2"/></symbol>
+  <symbol id="camp" viewBox="0 0 24 24"><path d="m3 20 11-17m-4 0 11 17M2 20h20M8 20l4-7 4 7"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
   <symbol id="copy" viewBox="0 0 24 24"><path d="M7 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v3"/><rect x="8" y="8" width="13" height="13" rx="2"/></symbol>
   <symbol id="file" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5ZM13 2v6h6m-10 5h6m-6 4h4"/></symbol>

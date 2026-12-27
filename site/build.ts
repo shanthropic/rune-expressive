@@ -80,11 +80,12 @@ function previewColors(prefix = 'indicator', fields = ['primary', 'primary_conta
 }
 
 function typeStyle(field: string) {
-  const pattern = new RegExp(`\\b${field}:\\s*\\w+\\s*=\\s*style\\(\\s*([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)`)
-  const [, size, weight, line] = sourceMatch(librarySource('typography'), pattern, field)
-  return { size: Number(size), weight: Number(weight), lineHeight: Number(line) / Number(size) }
+  const pattern = new RegExp(`\\b${field}:\\s*\\w+\\s*=\\s*style\\(\\s*([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+),\\s*([\\d.-]+)`)
+  const [, size, weight, line, tracking] = sourceMatch(librarySource('typography'), pattern, field)
+  return { size: Number(size), weight: Number(weight), lineHeight: Number(line) / Number(size), tracking: Number(tracking) / Number(size) }
 }
 
+const layout = librarySource('layout')
 const bodyLarge = typeStyle('body_large')
 const radio = librarySource('components/radio_button')
 const radioIcon = defaultNumber(radio, 'ICON_SIZE_DP')
@@ -95,7 +96,7 @@ function controlStyles() {
   const divider = librarySource('components/divider')
   const thickness = defaultNumber(divider, 'THICKNESS_DP')
   const role = sourceMatch(divider, /color_scheme\.(\w+)/, 'divider color')[1]
-  const target = defaultNumber(librarySource('layout'), 'MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP')
+  const target = defaultNumber(layout, 'MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP')
   const label = typeStyle('body_medium')
   return `\n:root {
   ${previewColors('radio', ['selected', 'unselected'], radio)};
@@ -136,14 +137,21 @@ function switchGlyph(checked: boolean) {
 const switchOff = switchGlyph(false)
 const switchOn = switchGlyph(true)
 
-// Native links keep browser navigation and focus. Scale the shared geometry
-// with the label in each component, including in the static illustrations.
+function spaceDp(token: string) {
+  return Number(sourceMatch(layout, new RegExp(`Self::${token}\\s*=>\\s*([0-9.]+)`), token)[1])
+}
+
+function dimension(source: string, field: string) {
+  const token = source.match(new RegExp(`\\b${field}:\\s*f32\\s*=\\s*MeasurementToken::(Space\\d+)\\.dp\\(\\)`))
+  return token ? spaceDp(token[1]) : defaultNumber(source, field)
+}
+
+// Scale the list and menu illustrations with their respective label sizes.
 function geometry(defaults: string, size: number) {
-  const layout = librarySource('layout')
   const shape = librarySource('shape')
   const em = (value: string | number) => `${Number(value) / size}em`
-  const space = (token: string) => em(sourceMatch(layout, new RegExp(`Self::${token}\\s*=>\\s*([0-9.]+)`), token)[1])
-  const spacing = (field: string) => space(sourceMatch(defaults, new RegExp(`\\b${field}:\\s*f32\\s*=\\s*MeasurementToken::(Space\\d+)`), field)[1])
+  const space = (token: string) => em(spaceDp(token))
+  const spacing = (field: string) => em(dimension(defaults, field))
   const corner = (token: string) => em(sourceMatch(shape, new RegExp(`\\b${token}:\\s*Self\\s*=\\s*Self::Dp\\(\\s*([0-9.]+)\\s*\\)`), token)[1])
   return { em, space, spacing, corner }
 }
@@ -152,7 +160,7 @@ function listStyles() {
   const defaults = librarySource('components/list_item/defaults')
   const { em, space, spacing, corner } = geometry(defaults, bodyLarge.size)
   const padding = sourceMatch(defaults, /CONTENT_PADDING_DP:[^=]+=\s*\[([^\]]+)\]/, 'list padding')[1]
-  const insets = Array.from(padding.matchAll(/MeasurementToken::(Space\d+)/g), ([, token]) => space(token))
+  const insets = Array.from(padding.matchAll(/MeasurementToken::(Space\d+)/g), ([, token]) => em(spaceDp(token)))
   if (insets.length !== 4) throw Error('Expected four list padding tokens.')
   const [start, top, end, bottom] = insets
   const colors = previewColors('list', ['surface', 'on_surface', 'secondary_container', 'on_secondary_container'])
@@ -179,15 +187,12 @@ function listPreview() {
   return `<div class="segments">${rows.join('')}</div>`
 }
 
-// The docs header needs working links before scripts or WebGPU are available.
-// The browser owns the popover; its group and the preview share MenuDefaults.
 function menuStyles() {
   const defaults = librarySource('components/menu/defaults')
   const label = typeStyle('label_large')
   const { em, spacing, corner } = geometry(defaults, label.size)
   const level = sourceMatch(defaults, /SHADOW_ELEVATION_DP:\s*f32\s*=\s*Elevation::(Level\d+)/, 'menu elevation')[1]
   const elevation = sourceMatch(librarySource('elevation'), new RegExp(`Self::${level}\\s*=>\\s*([0-9.]+)`), level)[1]
-  const hover = sourceMatch(librarySource('interaction'), /Self::Hovered\s*=>\s*([0-9.]+)/, 'hover opacity')[1]
   return `\n.vertical-menu {
   ${previewColors('menu', ['surface_container_low', 'tertiary_container', 'on_tertiary_container', 'tertiary', 'on_tertiary'])};
   ${previewColors('menu', ['text', 'leading_icon'], defaults)};
@@ -207,7 +212,6 @@ function menuStyles() {
   --menu-item-inner: ${corner('EXTRA_SMALL')};
   --menu-item-outer: ${corner('MEDIUM')};
   --menu-elevation: ${em(elevation)};
-  --menu-hover: ${Number(hover) * 100}%;
 }\n`
 }
 
@@ -216,6 +220,66 @@ function menuPreview() {
     <div class="menu-group"><div>${icon('reverse')}Reverse route</div></div>
     <div class="menu-group vibrant"><div class="selected">${icon('check')}Kilometers</div><div class="unselected">Miles</div></div>
   </div>`
+}
+
+// Browser destinations are real links, so they work before scripts load and
+// can open in other tabs. Use the same top-icon defaults for links and artwork.
+function navigationStyles() {
+  const navigation = librarySource('components/navigation/mod')
+  const bar = librarySource('components/navigation/bar')
+  const rail = librarySource('components/navigation/rail')
+  const label = typeStyle('label_medium')
+  const em = (dp: number) => `${dp / label.size}em`
+  const rem = (dp: number) => `${dp / bodyLarge.size}rem`
+  const colors = previewColors('nav', ['selected_icon', 'selected_text_top', 'selected_indicator', 'unselected_icon', 'unselected_text'], navigation)
+  const barSurface = sourceMatch(bar, /color_scheme\.(\w+)/, 'bar container')[1]
+  const railSurface = sourceMatch(rail, /\bcontainer:\s*scheme\.(\w+)/, 'rail container')[1]
+  const railPadding = sourceMatch(rail, /CONTENT_PADDING:\s*NavigationPadding\s*=\s*NavigationPadding\s*\{([^}]+)\}/, 'rail padding')[1]
+  const hover = sourceMatch(librarySource('interaction'), /Self::Hovered\s*=>\s*([\d.]+)/, 'hover opacity')[1]
+  function itemStyles(type: string, gap: string) {
+    const defaults = sourceMatch(navigation, new RegExp(`impl ${type}ItemDefaults\\s*\\{([\\s\\S]*?)\\n\\}`), type)[1]
+    return `--nav-icon: ${em(dimension(defaults, 'ICON_SIZE_DP'))};
+  --nav-indicator-width: ${em(dimension(defaults, 'INDICATOR_WIDTH_DP'))};
+  --nav-indicator-height: ${em(dimension(defaults, 'INDICATOR_HEIGHT_DP'))};
+  --nav-label-gap: ${em(dimension(defaults, gap))};`
+  }
+  return `\n:root {
+  --rail-width: ${rem(dimension(rail, 'COLLAPSED_WIDTH_DP'))};
+  --bar-height: ${rem(dimension(bar, 'CONTAINER_HEIGHT_DP'))};
+  --rail-surface: ${schemeColor(railSurface)};
+  --rail-padding-top: ${rem(defaultNumber(railPadding, 'top'))};
+  --rail-header-space: ${rem(dimension(rail, 'HEADER_SPACE_DP'))};
+}
+.destinations {
+  ${colors};
+  --nav-hover: ${Number(hover) * 100}%;
+  font-size: ${rem(label.size)};
+  font-weight: ${label.weight};
+  line-height: ${label.lineHeight};
+  letter-spacing: ${label.tracking}em;
+}
+.bar {
+  ${itemStyles('ShortNavigationBar', 'ICON_LABEL_SPACE_DP')}
+  --nav-height: var(--bar-height);
+  background: ${schemeColor(barSurface)};
+}
+.rail {
+  ${itemStyles('WideNavigationRail', 'TOP_ICON_LABEL_SPACE_DP')}
+  --nav-height: ${em(dimension(rail, 'COLLAPSED_ITEM_MIN_HEIGHT_DP'))};
+  gap: ${em(dimension(rail, 'ITEM_VERTICAL_SPACE_DP'))};
+  background: var(--rail-surface);
+}\n`
+}
+
+function destination(name: string, label: string) {
+  const glyph = name === 'home' ? '<img src="/assets/mark.svg" alt="">' : icon(name)
+  return `<span>${glyph}</span>${label}`
+}
+
+function navigationPreview(kind: 'bar' | 'rail') {
+  const items = [['trails', 'Trails'], ['camp', 'Camps'], ['heart', 'Saved']].map(([name, label], i) =>
+    `<div${i === 0 ? ' class="selected"' : ''}>${destination(name, label)}</div>`)
+  return `<div class="destinations ${kind}">${items.join('')}</div>`
 }
 
 function loadingPreview() {
@@ -267,6 +331,8 @@ const previews: [string, string, string, string][] = [
   ['fab-menu', 'FloatingActionButtonMenu', 'fab', `<span>${icon('heart')}</span><span>${icon('shuffle')}</span><span>${icon('close')}</span>`],
   ['loading-indicators', 'LoadingIndicator', 'loading_indicator', loadingPreview()],
   ['wavy-progress', 'LinearWavyProgressIndicator', 'wavy_progress', wavyPreview()],
+  ['navigation-bar', 'ShortNavigationBar', 'navigation', navigationPreview('bar')],
+  ['navigation-rail', 'WideNavigationRail', 'navigation', navigationPreview('rail')],
   ['lists', 'SegmentedListItem', 'list_item', listPreview()],
   ['menus', 'DropdownMenuPopup', 'menu', menuPreview()],
   ['radio-buttons', 'RadioButton', 'radio_button', `<div class="control-sample"><div>${radioGlyph(true)}Terrain</div><div>${radioGlyph(false)}Street</div></div>`],
@@ -276,6 +342,8 @@ const previews: [string, string, string, string][] = [
 const sections = [
   ['/', 'Home', 'home'], ['/get-started/', 'Get started', 'start'],
   ['/components/', 'Components', 'components'], ['/foundations/', 'Foundations', 'foundations'],
+]
+const tools = [
   [api, 'API', 'api'], ['/playground/', 'Playground', 'play'],
 ]
 
@@ -321,11 +389,12 @@ function write(path: string, text: string) {
 }
 
 function page(url: string, title: string, description: string, main: string, raw?: string) {
-  const links = sections.map(([href, label, name]) => {
+  function link([href, label, name]: string[]) {
     const active = url === href || (href === '/components/' && url.startsWith(href))
-    const glyph = name === 'home' ? '<img src="/assets/mark.svg" width="26" height="26" alt="">' : icon(name)
-    return `<a href="${href}" ${active ? `aria-current="${href === url ? 'page' : 'true'}"` : ''}><span>${glyph}</span>${label}</a>`
-  }).join('')
+    return `<a href="${href}"${active ? ` aria-current="${href === url ? 'page' : 'true'}"` : ''}>${destination(name, label)}</a>`
+  }
+  const links = sections.map(link).join('')
+  const shortcuts = tools.map(([href, label, name]) => `<a href="${href}" aria-label="${label}" title="${label}">${icon(name)}</a>`).join('')
   write(`${url}index.html`, `<!doctype html>
 <html lang="en">
 <head>
@@ -343,15 +412,13 @@ function page(url: string, title: string, description: string, main: string, raw
 <body>
   <a class="skip" href="#content">Skip to content</a>
   <header>
-    <div class="mobile">
-      <button popovertarget="navigation" aria-label="Menu">${icon('menu')}</button>
-      <nav id="navigation" popover class="vertical-menu" aria-label="Main"><div class="menu-group">${links}</div></nav>
-    </div>
-    <a class="brand" href="/"><img src="/assets/mark.svg" width="30" height="30" alt="">Rune Expressive</a>
+    <a class="brand" href="/" aria-label="Rune Expressive home"><img src="/assets/mark.svg" width="30" height="30" alt=""><span>Rune Expressive</span></a>
+    <div class="shortcuts">${shortcuts}</div>
     <button id="search" aria-label="Search docs" aria-haspopup="dialog" title="Search docs (/)" hidden>${icon('search')}</button>
-    <nav aria-label="Main">${links}</nav>
-    <button id="theme" role="switch" aria-checked="false" aria-label="Dark theme" title="Toggle theme" hidden>${icon('moon')}${switchOff}${switchOn}<span>Dark theme</span></button>
+    <nav class="destinations rail" aria-label="Main">${links}${tools.map(link).join('')}</nav>
+    <button class="theme" role="switch" aria-checked="false" aria-label="Dark theme" title="Toggle theme" hidden>${icon('moon')}${switchOff}${switchOn}<span>Dark theme</span></button>
   </header>
+  <nav class="destinations bar" aria-label="Main">${links}</nav>
   <main id="content" tabindex="-1">${main}</main>
   <footer>
     <span>Rune Expressive <small>v${pkg.version}</small></span>
@@ -380,7 +447,7 @@ function article(g: Guide | Component) {
   const body = Bun.markdown.html(g.body, { tables: true })
     .replace(/<h2>(.*?)<\/h2>/g, (_, label) => {
       const { id } = g.anchors.find(a => a.label === label)!
-      return `<h2 id="${id}"><a href="#${id}">${label}</a></h2>`
+      return `<h2 id="${id}" tabindex="-1"><a href="#${id}">${label}</a></h2>`
     })
     .replace(/<pre><code class="language-(\w+)">([\s\S]*?)<\/code><\/pre>/g, (_, lang, code) => `
       <div class="snippet"><div><span>${lang === 'sh' ? 'Shell' : lang === 'toml' ? 'Cargo.toml' : 'Rust'}</span>
@@ -405,7 +472,7 @@ function article(g: Guide | Component) {
 }
 
 if (!existsSync('demo/web/app_bg.wasm')) throw Error('Run bash demo/build-web.sh first.')
-const styles = controlStyles() + listStyles() + menuStyles()
+const styles = controlStyles() + listStyles() + menuStyles() + navigationStyles()
 rmSync(out, { recursive: true, force: true })
 cpSync('site/assets', `${out}/assets`, { recursive: true })
 appendFileSync(`${out}/assets/site.css`, styles)
