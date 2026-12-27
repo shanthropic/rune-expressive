@@ -28,6 +28,20 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    pub(super) fn styles(&self) -> impl Iterator<Item = (usize, &'static str, bool)> {
+        STYLES
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| (i, name, self.style == i))
+    }
+}
+
+pub(super) fn select_style(s: &mut State, i: usize) {
+    s.demo.map.style = i;
+    s.demo.record(format!("{} map", STYLES[i]));
+}
+
 #[derive(Default)]
 pub(super) struct Controls {
     styles: [RadioButtonState; STYLES.len()],
@@ -69,14 +83,11 @@ fn styles(s: &State, cx: &Cx<State>) -> Result<El, RippleError> {
         .label("Map style")
         .focus_group()
         .focus_follows();
-    for (i, name) in STYLES.into_iter().enumerate() {
-        let radio = RadioButton::new(s.demo.map.style == i)
+    for (i, name, selected) in s.demo.map.styles() {
+        let radio = RadioButton::new(selected)
             .enabled(s.enabled)
             .label(name)
-            .view_with_state(cx, &s.map.styles[i], move |s| {
-                s.demo.map.style = i;
-                s.demo.record(format!("{name} map"));
-            })?;
+            .view_with_state(cx, &s.map.styles[i], move |s| select_style(s, i))?;
         group = group.child(
             row()
                 .items_center()
