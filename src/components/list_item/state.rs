@@ -255,7 +255,7 @@ impl ListItemState {
                 overlay = Some(input.overlay()?);
             }
             if motion.needs_retarget(&targets) {
-                target = target.child(ButtonInteractions::poll_after_build());
+                target = target.child(crate::motion::poll_after_build());
             }
             visual = visual.live_fill(motion.fill());
             self.0.active.replace(Some(Active {

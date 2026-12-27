@@ -23,7 +23,7 @@ use std::rc::Rc;
 use rune::{Color, Cx, Direction, El, Spring, Transition, el};
 
 use crate::color::{ColorScheme, ContentColor, material_composite_over};
-use crate::components::button::{ButtonInteractions, button_direction};
+use crate::components::button::button_direction;
 use crate::interaction::{
     DISABLED_CONTENT_OPACITY, RippleError, RippleLayout, RippleParameters, RippleThemeConfiguration,
 };
@@ -351,7 +351,7 @@ impl<'a> Switch<'a> {
         }
         target = target.child(visual);
         if motion.needs_poll() {
-            target = target.child(ButtonInteractions::poll_after_build());
+            target = target.child(crate::motion::poll_after_build());
         }
         Ok(state.attach(target, motion))
     }

@@ -1,4 +1,4 @@
-use rune::{Align, Color, Cx, El, HasPopup, Icon, Tx, col, icon, row};
+use rune::{Align, Color, Cx, El, Icon, Tx, col, icon, row};
 use rune_expressive::{
     Button, ButtonInteractions, ColorScheme, IconButton, MinimumInteractiveComponentSize,
     ModalWideNavigationRail, NavigationItemIconPosition, NavigationPadding, RippleError,
@@ -238,21 +238,13 @@ pub(super) fn rail(
                 s.navigation.rail.collapse();
             }
         })?;
-    let open = Button::filled_tonal("Open modal")
+    let open = Button::filled_tonal("Open rail")
         .enabled(s.enabled)
         .view_with_interactions(cx, &nav.open, |s| {
             s.navigation.modal.expand();
             s.demo.record("Modal rail opened");
-        })?
-        .key(MODAL_TRIGGER)
-        .chain_on_focus_change(|_: &mut State, focused, tx| {
-            // The gallery can reflow behind the dialog on resize or a font change.
-            if focused {
-                tx.scroll_into_view(MODAL_TRIGGER);
-            }
-        })
-        .has_popup(HasPopup::Dialog)
-        .expanded(nav.modal.is_expanded());
+        })?;
+    let open = super::modal_trigger(open, MODAL_TRIGGER, nav.modal.is_expanded());
     // Reserve both endpoints so expanding the rail doesn't move the panel.
     let available = (width - 2.0 * PANEL_INSET).max(0.0);
     let rows = |expanded, limit: f32| {

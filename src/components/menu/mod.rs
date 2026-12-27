@@ -61,7 +61,7 @@ use rune::{
     TxHandler, col,
 };
 
-use super::button::{ButtonInteractions, button_direction};
+use super::button::button_direction;
 use crate::motion::ScalarMotion;
 use crate::{
     MotionRole, MotionSpec, RippleError, ScrollViewport, TextStyleScope, ThemeValues,
@@ -289,7 +289,7 @@ impl DropdownMenuPopup {
         if cx.is_reduced_motion() {
             state.snap_open();
         } else if state.needs_retarget() {
-            body = body.child(ButtonInteractions::poll_after_build());
+            body = body.child(crate::motion::poll_after_build());
         }
         let [ox, oy] = placement.origin;
         let body = body

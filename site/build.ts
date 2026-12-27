@@ -146,7 +146,7 @@ function dimension(source: string, field: string) {
   return token ? spaceDp(token[1]) : defaultNumber(source, field)
 }
 
-// Scale the list and menu illustrations with their respective label sizes.
+// Scale each illustration's dimensions with its text size.
 function geometry(defaults: string, size: number) {
   const shape = librarySource('shape')
   const em = (value: string | number) => `${Number(value) / size}em`
@@ -160,7 +160,7 @@ function listStyles() {
   const defaults = librarySource('components/list_item/defaults')
   const { em, space, spacing, corner } = geometry(defaults, bodyLarge.size)
   const padding = sourceMatch(defaults, /CONTENT_PADDING_DP:[^=]+=\s*\[([^\]]+)\]/, 'list padding')[1]
-  const insets = Array.from(padding.matchAll(/MeasurementToken::(Space\d+)/g), ([, token]) => em(spaceDp(token)))
+  const insets = Array.from(padding.matchAll(/MeasurementToken::(Space\d+)/g), ([, token]) => space(token))
   if (insets.length !== 4) throw Error('Expected four list padding tokens.')
   const [start, top, end, bottom] = insets
   const colors = previewColors('list', ['surface', 'on_surface', 'secondary_container', 'on_secondary_container'])
@@ -282,6 +282,64 @@ function navigationPreview(kind: 'bar' | 'rail') {
   return `<div class="destinations ${kind}">${items.join('')}</div>`
 }
 
+function font(role: string) {
+  const { size, weight, lineHeight } = typeStyle(role)
+  return `${weight} ${size / bodyLarge.size}rem/${lineHeight} var(--font-family)`
+}
+
+// Native links and buttons retain browser navigation and focus. Share the
+// resting top bar's geometry and palette with the narrow site header.
+function appBarStyles() {
+  const top = librarySource('components/app_bar/top')
+  const bottom = librarySource('components/app_bar/bottom')
+  const { spacing } = geometry(bottom, bodyLarge.size)
+  const height = defaultNumber(top, 'EXPANDED_HEIGHT_DP')
+  const padding = sourceMatch(librarySource('components/app_bar/top/layout'), /let side = dp\(([\d.]+)\)/, 'top bar padding')[1]
+  const iconSize = sourceMatch(librarySource('components/icon_button'), /ButtonSize::Small \| ButtonSize::Medium => ([\d.]+)/, 'small icon')[1]
+  const container = sourceMatch(bottom, /color_scheme\.(\w+)/, 'bottom bar container')[1]
+  return `\n:root {
+  ${previewColors('top-bar', ['container', 'navigation_icon', 'title', 'subtitle', 'action_icon'], top)};
+  --top-bar-height: max(${height}px, ${height / bodyLarge.size}rem);
+  --top-bar-padding: ${padding}px;
+  --app-bar-icon: ${iconSize}px;
+  --app-bar-title-font: ${font('title_large')};
+  --app-bar-subtitle-font: ${font('label_medium')};
+}
+.bottom-bar {
+  --bottom-bar-height: ${defaultNumber(bottom, 'FLEXIBLE_HEIGHT_DP')}px;
+  --bottom-bar-padding: ${spacing('FLEXIBLE_HORIZONTAL_PADDING_DP')};
+  --bottom-bar-container: ${schemeColor(container)};
+  --bottom-bar-content: ${schemeColor('on_surface')};
+}\n`
+}
+
+function appBarPreview() {
+  return `<div class="bar-sample">
+    <div class="top-bar">${icon('trails')}<div>Fox ridge<small>4 km · 1 hour</small></div>${icon('heart')}</div>
+    <div class="bottom-bar">${icon('search')}${icon('foundations')}${icon('start')}</div>
+  </div>`
+}
+
+function sheetStyles() {
+  const sheet = librarySource('components/bottom_sheet/mod')
+  const { corner } = geometry(sheet, bodyLarge.size)
+  const container = sourceMatch(sheet, /color_scheme\.(\w+)/, 'sheet container')[1]
+  return `\n.sheet-sample {
+  --sheet-container: ${schemeColor(container)};
+  --sheet-content: ${schemeColor('on_surface')};
+  --sheet-handle: ${schemeColor('on_surface_variant')};
+  --sheet-corner: ${corner('EXTRA_LARGE')};
+  --sheet-handle-padding: ${defaultNumber(sheet, 'DRAG_HANDLE_VERTICAL_PADDING_DP')}px;
+  --sheet-handle-width: ${defaultNumber(sheet, 'DRAG_HANDLE_WIDTH_DP')}px;
+  --sheet-handle-height: ${defaultNumber(sheet, 'DRAG_HANDLE_HEIGHT_DP')}px;
+  --sheet-body-font: ${font('body_large')};
+}\n`
+}
+
+function sheetPreview() {
+  return `<div class="sheet-sample"><div>Fox ridge</div>4 km · 1 hour</div>`
+}
+
 function loadingPreview() {
   const source = librarySource('components/loading_indicator')
   const width = defaultNumber(source, 'CONTAINER_WIDTH_DP')
@@ -333,6 +391,8 @@ const previews: [string, string, string, string][] = [
   ['wavy-progress', 'LinearWavyProgressIndicator', 'wavy_progress', wavyPreview()],
   ['navigation-bar', 'ShortNavigationBar', 'navigation', navigationPreview('bar')],
   ['navigation-rail', 'WideNavigationRail', 'navigation', navigationPreview('rail')],
+  ['app-bars', 'TopAppBar', 'app_bar', appBarPreview()],
+  ['bottom-sheets', 'BottomSheet', 'bottom_sheet', sheetPreview()],
   ['lists', 'SegmentedListItem', 'list_item', listPreview()],
   ['menus', 'DropdownMenuPopup', 'menu', menuPreview()],
   ['radio-buttons', 'RadioButton', 'radio_button', `<div class="control-sample"><div>${radioGlyph(true)}Terrain</div><div>${radioGlyph(false)}Street</div></div>`],
@@ -472,7 +532,7 @@ function article(g: Guide | Component) {
 }
 
 if (!existsSync('demo/web/app_bg.wasm')) throw Error('Run bash demo/build-web.sh first.')
-const styles = controlStyles() + listStyles() + menuStyles() + navigationStyles()
+const styles = controlStyles() + listStyles() + menuStyles() + navigationStyles() + appBarStyles() + sheetStyles()
 rmSync(out, { recursive: true, force: true })
 cpSync('site/assets', `${out}/assets`, { recursive: true })
 appendFileSync(`${out}/assets/site.css`, styles)

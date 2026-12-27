@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rune::{BoolHandler, Cx, El, Pick, PointerButton, Transition, Tx, TxHandler, WakeKey};
+use rune::{BoolHandler, Cx, El, Pick, PointerButton, Tx, WakeKey};
 
 use super::{
     ButtonDefaults, ButtonElevation, ButtonFace, ButtonShapes, ButtonSize, ButtonSizing,
@@ -511,27 +511,6 @@ impl ButtonInteractions {
         })
     }
 
-    // A change during a build can leave a button or group waiting for a poll.
-    // Each reversal needs a fresh mount even if the previous observer is still
-    // present. Keep the visual and its measured content on stable paths.
-    pub(in crate::components) fn poll_after_build() -> El {
-        Self::poll_after_build_at(rune::commit_generation())
-    }
-
-    pub(in crate::components) fn poll_after_build_at(generation: u64) -> El {
-        rune::el()
-            .key(format!("material-button-wake-{generation}"))
-            .absolute(0.0, 0.0)
-            .size(0.0, 0.0)
-            .transition(Transition::none())
-            .inert()
-            .a11y_hidden()
-            .on_mount_handler(TxHandler::any(|tx| {
-                tx.live_only();
-                tx.request_poll();
-            }))
-    }
-
     pub(super) fn observe_size(&self, visual: El) -> El {
         let visual = if self
             .0
@@ -540,7 +519,7 @@ impl ButtonInteractions {
             .as_ref()
             .is_some_and(|motion| motion.needs_retarget(self.0.source.is_pressed()))
         {
-            visual.child(Self::poll_after_build())
+            visual.child(crate::motion::poll_after_build())
         } else {
             visual
         };

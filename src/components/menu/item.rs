@@ -416,7 +416,7 @@ impl<S: 'static> MenuItem<S> {
                 .on_hover_handler(TxHandler::any(|tx| tx.live_only()));
         }
         if motion.needs_retarget() {
-            target = target.child(ButtonInteractions::poll_after_build());
+            target = target.child(crate::motion::poll_after_build());
         }
         if let Some(trigger) = self.submenu {
             target = trigger.apply(target);

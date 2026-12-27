@@ -16,12 +16,33 @@
 use std::{cell::Cell, fmt, time::Duration};
 
 use rune::{
-    Cx, Live, Tx,
+    Cx, El, Live, Transition, Tx,
     live::{Binding, LiveValue},
 };
 
 use super::value::MaterialValue;
 use super::{DEFAULT_VISIBILITY_THRESHOLD, MotionSpec, SpringAnimation};
+
+/// Start a poll for motion requested while building a view, before a `Tx` is
+/// available. Remount only the observer so consecutive reversals get a fresh
+/// wake without changing the paths of measured or interactive content.
+pub(crate) fn poll_after_build() -> El {
+    poll_after_build_at(rune::commit_generation())
+}
+
+pub(crate) fn poll_after_build_at(generation: u64) -> El {
+    rune::el()
+        .key(format!("material-motion-wake-{generation}"))
+        .absolute(0.0, 0.0)
+        .size(0.0, 0.0)
+        .transition(Transition::none())
+        .inert()
+        .a11y_hidden()
+        .on_mount_any(|tx| {
+            tx.live_only();
+            tx.request_poll();
+        })
+}
 
 /// Invalid requests and unrepresentable samples leave the trajectory unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

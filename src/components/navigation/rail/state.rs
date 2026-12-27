@@ -14,7 +14,6 @@ use std::time::Duration;
 use rune::{BackGestureEvent, BackSwipeEdge, Cx, Direction, Drag, Easing, El, Phase, Tx};
 
 use super::{NavigationItemState, WideNavigationRailDefaults as D};
-use crate::components::button::ButtonInteractions;
 use crate::motion::{MotionScheme, MotionSpec, ScalarMotion, SpringSpec};
 use crate::{
     MinimumInteractiveComponentSize, RippleError, ScrollViewport, SurfaceScope, ThemeValues,
@@ -115,7 +114,7 @@ impl Gesture {
     fn resolve(drag: &Drag, dx: f32) -> Self {
         if drag.touch() {
             // touch_drag_axis/claims_drag_axis deliver Move only once Rune has
-            // resolved the horizontal drag. Project the 8 dp radial slop onto
+            // resolved the horizontal drag. Project the radial touch slop onto
             // x once, without arbitrating the direction again.
             if drag.phase == Phase::Up {
                 return Self::Idle;
@@ -125,7 +124,7 @@ impl Gesture {
                 return Self::Pending;
             }
             return Self::Dragging {
-                last_dx: dx * (8.0 / distance).min(1.0),
+                last_dx: dx * (crate::interaction::TOUCH_SLOP / distance).min(1.0),
             };
         }
 
@@ -685,7 +684,7 @@ impl WideNavigationRailState {
             .get()
             .is_some_and(|m| m.needs_retarget(self.is_expanded()))
         {
-            root = root.child(ButtonInteractions::poll_after_build());
+            root = root.child(crate::motion::poll_after_build());
         }
         let state = self.clone();
         root.on_unmount_any(move |tx| {

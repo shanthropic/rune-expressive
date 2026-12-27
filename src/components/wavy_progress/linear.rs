@@ -342,7 +342,7 @@ impl LinearWavyProgressIndicator {
                     .draw(size, config, animation, rtl, shape)
             });
         if animation.running(config, reduced) {
-            visual = visual.child(wake_after_build());
+            visual = visual.child(crate::motion::poll_after_build());
         }
         Ok(visual)
     }
@@ -393,18 +393,4 @@ impl LinearWavyProgressIndicator {
         *self.state.drawing.borrow_mut() = DrawingCache::default();
         self.state.rev.bump();
     }
-}
-
-fn wake_after_build() -> El {
-    let generation = rune::commit_generation();
-    el().key(format!("material-linear-wavy-wake-{generation}"))
-        .absolute(0.0, 0.0)
-        .size(0.0, 0.0)
-        .transition(rune::Transition::none())
-        .inert()
-        .a11y_hidden()
-        .on_mount_any(|tx| {
-            tx.live_only();
-            tx.request_poll();
-        })
 }

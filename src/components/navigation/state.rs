@@ -279,7 +279,7 @@ impl NavigationItemState {
             .as_ref()
             .is_some_and(Motion::needs_retarget)
         {
-            target = target.child(ButtonInteractions::poll_after_build());
+            target = target.child(crate::motion::poll_after_build());
         }
         // Keep the caller's lifecycle handlers. A move can mount the
         // same state elsewhere before the previous path's unmount runs.

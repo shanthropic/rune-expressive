@@ -48,6 +48,24 @@ pub use ripple::{
     RippleCircle, RippleError, RippleFrame, RippleInteraction, RippleLayout, RippleState,
 };
 
+/// Matches the pinned Rune runtime's private radial touch threshold in points.
+pub(crate) const TOUCH_SLOP: f32 = 8.0;
+
+/// Fraction of the first drag displacement spent crossing Rune's gesture
+/// threshold. `None` keeps the press pending. Mouse and pen use the platform
+/// drag threshold per axis.
+pub(crate) fn drag_slop_fraction(drag: &rune::Drag) -> Option<f32> {
+    let (distance, slop) = if drag.touch() {
+        (drag.dx.hypot(drag.dy), TOUCH_SLOP)
+    } else {
+        (
+            drag.dx.abs().max(drag.dy.abs()),
+            rune::drag_out::DRAG_THRESHOLD,
+        )
+    };
+    (distance > slop).then(|| slop / distance)
+}
+
 /// `StateLayerTokens.DisabledOpacity`, applied to disabled content, not a layer.
 pub const DISABLED_CONTENT_OPACITY: f32 = 0.38;
 

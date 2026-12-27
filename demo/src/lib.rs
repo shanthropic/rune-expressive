@@ -6,18 +6,20 @@ mod lists;
 mod map;
 mod menus;
 mod navigation;
+mod trails;
 
 use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el, icon, row, text};
 use rune_expressive::{
     Button, ButtonColors, ButtonGroup, ButtonGroupItem, ButtonInteractions, ButtonSize,
     ButtonStyle, CircularWavyProgressIndicator, ColorScheme, ContainedLoadingIndicator,
-    DropdownMenuPopup, DropdownMenuPopupPositionProvider, FloatingActionButtonMenu,
-    FloatingActionButtonMenuItem, IconButton, IconButtonStyle, IconButtonWidthOption,
-    LargeExtendedFloatingActionButton, LinearWavyProgressIndicator, LoadingIndicator,
-    MaterialExpressiveTheme, MediumExtendedFloatingActionButton, MediumFloatingActionButton,
-    MenuAnchorPosition, RippleError, ScrollViewport, SmallExtendedFloatingActionButton,
-    SplitButtonAction, SplitButtonLayout, SurfaceScope, Switch, SwitchState, TextStyleScope,
-    ThemeScope, ThemeValues, ToggleFloatingActionButton, text_with_style,
+    DropdownMenuPopup, DropdownMenuPopupPositionProvider, FlexibleBottomAppBar,
+    FloatingActionButtonMenu, FloatingActionButtonMenuItem, IconButton, IconButtonStyle,
+    IconButtonWidthOption, LargeExtendedFloatingActionButton, LinearWavyProgressIndicator,
+    LoadingIndicator, MaterialExpressiveTheme, MediumExtendedFloatingActionButton,
+    MediumFloatingActionButton, MenuAnchorPosition, RippleError, ScrollViewport,
+    SmallExtendedFloatingActionButton, SplitButtonAction, SplitButtonLayout, SurfaceScope, Switch,
+    SwitchState, TextStyleScope, ThemeScope, ThemeValues, ToggleFloatingActionButton,
+    text_with_style,
 };
 
 const SIZES: [&str; 5] = ["XS", "S", "M", "L", "XL"];
@@ -70,6 +72,7 @@ struct Examples {
     map: map::Settings,
     route: menus::Route,
     destination: usize,
+    trails: trails::Selection,
     count: u32,
     last: String,
 }
@@ -101,6 +104,7 @@ struct State {
     split: [ButtonInteractions; 2],
     enable_examples: SwitchState,
     reset: ButtonInteractions,
+    footer: SurfaceScope,
     fab: ButtonInteractions,
     extended: [ButtonInteractions; 3],
     play_mix_text: TextStyleScope,
@@ -121,6 +125,7 @@ struct State {
     route_popup: DropdownMenuPopup,
     style_popup: DropdownMenuPopup,
     navigation: navigation::Controls,
+    trails: trails::Controls,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -147,6 +152,7 @@ impl State {
             split: Default::default(),
             enable_examples: Default::default(),
             reset: ButtonInteractions::new(),
+            footer: SurfaceScope::new(),
             fab: ButtonInteractions::new(),
             extended: Default::default(),
             play_mix_text: TextStyleScope::new(),
@@ -171,13 +177,14 @@ impl State {
                 DropdownMenuPopupPositionProvider::new(MenuAnchorPosition::End),
             ),
             navigation: Default::default(),
+            trails: trails::Controls::new(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
         }
     }
 
-    fn poll(&self, tx: &mut Tx) -> Result<bool, String> {
+    fn poll(&mut self, tx: &mut Tx) -> Result<bool, String> {
         let mut changed = false;
         for actions in [
             &self.buttons[..],
@@ -209,6 +216,7 @@ impl State {
         changed |= self.route_popup.poll(tx).map_err(demo_error)?;
         changed |= self.style_popup.poll(tx).map_err(demo_error)?;
         changed |= self.navigation.poll(tx).map_err(demo_error)?;
+        changed |= self.trails.poll(tx)?;
         for indicator in &self.loading {
             changed |= indicator.poll(tx).map_err(demo_error)?;
         }
@@ -234,6 +242,7 @@ impl State {
         self.route_popup.clear();
         self.style_popup.clear();
         self.navigation.clear();
+        self.trails.clear();
     }
 
     fn clear_feedback(&self) {
@@ -271,6 +280,19 @@ fn control_label(cx: &Cx<State>, name: &str) -> El {
         .shrink()
         .inert()
         .a11y_hidden()
+}
+
+fn modal_trigger(button: El, key: &'static str, expanded: bool) -> El {
+    button
+        .key(key)
+        .chain_on_focus_change(move |_: &mut State, focused, tx| {
+            // Resizing or changing fonts can move the trigger behind a dialog.
+            if focused {
+                tx.scroll_into_view(key);
+            }
+        })
+        .has_popup(rune::HasPopup::Dialog)
+        .expanded(expanded)
 }
 
 fn panel(scheme: &ColorScheme, number: &str, title: &str, width: f32, header: Option<El>) -> El {
@@ -766,7 +788,7 @@ fn wavy_progress(
         .child(feedback_controls(s, cx, false).map_err(demo_error)?))
 }
 
-fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleError> {
+fn status(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> El {
     let message = if !s.enabled {
         "Examples disabled"
     } else if s.demo.count == 0 {
@@ -776,6 +798,8 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
     };
     let feedback = row()
         .live_region(LiveRegion::Polite)
+        .min_w(0.0)
+        .shrink()
         .items_center()
         .gap(10.0)
         .child(
@@ -793,6 +817,27 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
                 )),
         )
         .child(label(message, 14.0, 500.0, scheme.on_surface).shrink());
+    // Keep the controls reachable while scrolling, even when feedback needs its own line.
+    let mut footer = col().w_full().h_fit();
+    let feedback = if cx.window_size().0 < 560.0 * cx.system_text_scale().max(1.0) {
+        footer = footer.child(feedback.px(12.0).py(4.0));
+        None
+    } else {
+        Some(feedback)
+    };
+    let bar = FlexibleBottomAppBar::new().view(cx, &s.footer, |cx| {
+        let [toggle, reset] = status_controls(s, cx).expect("valid playground controls");
+        if let Some(feedback) = feedback {
+            let controls = row().items_center().gap(8.0).child(toggle).child(reset);
+            [feedback, controls]
+        } else {
+            [toggle, reset]
+        }
+    });
+    footer.child(bar.label("Playground controls"))
+}
+
+fn status_controls(s: &State, cx: &Cx<State>) -> Result<[El; 2], RippleError> {
     let toggle = Switch::new(s.enabled)
         .label("Enable examples")
         .view_with_state(cx, &s.enable_examples, |state, enabled| {
@@ -811,28 +856,17 @@ fn status(s: &State, cx: &Cx<State>, scheme: &ColorScheme) -> Result<El, RippleE
         state.enable_examples.clear();
         state.cancel_selection_input();
         state.navigation.reset();
+        state.trails.reset();
         state.clear_feedback();
     })?;
-    // Keep the focused action in place when a longer status replaces a short one.
-    let footer = if cx.window_size().0 < 560.0 {
-        col().items_start()
-    } else {
-        row().items_center().justify_between().flex_wrap()
-    };
-    Ok(footer
-        .w_full()
-        .px(6.0)
-        .pb(8.0)
-        .gap(6.0)
-        .child(feedback)
-        .child(
-            row()
-                .items_center()
-                .gap(8.0)
-                .child(toggle)
-                .child(control_label(cx, "Enable examples"))
-                .child(reset),
-        ))
+    let toggle = row()
+        .items_center()
+        .gap(8.0)
+        .shrink()
+        .min_w(0.0)
+        .child(toggle)
+        .child(control_label(cx, "Enable examples"));
+    Ok([toggle, reset])
 }
 
 fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
@@ -874,31 +908,43 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(menus::view(s, cx, scheme, width).map_err(demo_error)?)
         .child(navigation::bar(s, cx, scheme, width).map_err(demo_error)?)
         .child(navigation::rail(s, cx, scheme, width).map_err(demo_error)?)
-        .child(status(s, cx, scheme).map_err(demo_error)?))
+        .child(trails::app_bars(s, cx, scheme, width)?)
+        .child(trails::sheets(s, cx, scheme, width)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     MaterialExpressiveTheme::provide(&s.theme, &s.scope, cx, |cx| {
         let content = gallery(s, cx).expect("valid component gallery geometry");
+        let scheme = &ThemeValues::current(cx).color_scheme;
         let viewport = s
             .viewport
             .view(cx, content)
             .scroll_mouse_drag(true)
             .key("playground")
             .w_full()
-            .h_full()
-            .fill(ThemeValues::current(cx).color_scheme.background)
+            .grow(1.0)
+            .min_h(0.0)
             .role("region")
             .label("Component examples")
             .focusable(true)
             .keyboard_focus_only()
             .scroll_margin(8.0);
-        // Mount the modal rail, its scrim and both menus outside the gallery clip.
-        let root = el().w_full().h_full().child(viewport).child(
-            navigation::modal(s, cx)
-                .expect("valid modal rail geometry")
-                .absolute(0.0, 0.0),
-        );
+        // Keep menus and both modal surfaces outside the scrolling gallery and
+        // above the persistent bottom app bar.
+        let mut root = col()
+            .w_full()
+            .h_full()
+            .fill(scheme.background)
+            .child(viewport)
+            .child(status(s, cx, scheme))
+            .child(
+                navigation::modal(s, cx)
+                    .expect("valid modal rail geometry")
+                    .absolute(0.0, 0.0),
+            );
+        if let Some(sheet) = trails::modal(s, cx).expect("valid modal sheet") {
+            root = root.child(sheet);
+        }
         menus::with_popups(s, cx, root).expect("valid route menu geometry")
     })
 }

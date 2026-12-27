@@ -62,7 +62,7 @@ Use `.scrollable_content(true)` to stack the modal header and destinations at th
 
 If a scrolling or clipped parent would cut off the dialog, mount an `El::overlay_target` across the window after the page content and pass its name to the rail's `.overlay_target(...)`.
 
-In the [playground](/playground/), choose **Open modal**, then **Camps**. The rail and bar share the selected destination. **Alerts** stays disabled with `.enabled(false)`.
+In the [playground](/playground/), choose **Open rail**, then **Camps**. The rail and bar share the selected destination. **Alerts** stays disabled with `.enabled(false)`.
 
 ## Interaction
 

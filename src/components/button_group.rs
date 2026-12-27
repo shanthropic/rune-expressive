@@ -324,7 +324,7 @@ impl ButtonGroup {
                 && member.motion.release.is_none()
                 && !member.action.interactions.press_source().is_pressed()
         }) {
-            group = group.child(ButtonInteractions::poll_after_build());
+            group = group.child(crate::motion::poll_after_build());
         }
         Ok(group)
     }

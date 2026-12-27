@@ -391,7 +391,7 @@ impl ToggleFloatingActionButton {
             .child(target.center().child(visual));
 
         if initialized && desired_changed && !reduced {
-            aligned = aligned.child(wake_after_build());
+            aligned = aligned.child(crate::motion::poll_after_build());
         }
         Ok(aligned)
     }
@@ -435,20 +435,6 @@ impl ToggleFloatingActionButton {
         self.state.desired.set(false);
         self.state.reduced.set(false);
     }
-}
-
-fn wake_after_build() -> El {
-    let generation = rune::commit_generation();
-    el().key(format!("material-toggle-fab-wake-{generation}"))
-        .absolute(0.0, 0.0)
-        .size(0.0, 0.0)
-        .transition(rune::Transition::none())
-        .inert()
-        .a11y_hidden()
-        .on_mount_any(|tx| {
-            tx.live_only();
-            tx.request_poll();
-        })
 }
 
 fn current_corners(size: f32, radius: f32) -> [f32; 4] {
