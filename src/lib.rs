@@ -10,7 +10,7 @@
 //! memo reuse. Shape paint, child clipping, and shadows have separate renderer
 //! contracts; see [`shape`] before applying a custom outline to a container.
 //! [`components`] provides themed text, surfaces, buttons, icon buttons,
-//! split buttons, button groups, floating action buttons, segmented lists, radio
+//! split buttons, button groups, floating action buttons, menus, segmented lists, radio
 //! buttons, switches, dividers, loading indicators and wavy progress indicators.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
@@ -129,6 +129,14 @@
 //! operation. Poll mounted controllers from the application poll hook; live paint
 //! updates do not require a view rebuild. Call `clear` when removing a controller.
 //!
+//! # Vertical menus
+//!
+//! Retain a [`DropdownMenuPopup`] for each keyed trigger. Build its
+//! [`DropdownMenuGroup`]s in display order and append the returned overlay at
+//! the window root. Keep calling [`DropdownMenuPopup::view`] while collapsed
+//! so that the exit transition can finish. Poll it with [`DropdownMenuPopup::poll`].
+//! The caller controls expansion, checked values and selection. See [`components::menu`].
+//!
 //! # Lists
 //!
 //! Retain one [`ListItemState`] per logical row, including passive rows. Recompute
@@ -227,15 +235,21 @@ pub use components::loading_indicator::ContainedLoadingIndicator;
 pub use components::loading_indicator::LoadingIndicator;
 pub use components::loading_indicator::LoadingIndicatorDefaults;
 pub use components::loading_indicator::LoadingIndicatorError;
+pub use components::menu::CheckableDropdownMenuItem;
+pub use components::menu::DropdownMenuGroup;
+pub use components::menu::DropdownMenuItem;
+pub use components::menu::DropdownMenuPopup;
 pub use components::menu::DropdownMenuPopupPositionProvider;
 pub use components::menu::MenuAnchorPosition;
 pub use components::menu::MenuDefaults;
 pub use components::menu::MenuGroupShapes;
+pub use components::menu::MenuItem;
 pub use components::menu::MenuItemColors;
 pub use components::menu::MenuItemPalette;
 pub use components::menu::MenuItemShapes;
 pub use components::menu::MenuPlacement;
 pub use components::menu::MenuPositionScope;
+pub use components::menu::SelectableDropdownMenuItem;
 pub use components::menu::SelectableMenuItemColors;
 pub use components::radio_button::RadioButton;
 pub use components::radio_button::RadioButtonColors;

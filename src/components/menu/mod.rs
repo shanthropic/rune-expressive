@@ -1,7 +1,37 @@
 // Copyright 2022 The Android Open Source Project
 // SPDX-License-Identifier: Apache-2.0
 
+//! Vertical menus from AndroidX Material3 1.6.0-alpha03, `Menu.kt` and
+//! `MenuDefaults.kt`. A [`DropdownMenuPopup`] owns a temporary, focusable
+//! overlay. [`DropdownMenuGroup`] supplies the surface around related items.
+//!
+//! Keep expansion, checked values and selection in the application model. An
+//! action closes the popup only if its callback changes that model. Build the
+//! popup alongside the **window root's** content, outside any clipping scroll
+//! viewport. Connect a focusable control with [`DropdownMenuPopup::trigger`].
+//!
+//! ```text
+//! let mut root = root.child(s.popup.trigger(button, "options", s.open));
+//! let actions = DropdownMenuGroup::new()
+//!     .item(DropdownMenuItem::new("Save", |s: &mut State| {
+//!         s.save();
+//!         s.open = false;
+//!     }))
+//!     .item(CheckableDropdownMenuItem::new("Show hints", s.hints,
+//!         |s: &mut State, checked| s.hints = checked));
+//! if let Some(menu) = s.popup.view(cx, s.open, "options", vec![actions], |s| s.open = false)? {
+//!     root = root.child(menu);
+//! }
+//! ```
+//!
+//! Rune tracks scrolled and sticky anchor layout in window points. Ancestor
+//! paint transforms such as zoom are absent from `Cx::window_layout`. Use an
+//! untransformed trigger. For RTL, provide [`crate::LayoutDirection::Rtl`]
+//! when building the popup and apply Rune's RTL direction at the root.
+
 mod defaults;
+mod group;
+mod item;
 mod position;
 
 pub use defaults::MenuDefaults;
@@ -10,7 +40,437 @@ pub use defaults::MenuItemColors;
 pub use defaults::MenuItemPalette;
 pub use defaults::MenuItemShapes;
 pub use defaults::SelectableMenuItemColors;
+pub use group::DropdownMenuGroup;
+pub use item::CheckableDropdownMenuItem;
+pub use item::DropdownMenuItem;
+pub use item::MenuItem;
+pub use item::SelectableDropdownMenuItem;
 pub use position::DropdownMenuPopupPositionProvider;
 pub use position::MenuAnchorPosition;
 pub use position::MenuPlacement;
 pub use position::MenuPositionScope;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use rune::text::RichLayoutOptions;
+use rune::{
+    Align, Anim, Cx, El, HasPopup, LineHeightMode, Live, PointerButton, Side, Transition, Tx, col,
+};
+
+use super::button::{ButtonInteractions, button_direction};
+use crate::motion::ScalarMotion;
+use crate::{
+    MotionRole, MotionSpec, RippleError, ScrollViewport, TextStyleScope, ThemeValues,
+    TypographyStyle,
+};
+use group::MenuGroupState;
+
+const CLOSED_SCALE: f32 = 0.8;
+
+fn text_width<S: 'static>(cx: &Cx<S>, value: &str, style: TypographyStyle) -> f32 {
+    let merged = TextStyleScope::current(cx).merge(style.as_override());
+    let Ok(font) = merged.resolve_scaled_font(style.font, cx.system_text_scale(), cx.env().scale)
+    else {
+        return 0.0;
+    };
+    let options = RichLayoutOptions::new().line_height_mode(LineHeightMode::Absolute);
+    rune::text::measure_with(value, &[], font, None, options).0
+}
+
+struct MenuTrigger {
+    anchor: String,
+    controls: Option<String>,
+}
+
+impl MenuTrigger {
+    fn new(popup: &DropdownMenuPopup, anchor: &str, expanded: bool) -> Self {
+        Self {
+            anchor: anchor.to_owned(),
+            controls: expanded.then(|| popup.key.clone()),
+        }
+    }
+
+    fn apply(self, button: El) -> El {
+        let trigger = button
+            .key(self.anchor)
+            .focus_on_press()
+            .press_on_return()
+            .has_popup(HasPopup::Menu)
+            .expanded(self.controls.is_some());
+        if let Some(key) = self.controls {
+            trigger.controls(key)
+        } else {
+            trigger
+        }
+    }
+}
+
+/// A retained vertical popup. Give each trigger its own controller. Keep the
+/// groups and their rows in stable logical order while the popup is mounted.
+pub struct DropdownMenuPopup {
+    key: String,
+    position: DropdownMenuPopupPositionProvider,
+    focusable: bool,
+    dismiss_on_click_outside: bool,
+    state: RefCell<Option<PopupState>>,
+}
+
+impl Default for DropdownMenuPopup {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DropdownMenuPopup {
+    /// Prefers the space below the anchor. Escape, platform back and an
+    /// outside press request dismissal. Focus returns to the trigger on close.
+    pub fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .expect("menu keys exhausted");
+        Self {
+            key: format!("material-menu-{id}"),
+            position: DropdownMenuPopupPositionProvider::default(),
+            focusable: true,
+            dismiss_on_click_outside: true,
+            state: RefCell::new(None),
+        }
+    }
+
+    /// The stable Rune key of the overlay, for the trigger's `controls` relation.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Connect a button to the popup. The button's handler still owns opening
+    /// it. Use the same unique `anchor_key` and `expanded` in [`Self::view`].
+    /// Take focus on pointer press so Rune can restore the trigger on dismissal
+    /// even if the user switches from pointer to keyboard inside the menu.
+    pub fn trigger(&self, button: El, anchor_key: &str, expanded: bool) -> El {
+        MenuTrigger::new(self, anchor_key, expanded).apply(button)
+    }
+
+    /// Changes placement, including the origin for the popup's scale motion.
+    pub fn position_provider(mut self, provider: DropdownMenuPopupPositionProvider) -> Self {
+        self.position = provider;
+        self
+    }
+
+    /// By default Rune traps focus and blocks background input. Set this to
+    /// `false` to keep the parent interactive, for example in a cascading menu.
+    /// In that mode outside presses also reach the elements underneath, and
+    /// Escape and platform back remain with the enclosing focus scope.
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
+        self
+    }
+
+    /// Whether a click outside the menu requests dismissal.
+    pub fn dismiss_on_click_outside(mut self, dismiss: bool) -> Self {
+        self.dismiss_on_click_outside = dismiss;
+        self
+    }
+
+    /// Includes the exit transition. When both this and the caller's `expanded`
+    /// flag are false, the caller can skip constructing the groups entirely.
+    pub fn is_mounted(&self) -> bool {
+        self.state.borrow().is_some()
+    }
+
+    /// Builds a popup in window coordinates. Supply the groups through exit;
+    /// dropping all groups or removing the anchor clears the popup immediately.
+    /// The widest group sets the width. Tall menus scroll as a single column.
+    /// Rune manages pointer capture, focus, vertical roving and type selection.
+    pub fn view<S: 'static>(
+        &self,
+        cx: &mut Cx<S>,
+        expanded: bool,
+        anchor_key: &str,
+        groups: Vec<DropdownMenuGroup<S>>,
+        on_dismiss: impl Fn(&mut S) + 'static,
+    ) -> Result<Option<El>, RippleError> {
+        if !expanded && (!self.is_mounted() || cx.is_reduced_motion()) {
+            self.clear();
+            return Ok(None);
+        }
+        let Some(anchor) = cx.window_layout(anchor_key) else {
+            self.clear();
+            return Ok(None);
+        };
+        let (w, h) = cx.window_size();
+        let [max_width, max_height] = self.position.max_size([w, h]);
+        // On very short windows the preferred margins would leave less than
+        // one target. Let the position provider center the oversize viewport.
+        let minimum = crate::layout::MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP;
+        let max_height = max_height.max(h.min(minimum));
+        let max_width = max_width.max(w.min(minimum));
+        let width = groups
+            .iter()
+            .map(|group| group.natural_width(cx))
+            .fold(0.0, f32::max)
+            .min(max_width);
+        if width <= 2.0 * MenuDefaults::ITEM_OUTER_HORIZONTAL_PADDING_DP || max_height <= 0.0 {
+            self.clear();
+            return Ok(None);
+        }
+
+        let theme = ThemeValues::current(cx);
+        let spatial = theme.motion(MotionRole::FastSpatial);
+        let effects = theme.motion(MotionRole::FastEffects);
+        spatial.validate()?;
+        effects.validate()?;
+        let mut retained = self.state.borrow_mut();
+        let state = retained.get_or_insert_with(|| PopupState::new(spatial, effects));
+        let count = groups.len();
+        if count < state.groups.len() {
+            for removed in state.groups.drain(count..) {
+                removed.clear();
+            }
+        }
+        state.groups.resize_with(count, MenuGroupState::default);
+        let mut content = col()
+            .key(&state.content_key)
+            .w(width)
+            .h_fit()
+            .shrink_by(0.0)
+            .gap(MenuDefaults::GROUP_SPACING_DP);
+        for (index, group) in groups.into_iter().enumerate() {
+            let prefix = format!("{}-{index}", state.content_key);
+            content = content.child(group.view(
+                cx,
+                &state.groups[index],
+                index,
+                count,
+                width,
+                &prefix,
+            )?);
+        }
+
+        // The content height settles during Rune's layout read pass. Only clip
+        // when scrolling is needed so the group shadows can extend past the box.
+        let height = cx
+            .layout_size(&state.content_key)
+            .map_or(0.0, |size| size[1]);
+        let placement = self.position.resolve(
+            anchor,
+            [w, h],
+            [width, height.min(max_height)],
+            button_direction(cx),
+            cx.env().scale,
+        );
+        let mut body = if height > max_height {
+            state
+                .viewport
+                .view(cx, content)
+                .h(max_height)
+                .scroll_mouse_drag(true)
+        } else {
+            col().h_fit().child(content)
+        };
+        state.expanded = expanded;
+        state.spatial = spatial;
+        state.effects = effects;
+        if cx.is_reduced_motion() {
+            state.snap_open();
+        } else if state.needs_retarget() {
+            body = body.child(ButtonInteractions::poll_after_build());
+        }
+        let [ox, oy] = placement.origin;
+        let body = body
+            .w(width)
+            .origin(ox, oy)
+            .live_scale(&state.scale_live)
+            .live_opacity(&state.alpha_live);
+        // A zero-height anchor the width of the menu places its top at the
+        // chosen y in *both* directions. Disable Rune's second flip/clamp pass.
+        let popup = col()
+            .key(&self.key)
+            .w(width)
+            .h_fit()
+            .anchored_rect(
+                [placement.x, placement.y, width, 0.0],
+                Side::Bottom,
+                Align::Start,
+                0.0,
+            )
+            .anchored_scope(anchor_key)
+            .unmirrored()
+            .anchored_flip(false)
+            .anchored_flip_align(false)
+            .anchored_shift(false)
+            .frame_motion(Anim::INSTANT)
+            .transition(Transition::none())
+            .role("menu")
+            .labelled_by(anchor_key)
+            .focus_group()
+            .no_focus_follows();
+        if !expanded {
+            // Keep the modal scope until removal so focus returns exactly once.
+            let closing = popup.child(body.inert().a11y_hidden());
+            return Ok(Some(if self.focusable {
+                closing.focus_return(anchor_key).modal_trap()
+            } else {
+                closing.inert().a11y_hidden()
+            }));
+        }
+        Ok(Some(self.bind_dismissal(
+            popup.child(body),
+            anchor_key,
+            on_dismiss,
+        )))
+    }
+
+    fn bind_dismissal<S: 'static>(
+        &self,
+        mut popup: El,
+        anchor_key: &str,
+        on_dismiss: impl Fn(&mut S) + 'static,
+    ) -> El {
+        let dismiss = Rc::new(on_dismiss);
+        let modal = self.focusable;
+        if modal {
+            let request = dismiss.clone();
+            popup = popup
+                .focus_return(anchor_key)
+                .modal(self.dismiss_on_click_outside, move |s: &mut S| request(s))
+                .modal_secondary_repost(false);
+        }
+        if !self.dismiss_on_click_outside {
+            return popup;
+        }
+        // Rune modals already handle primary and secondary outside presses.
+        // The passive observer fills in middle clicks and non-modal dismissal.
+        popup.on_any_press(move |s: &mut S, button, p, tx| {
+            if (!modal || button == PointerButton::Middle)
+                && (p.x < 0.0 || p.y < 0.0 || p.x >= p.w || p.y >= p.h)
+            {
+                dismiss(s);
+            } else {
+                tx.live_only();
+            }
+        })
+    }
+
+    /// Advance the popup, groups and items from the application's poll hook.
+    /// Rebuild when this returns `true`. Scale and opacity update directly.
+    pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        let mut retained = self.state.borrow_mut();
+        let Some(state) = retained.as_mut() else {
+            return Ok(false);
+        };
+        let mut rebuild = false;
+        for group in &state.groups {
+            rebuild |= group.poll(tx)?;
+        }
+        if !state.advance(tx)? && !state.expanded {
+            *retained = None;
+            return Ok(true);
+        }
+        Ok(rebuild)
+    }
+
+    /// Cancel retained interactions before removing the popup or changing
+    /// the identity or order of actions at existing indices.
+    pub fn clear(&self) {
+        *self.state.borrow_mut() = None;
+    }
+}
+
+struct PopupState {
+    content_key: String,
+    groups: Vec<MenuGroupState>,
+    viewport: ScrollViewport,
+    expanded: bool,
+    spatial: MotionSpec,
+    effects: MotionSpec,
+    scale: ScalarMotion,
+    alpha: ScalarMotion,
+    scale_live: Live<f32>,
+    alpha_live: Live<f32>,
+}
+
+impl PopupState {
+    fn new(spatial: MotionSpec, effects: MotionSpec) -> Self {
+        // A fresh path after clear() prevents an old press from activating a
+        // replacement action at the same index.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        Self {
+            content_key: format!("material-menu-content-{id}"),
+            groups: Vec::new(),
+            viewport: ScrollViewport::new(),
+            expanded: true,
+            spatial,
+            effects,
+            scale: ScalarMotion::Rest(CLOSED_SCALE),
+            alpha: ScalarMotion::Rest(0.0),
+            scale_live: Live::new(CLOSED_SCALE),
+            alpha_live: Live::new(0.0),
+        }
+    }
+
+    fn snap_open(&mut self) {
+        self.scale = ScalarMotion::Rest(1.0);
+        self.alpha = ScalarMotion::Rest(1.0);
+        self.scale_live.snap(1.0);
+        self.alpha_live.snap(1.0);
+    }
+
+    fn needs_retarget(&self) -> bool {
+        self.alpha.target() != f32::from(self.expanded)
+    }
+
+    fn advance(&mut self, tx: &mut Tx) -> Result<bool, RippleError> {
+        if !self.needs_retarget()
+            && matches!(
+                (self.scale, self.alpha),
+                (ScalarMotion::Rest(_), ScalarMotion::Rest(_))
+            )
+        {
+            return Ok(false);
+        }
+        // Stage both lanes before publishing. ScalarMotion retains velocity
+        // across reversals and accepts finite native curve overrides.
+        let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| RippleError::InvalidTime)?;
+        let scale = self.scale.retarget(
+            if self.expanded { 1.0 } else { CLOSED_SCALE },
+            self.spatial,
+            now,
+            false,
+        )?;
+        let alpha = self
+            .alpha
+            .retarget(f32::from(self.expanded), self.effects, now, false)?;
+        let (s, _) = scale.sample(now)?;
+        let (a, _) = alpha.sample(now)?;
+        let running = scale.running(now) || alpha.running(now);
+        self.scale = if running {
+            scale
+        } else {
+            ScalarMotion::Rest(s)
+        };
+        self.alpha = if running {
+            alpha
+        } else {
+            ScalarMotion::Rest(a)
+        };
+        self.scale_live.snap(s.max(0.0));
+        self.alpha_live.snap(a.clamp(0.0, 1.0));
+        if running {
+            tx.wake_after(Duration::ZERO);
+        }
+        Ok(running)
+    }
+}
+
+impl Drop for PopupState {
+    fn drop(&mut self) {
+        for group in &self.groups {
+            group.clear();
+        }
+    }
+}
