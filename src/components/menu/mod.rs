@@ -67,6 +67,7 @@ use crate::{
     TypographyStyle,
 };
 use group::MenuGroupState;
+use position::MenuViewport;
 
 const CLOSED_SCALE: f32 = 0.8;
 
@@ -183,7 +184,10 @@ impl DropdownMenuPopup {
 
     /// Builds a popup in window coordinates. Supply the groups through exit;
     /// dropping all groups or removing the anchor clears the popup immediately.
-    /// The widest group sets the width. Tall menus scroll as a single column.
+    /// The widest group sets the width. Tall menus scroll as a single column
+    /// within the visible viewport, clear of safe areas and the keyboard.
+    /// On mobile web, observing this viewport opts the mounted menu into
+    /// Rune's manual keyboard positioning under `KeyboardShift::Auto`.
     /// Rune manages pointer capture, focus, vertical roving and type selection.
     pub fn view<S: 'static>(
         &self,
@@ -201,7 +205,8 @@ impl DropdownMenuPopup {
             self.clear();
             return Ok(None);
         };
-        let (w, h) = cx.window_size();
+        let viewport = MenuViewport::current(cx);
+        let [w, h] = viewport.size();
         let [max_width, max_height] = self.position.max_size([w, h]);
         // On very short windows the preferred margins would leave less than
         // one target. Let the position provider center the oversize viewport.
@@ -260,9 +265,9 @@ impl DropdownMenuPopup {
         let height = cx
             .layout_size(&state.content_key)
             .map_or(0.0, |size| size[1]);
-        let placement = self.position.resolve(
+        let placement = self.position.resolve_in(
             anchor,
-            [w, h],
+            viewport,
             [width, height.min(max_height)],
             button_direction(cx),
             cx.env().scale,

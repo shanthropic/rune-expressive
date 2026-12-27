@@ -11,6 +11,39 @@ use crate::LayoutDirection;
 const HORIZONTAL_MARGIN_DP: f32 = 8.0;
 const VERTICAL_MARGIN_DP: f32 = 48.0;
 
+/// Usable bounds in window coordinates. Custom candidates still see the full window.
+#[derive(Clone, Copy)]
+pub(super) struct MenuViewport {
+    window: [f32; 2],
+    start: [f32; 2],
+    end: [f32; 2],
+}
+
+impl MenuViewport {
+    pub(super) fn current<S: 'static>(cx: &rune::Cx<S>) -> Self {
+        let (w, h) = cx.window_size();
+        let [x, y, width, height] = cx.visible_viewport();
+        let [top, right, bottom, left] = cx.safe_area();
+        // Intersect in window coordinates: the visible band may already exclude
+        // the keyboard or be panned away from the window origin.
+        let bottom = bottom.max(cx.keyboard_inset());
+        let start = [x.max(left).min(w), y.max(top).min(h)];
+        let end = [
+            (x + width).min(w - right).max(start[0]),
+            (y + height).min(h - bottom).max(start[1]),
+        ];
+        Self {
+            window: [w, h],
+            start,
+            end,
+        }
+    }
+
+    pub(super) fn size(self) -> [f32; 2] {
+        [self.end[0] - self.start[0], self.end[1] - self.start[1]]
+    }
+}
+
 /// Measured geometry for custom candidates, in whole device pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MenuPositionScope {
@@ -48,7 +81,8 @@ pub enum MenuAnchorPosition {
 
 impl MenuAnchorPosition {
     /// Supply physical left and top coordinates in device pixels, before the
-    /// provider's offset. An empty list places that axis at zero.
+    /// provider's offset. An empty list places that axis at the start of the
+    /// usable viewport (zero when resolving against the full window).
     pub fn custom(
         x_candidates: impl Fn(MenuPositionScope) -> Vec<i32> + 'static,
         y_candidates: impl Fn(MenuPositionScope) -> Vec<i32> + 'static,
@@ -70,6 +104,10 @@ pub struct MenuPlacement {
 }
 
 /// Places a dropdown below its anchor by default, with zero offset.
+///
+/// The popup intersects the visible viewport with safe-area and keyboard
+/// insets. At non-default `Cx::zoom`, these insets can be inaccurate: Rune
+/// reports them in unzoomed window points and exposes no zoom getter on `Cx`.
 #[derive(Clone, Default)]
 pub struct DropdownMenuPopupPositionProvider {
     pub anchor_position: MenuAnchorPosition,
@@ -115,6 +153,22 @@ impl DropdownMenuPopupPositionProvider {
         direction: LayoutDirection,
         scale: f32,
     ) -> MenuPlacement {
+        let viewport = MenuViewport {
+            window,
+            start: [0.0; 2],
+            end: window,
+        };
+        self.resolve_in(anchor, viewport, menu, direction, scale)
+    }
+
+    pub(super) fn resolve_in(
+        &self,
+        anchor: [f32; 4],
+        viewport: MenuViewport,
+        menu: [f32; 2],
+        direction: LayoutDirection,
+        scale: f32,
+    ) -> MenuPlacement {
         use MenuAnchorPosition::*;
 
         let scale = match scale {
@@ -131,24 +185,27 @@ impl DropdownMenuPopupPositionProvider {
                 size_px(anchor[2]),
                 size_px(anchor[3]),
             ],
-            window_size_px: window.map(size_px),
+            window_size_px: viewport.window.map(size_px),
             menu_size_px: menu.map(size_px),
             layout_direction: direction,
         };
         // Widen before adding positions, sizes and offsets (including custom coordinates).
         let [left, top, width, height] = scope.anchor_bounds_px.map(i64::from);
-        let [window_w, window_h] = scope.window_size_px.map(i64::from);
+        let [x0, y0] = viewport.start.map(size_px).map(i64::from);
+        let [x1, y1] = viewport.end.map(size_px).map(i64::from);
         let [menu_w, menu_h] = scope.menu_size_px.map(i64::from);
         let rtl = direction == LayoutDirection::Rtl;
         let [dx, dy] = self.offset_dp.map(px).map(i64::from);
         let horizontal = Axis {
-            window: window_w,
+            start: x0,
+            end: x1,
             menu: menu_w,
             margin: px(HORIZONTAL_MARGIN_DP).into(),
             offset: if rtl { -dx } else { dx },
         };
         let vertical = Axis {
-            window: window_h,
+            start: y0,
+            end: y1,
             menu: menu_h,
             margin: px(VERTICAL_MARGIN_DP).into(),
             offset: dy,
@@ -205,7 +262,8 @@ impl DropdownMenuPopupPositionProvider {
 }
 
 struct Axis {
-    window: i64,
+    start: i64,
+    end: i64,
     menu: i64,
     margin: i64,
     offset: i64,
@@ -213,29 +271,29 @@ struct Axis {
 
 impl Axis {
     fn window_edge(&self, anchor_center: i64) -> i64 {
-        if anchor_center < self.window / 2 {
-            0
+        if anchor_center < self.start.midpoint(self.end) {
+            self.start
         } else {
-            self.window - self.menu
+            self.end - self.menu
         }
     }
 
     fn choose(&self, candidates: impl IntoIterator<Item = i64>) -> i64 {
-        let space = self.window - self.menu;
-        let max = space - self.margin;
+        let min = self.start + self.margin;
+        let max = self.end - self.menu - self.margin;
         let mut last = None;
         for candidate in candidates {
             let position = candidate + self.offset;
-            if (self.margin..=max).contains(&position) {
+            if (min..=max).contains(&position) {
                 return position;
             }
             last = Some(position);
         }
         match last {
-            None => 0,
-            // Round half-pixels up even when the menu exceeds the window.
-            Some(_) if max <= self.margin => (space + 1).div_euclid(2),
-            Some(position) => position.clamp(self.margin, max),
+            None => self.start,
+            // Center in the usable span, rounding half-pixels up even for oversize menus.
+            Some(_) if max <= min => (min + max + 1).div_euclid(2),
+            Some(position) => position.clamp(min, max),
         }
     }
 }
