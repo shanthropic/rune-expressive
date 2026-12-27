@@ -1,6 +1,6 @@
 # Selected Material 3 Expressive components
 
-**20 selected** · [14 added](#added) · [1 deferred](#deferred) · [5 planned](#planned)
+**20 selected** · [16 added](#added) · [1 deferred](#deferred) · [3 planned](#planned)
 
 Only these 20 components are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
 
@@ -22,6 +22,8 @@ Only these 20 components are in scope. **Wait for an explicit implementation req
 | Divider | [`HorizontalDivider`](src/components/divider.rs), [`VerticalDivider`](src/components/divider.rs) | [Dividers](site/content/components/dividers.md) |
 | Switches | [`Switch`](src/components/switch.rs) | [Independent settings](site/content/components/switches.md) |
 | Menus | [`DropdownMenuPopup`](src/components/menu/mod.rs), [`DropdownMenuGroup`](src/components/menu/group.rs), [action, checkable and selectable items](src/components/menu/item.rs) | [Vertical menus](site/content/components/menus.md) |
+| Navigation bar | [`ShortNavigationBar`](src/components/navigation/bar.rs), [`ShortNavigationBarItem`](src/components/navigation/mod.rs) | [Bar arrangements](site/content/components/navigation-bar.md) |
+| Navigation rail | [`WideNavigationRail`](src/components/navigation/rail.rs), [`ModalWideNavigationRail`](src/components/navigation/rail.rs), [`WideNavigationRailItem`](src/components/navigation/mod.rs) | [Expansion and modal presentation](site/content/components/navigation-rail.md) |
 
 ## Deferred
 
@@ -31,7 +33,7 @@ Only these 20 components are in scope. **Wait for an explicit implementation req
 
 | Area | Components |
 | --- | --- |
-| Navigation | App bars, Navigation bar, Navigation rail |
+| Navigation | App bars |
 | Layout | Bottom sheets |
 | Input and selection | Search |
 
@@ -43,6 +45,8 @@ Use the latest Expressive or modern API in [AndroidX Material3 `1.6.0-alpha03`][
 - Follow the component's actual behavior. For example, the Expressive FAB menu uses `FabMenuBaselineTokens` internally. A shared token name does not authorize a baseline variant. Never expose a baseline or old design as a default, option, or fallback.
 - Use the current shared APIs identified below for bottom sheets, divider, radio button and switches. These have no separate Expressive overload at this pin. Use the [Expressive theme][theme] and the component's own defaults.
 - A slot, sample, or internal dependency does not expand the selection. Reuse existing foundations or accept caller content. For example, a split button can expose a trailing action without implementing a menu. Apply the vertical menu rule to overflow menus too, even where an upstream sample or component uses `DropdownMenu`.
+
+Both navigation components share [item measurement, indication and selection motion][navigation-item].
 
 ## Selected components
 
@@ -60,7 +64,7 @@ Component names link to the implementation references. The Kotlin names identify
 | [Loading indicator][loading] | Use `LoadingIndicator` or `ContainedLoadingIndicator` with the [official morph sequences][polygons]. Determinate progress morphs a rotated circle into `SoftBurst`. Indeterminate loading cycles through seven shapes with the component's [spring and rotation][loading-motion]. |
 | [Progress indicators][progress] | Use `LinearWavyProgressIndicator` and `CircularWavyProgressIndicator` for determinate and indeterminate progress. Preserve the [default amplitude function][amplitude], including its zero targets at or below 10% and at or above 95%. Exclude the flat variants. |
 | [Navigation bar][bar] | Use `ShortNavigationBar` and `ShortNavigationBarItem`. Default to equal item weights and icons above labels. Centered arrangement and start icons belong to the same API. Exclude the older `NavigationBar` family. |
-| [Navigation rail][rail] | Use `WideNavigationRail` with `contentPadding` and [WideNavigationRailItem][rail-item] with `indicatorPadding`. [State starts collapsed][rail-state]. Icons move from top to start on expansion. Use `ModalWideNavigationRail` for modal presentation. Exclude the older `NavigationRail` family. |
+| [Navigation rail][rail] | Use `WideNavigationRail` with `contentPadding` and [WideNavigationRailItem][rail-item] with `indicatorPadding`. [State starts collapsed][rail-state]. Icons move from top to start on expansion. Use [ModalWideNavigationRail][modal-rail] for modal presentation. Exclude the older `NavigationRail` family. |
 | [Bottom sheets][bottom] | `BottomSheet` renders in the layout without an automatic scrim. [ModalBottomSheet][modal] owns the scrim and focus. Use [rememberBottomSheetState][sheet-state] with `initialValue` and `enabledValues` for both. Skip the deprecated modal and standard state factories. |
 | [Side sheets][side-spec] | Selected, with a source gap. The pinned Compose Material3 module has no `SideSheet` API. Use the official side sheet specification to verify the requested presentation and logical start/end behavior. Use [the web port][side-web] in `sources/material/src/components/side-sheet/` for comparison only. Do not substitute a navigation rail or drawer. |
 | [App bars][app-bars] | Use the `TopAppBar` overload with subtitle and title alignment, `MediumFlexibleTopAppBar`, `LargeFlexibleTopAppBar`, or `TwoRowsTopAppBar`. For bottom placement use [FlexibleBottomAppBar][bottom-bar]. Skip the older fixed layouts. |
@@ -95,7 +99,9 @@ Component names link to the implementation references. The Kotlin names identify
 [progress]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/WavyProgressIndicator.kt#L116-L385
 [amplitude]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/WavyProgressIndicator.kt#L492-L500
 [bar]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/ShortNavigationBar.kt#L94-L284
+[navigation-item]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/NavigationItem.kt
 [rail]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/WideNavigationRail.kt#L159-L186
+[modal-rail]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/WideNavigationRail.kt#L524-L733
 [rail-item]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/WideNavigationRail.kt#L846-L865
 [rail-state]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/WideNavigationRailState.kt#L83-L91
 [bottom]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/BottomSheet.kt#L70-L136

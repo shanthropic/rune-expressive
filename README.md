@@ -44,6 +44,7 @@ The [desktop example](site/content/get-started.md#srcmainrs) shows how to wrap y
 - [Vertical menus](site/content/components/menus.md) with actions, independent checks, and single selection
 - [Segmented lists](site/content/components/lists.md), [radio buttons](site/content/components/radio-buttons.md), [switches](site/content/components/switches.md), and [dividers](site/content/components/dividers.md)
 - [Loading indicators](site/content/components/loading-indicators.md) and [wavy progress indicators](site/content/components/wavy-progress.md)
+- [Short navigation bars](site/content/components/navigation-bar.md) and [wide navigation rails](site/content/components/navigation-rail.md)
 
 [Theming and motion](site/content/foundations.md) · [Component status](COMPONENTS.md) · [Playground source](demo/src/lib.rs) · [Build the docs and playground](site/README.md)
 
