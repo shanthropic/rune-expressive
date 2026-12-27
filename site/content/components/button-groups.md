@@ -21,6 +21,8 @@ state.group.view(cx, &items, |cx, slot| {
 
 `ButtonGroup::new()` uses 12 dp gaps. Connected groups use 2 dp gaps and shape each slot by position. The pressed button expands by 15% by default, taking available space from its neighbors.
 
+With `view_with_overflow`, use `slot.index` to find the first hidden action. Connect the overflow button to a [vertical menu](/components/menus/) and build one item for each hidden action.
+
 ## Interaction
 
 Call `state.group.poll(tx)` once per row. Call `clear()` before replacing, reordering or removing actions. The group tracks them by index.

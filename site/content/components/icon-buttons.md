@@ -29,3 +29,5 @@ Call `state.bookmark.poll_button(tx)` in the [app poll hook](/get-started/#src-m
 ## Accessibility
 
 Give the outer action a name even when the icon is recognizable. Keep the name stable for a toggle and expose its checked state.
+
+For an overflow action, give the button a name such as **Route options** and connect it to a [vertical menu](/components/menus/#focus-and-dismissal).
