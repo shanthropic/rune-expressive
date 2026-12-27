@@ -56,7 +56,7 @@ Use [ModalWideNavigationRail](/api/rune_expressive/components/navigation/struct.
 
 By default, the collapsed rail reserves its width and focus returns to the header's selected or first focusable control. For an external opener, use `.hide_on_collapse(true)` and call `expand()` from the button. Pass the button's key to `.focus_return(...)` and provide a close action in the header. Use an explicit key for a header with multiple actions, too.
 
-Escape and a press on the scrim dismiss the rail. With `.hide_on_collapse(true)`, users can also swipe it away. Scrim and swipe dismissal let the rail slide out before changing the shared target. To dismiss after selection, call `collapse()` in the selection callback.
+Escape, Android Back and a press on the scrim dismiss the rail by default. With `.hide_on_collapse(true)`, users can also swipe it away. Scrim and swipe dismissal let the rail slide out before changing the shared target. To dismiss after selection, call `collapse()` in the selection callback.
 
 Use `.scrollable_content(true)` to stack the modal header and destinations at the top and let them scroll together when space runs out. Set `.accessibility_labels("Navegación", "Cerrar navegación")` to supply localized names for the dialog and scrim action.
 
@@ -66,7 +66,7 @@ In the [playground](/playground/), choose **Open rail**, then **Camps**. The rai
 
 ## Interaction
 
-Up and Down move focus between available destinations. Enter or Space activates the focused item. Keep icon content decorative so each destination has one focus target.
+Up and Down move focus between available destinations. Press Enter or release Space to activate the focused item. Keep icon content decorative so each destination has one focus target.
 
 Poll the rail and its [header button](/components/icon-buttons/) in the [app poll hook](/get-started/#src-main-rs). Poll both even when one already requested a rebuild.
 

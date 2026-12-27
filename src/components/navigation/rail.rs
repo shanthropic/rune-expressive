@@ -446,21 +446,24 @@ impl WideNavigationRail {
             .header
             .as_ref()
             .and_then(|_| cx.layout_size(&header_key));
-        if frame.expanded {
+        let width_cap = if frame.expanded {
             let widest = items
                 .iter()
                 .map(|item| item.intrinsic_width(cx, true))
-                .fold(header_size.map_or(0.0, |size| size[0]), f32::max);
-            state.0.widest.set(widest.min(max_inner));
-        }
-        // The longer range only contributes when a header or destination
-        // needs more than 220 dp. Keep that cap throughout the return trip.
-        let widest = state.0.widest.get();
-        let inner_width = if widest > D::EXPANDED_MIN_WIDTH_DP {
-            min_width.max(snap(frame.full_range).min(widest).min(max_inner))
+                .fold(header_size.map_or(0.0, |size| size[0]), f32::max)
+                .min(max_inner);
+            (widest > snap(D::EXPANDED_MIN_WIDTH_DP)).then_some(widest)
         } else {
-            min_width
+            // The full-range spring can still be moving outward on reversal.
+            // Only the animated minimum may grow past the last displayed width.
+            state.0.full_range_cap.get()
         };
+        let inner_width = width_cap.map_or(min_width, |cap| {
+            snap(frame.full_range)
+                .min(cap)
+                .min(max_inner)
+                .max(min_width)
+        });
         let outer_width = (inner_width + inset_width + padding_width).min(max_outer);
         // The inline footprint is independent of the modal window's maximum.
         let collapsed = (snap(D::COLLAPSED_WIDTH_DP) + inset_width + padding_width)
@@ -649,6 +652,7 @@ impl WideNavigationRail {
                     .child(body),
             )
         })?;
+        state.0.full_range_cap.set(width_cap.map(|_| inner_width));
         let Some(modal) = modal else {
             return Ok(state.attach(owner.child(surface)));
         };

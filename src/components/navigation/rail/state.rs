@@ -51,7 +51,8 @@ pub(super) struct Inner {
     pub modal_surface: SurfaceScope,
     pub viewport: OnceCell<ScrollViewport>,
     pub items: RefCell<Vec<NavigationItemState>>,
-    pub widest: Cell<f32>,
+    /// Last inner width when content required the full-range animation.
+    pub full_range_cap: Cell<Option<f32>>,
     target: Cell<WideNavigationRailValue>,
     motion: Cell<Option<Motion>>,
     generation: Cell<u64>,
@@ -526,7 +527,7 @@ impl WideNavigationRailState {
             modal_surface: SurfaceScope::new(),
             viewport: Default::default(),
             items: RefCell::default(),
-            widest: Cell::default(),
+            full_range_cap: Cell::default(),
             target: Cell::new(initial),
             motion: Cell::default(),
             generation: Cell::default(),
@@ -623,7 +624,7 @@ impl WideNavigationRailState {
     /// Cancel presses and discard trajectories on removal. Retain the requested value.
     pub fn clear(&self) {
         self.0.motion.take();
-        self.0.widest.take();
+        self.0.full_range_cap.take();
         self.resize(0);
     }
 
