@@ -174,6 +174,28 @@ function listPreview() {
   return `<div class="segments">${rows.join('')}</div>`
 }
 
+function font(role: string) {
+  const { size, weight, lineHeight } = typeStyle(role)
+  return `${weight} ${size / bodyLarge.size}rem/${lineHeight} var(--font-family)`
+}
+
+// Share the resting top bar with the narrow site header. The header keeps
+// native navigation, disclosure and focus handling, including without scripts.
+function appBarStyles() {
+  const top = librarySource('components/app_bar/top')
+  const height = defaultNumber(top, 'EXPANDED_HEIGHT_DP')
+  const padding = sourceMatch(librarySource('components/app_bar/top/layout'), /let side = dp\(([\d.]+)\)/, 'top bar padding')[1]
+  const iconSize = sourceMatch(librarySource('components/icon_button'), /ButtonSize::Small \| ButtonSize::Medium => ([\d.]+)/, 'small icon')[1]
+  return `\n:root {
+  ${previewColors('bar', ['container', 'navigation_icon', 'title', 'subtitle', 'action_icon'], top)};
+  --bar-height: max(${height}px, ${height / bodyLarge.size}rem);
+  --bar-padding: ${padding}px;
+  --bar-icon: ${iconSize}px;
+  --bar-title-font: ${font('title_large')};
+  --bar-subtitle-font: ${font('label_medium')};
+}\n`
+}
+
 function loadingPreview() {
   const source = librarySource('components/loading_indicator')
   const width = defaultNumber(source, 'CONTAINER_WIDTH_DP')
@@ -299,7 +321,7 @@ function page(url: string, title: string, description: string, main: string, raw
   <a class="skip" href="#content">Skip to content</a>
   <header>
     <details><summary aria-label="Menu">${icon('menu')}</summary><nav class="segments" aria-label="Menu">${links}</nav></details>
-    <a class="brand" href="/"><img src="/assets/mark.svg" width="30" height="30" alt="">Rune Expressive</a>
+    <a class="brand" href="/"><img src="/assets/mark.svg" width="30" height="30" alt=""><span>Rune Expressive</span></a>
     <button id="search" aria-label="Search docs" aria-haspopup="dialog" title="Search docs (/)" hidden>${icon('search')}</button>
     <nav aria-label="Main">${links}</nav>
     <button id="theme" role="switch" aria-checked="false" aria-label="Dark theme" title="Toggle theme" hidden>${icon('moon')}${switchOff}${switchOn}<span>Dark theme</span></button>
@@ -357,7 +379,7 @@ function article(g: Guide | Component) {
 }
 
 if (!existsSync('demo/web/app_bg.wasm')) throw Error('Run bash demo/build-web.sh first.')
-const styles = controlStyles() + listStyles()
+const styles = controlStyles() + listStyles() + appBarStyles()
 rmSync(out, { recursive: true, force: true })
 cpSync('site/assets', `${out}/assets`, { recursive: true })
 appendFileSync(`${out}/assets/site.css`, styles)
