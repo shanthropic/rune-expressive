@@ -8,6 +8,7 @@ pub mod icon_button;
 pub mod list_item;
 pub mod loading_indicator;
 pub mod menu;
+pub mod navigation;
 pub mod radio_button;
 pub mod split_button;
 pub mod surface;

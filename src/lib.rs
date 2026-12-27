@@ -10,8 +10,9 @@
 //! memo reuse. Shape paint, child clipping, and shadows have separate renderer
 //! contracts; see [`shape`] before applying a custom outline to a container.
 //! [`components`] provides themed text, surfaces, buttons, icon buttons,
-//! split buttons, button groups, floating action buttons, menus, segmented lists, radio
-//! buttons, switches, dividers, loading indicators and wavy progress indicators.
+//! split buttons, button groups, floating action buttons, menus, segmented lists,
+//! radio buttons, switches, dividers, short navigation bars, wide navigation rails,
+//! loading indicators and wavy progress indicators.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
@@ -172,6 +173,13 @@
 //!
 //! Use [`HorizontalDivider`] in a column or [`VerticalDivider`] in a row.
 //! Give the parent a bounded width or height along the line.
+//!
+//! # Navigation
+//!
+//! Share the selected destination in the app model. Retain a [`ShortNavigationBar`]
+//! for compact layouts and a [`WideNavigationRailState`] for a [`WideNavigationRail`]
+//! or [`ModalWideNavigationRail`]. Poll each mounted controller and clear it on
+//! removal or before reordering destinations. See [`components::navigation`].
 
 #![deny(deprecated)]
 
@@ -251,6 +259,25 @@ pub use components::menu::MenuPlacement;
 pub use components::menu::MenuPositionScope;
 pub use components::menu::SelectableDropdownMenuItem;
 pub use components::menu::SelectableMenuItemColors;
+pub use components::navigation::ModalWideNavigationRail;
+pub use components::navigation::ModalWideNavigationRailProperties;
+pub use components::navigation::NavigationItemColors;
+pub use components::navigation::NavigationItemIconPosition;
+pub use components::navigation::NavigationItemState;
+pub use components::navigation::NavigationPadding;
+pub use components::navigation::ShortNavigationBar;
+pub use components::navigation::ShortNavigationBarArrangement;
+pub use components::navigation::ShortNavigationBarDefaults;
+pub use components::navigation::ShortNavigationBarItem;
+pub use components::navigation::ShortNavigationBarItemDefaults;
+pub use components::navigation::WideNavigationRail;
+pub use components::navigation::WideNavigationRailArrangement;
+pub use components::navigation::WideNavigationRailColors;
+pub use components::navigation::WideNavigationRailDefaults;
+pub use components::navigation::WideNavigationRailItem;
+pub use components::navigation::WideNavigationRailItemDefaults;
+pub use components::navigation::WideNavigationRailState;
+pub use components::navigation::WideNavigationRailValue;
 pub use components::radio_button::RadioButton;
 pub use components::radio_button::RadioButtonColors;
 pub use components::radio_button::RadioButtonDefaults;
