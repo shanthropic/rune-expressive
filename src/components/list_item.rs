@@ -217,7 +217,8 @@ impl<'a, S: 'static> SegmentedListItem<'a, S, true> {
         target = target
             .focusable(self.enabled)
             .keyboard_focus_only()
-            .press_on_return();
+            .press_on_return()
+            .press_on_space_release();
         if self.enabled {
             target = target.on_press(on_activate);
             if !matches!(self.kind, Kind::Clickable) {
