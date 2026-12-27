@@ -6,7 +6,10 @@
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use rune::{Drag, El, Key, KeyHandler, Mods, Phase, ScrollPos, ScrollSource, Tx, WheelHandler};
+use rune::{
+    Drag, El, GesturePhase, Key, KeyHandler, Mods, Phase, ScrollPos, ScrollSource, Transition, Tx,
+    WheelHandler,
+};
 
 use super::{Behavior, Motion, State};
 
@@ -59,26 +62,76 @@ pub(super) fn bind_drag(shared: &Rc<RefCell<State>>, element: El) -> El {
         .claims_drag_axis(false)
 }
 
-pub(super) fn bind_wheel(shared: &Rc<RefCell<State>>, viewport: El) -> El {
-    if !shared.borrow().needs_wheel() {
+// Rune replays unchanged geometry to a new synchronous observer, but not to a
+// new stateful handler. Keep the first position until the stateful report or
+// the next poll. Mount runs before scroll reports, so wake once after layout.
+fn bind_baseline(shared: &Rc<RefCell<State>>, viewport: El) -> El {
+    let shared = Rc::clone(shared);
+    let generation = rune::commit_generation();
+    viewport
+        .chain_scroll_offset(move |pos| {
+            let mut state = shared.borrow_mut();
+            if state.viewport.is_none() && state.bound_wheel.is_some() {
+                state.replay.get_or_insert(pos);
+            }
+        })
+        .child(
+            rune::el()
+                .key(format!("material-bar-viewport-{generation}"))
+                .absolute(0.0, 0.0)
+                .size(0.0, 0.0)
+                .transition(Transition::none())
+                .inert()
+                .a11y_hidden()
+                .on_mount_any(|tx| {
+                    tx.live_only();
+                    if tx.window_visible() {
+                        tx.wake_after(Duration::ZERO);
+                    }
+                }),
+        )
+}
+
+pub(super) fn bind_wheel(shared: &Rc<RefCell<State>>, mut viewport: El) -> El {
+    let mut state = shared.borrow_mut();
+    if state.viewport.is_none() {
+        viewport = bind_baseline(shared, viewport);
+    }
+    let enabled = state.needs_wheel();
+    state.bound_wheel = Some(enabled);
+    if !enabled {
         return viewport;
     }
     let shared = Rc::clone(shared);
     viewport.chain_on_wheel_handler(WheelHandler::any(move |event, tx| {
         // Preserve zoom gestures, two-finger canvas pans and horizontal input.
-        if event.cancelled
-            || event.touch
+        if event.touch
             || event.mods.ctrl
             || event.mods.cmd
             || event.mods.shift
             || !event.dy.is_finite()
             || !event.dx.is_finite()
-            || event.dy.abs() <= event.dx.abs()
         {
             return false;
         }
         let mut state = shared.borrow_mut();
         if !state.accepts_input(tx) {
+            return false;
+        }
+        if (event.cancelled || event.phase == GesturePhase::Began)
+            && matches!(state.motion, Motion::Wheel)
+        {
+            state.motion = Motion::Idle;
+        }
+        if event.cancelled {
+            return false;
+        }
+        if event.dy.abs() <= event.dx.abs() {
+            // Rune commonly sends a zero-delta end after the last movement.
+            if event.phase == GesturePhase::Ended && matches!(state.motion, Motion::Wheel) {
+                state.release(0.0);
+                tx.request_poll();
+            }
             return false;
         }
         if state.behavior == Behavior::ExitAlways || state.viewport.is_some_and(|v| v.max == 0.0) {
@@ -94,6 +147,7 @@ pub(super) fn bind_wheel(shared: &Rc<RefCell<State>>, viewport: El) -> El {
         if event.dy < 0.0 && state.viewport.is_some_and(|v| !v.can_collapse()) {
             return false;
         }
+        let waiting = matches!(state.motion, Motion::Waiting(_));
         let taken = if state.behavior == Behavior::ExitUntilCollapsed
             && event.dy > 0.0
             && state.viewport.is_some_and(|v| v.y() == 0.0)
@@ -107,7 +161,20 @@ pub(super) fn bind_wheel(shared: &Rc<RefCell<State>>, viewport: El) -> El {
         if taken == 0.0 {
             return false;
         }
-        state.wait_for_idle(tx);
+        if waiting {
+            tx.cancel_wake(state.wake_key);
+        }
+        // Foundation skips the default post-fling for mouse wheels. Rune's
+        // precise deltas can also come from a free-spinning mouse wheel. Only
+        // settle on an actual trackpad release, never on a gap between steps.
+        if !event.notch && event.ticks.is_none() && !event.page {
+            if event.phase == GesturePhase::Ended {
+                state.release(0.0);
+                tx.request_poll();
+            } else {
+                state.motion = Motion::Wheel;
+            }
+        }
         tx.instant();
         true
     }))
@@ -136,9 +203,40 @@ pub(super) fn bind_keys(shared: &Rc<RefCell<State>>, viewport: El) -> El {
 }
 
 impl State {
+    pub(super) fn set_can_scroll(&mut self, enabled: bool) {
+        if self.can_scroll == enabled {
+            return;
+        }
+        self.can_scroll = enabled;
+        if !enabled && matches!(self.motion, Motion::Waiting(_) | Motion::Wheel) {
+            self.motion = Motion::Idle;
+        }
+        if enabled && let Some(viewport) = self.viewport {
+            self.at_start = viewport.y() == 0.0;
+            self.content = -viewport.y();
+        }
+    }
+
+    // A setter or an accessibility change can affect routing even if the
+    // viewport geometry and bar visuals stayed identical.
+    pub(super) fn refresh_wheel(&mut self) -> bool {
+        let Some(previous) = self.bound_wheel else {
+            return false;
+        };
+        let enabled = self.needs_wheel();
+        self.bound_wheel = Some(enabled);
+        previous != enabled
+    }
+
     // Rune's web host decides whether to claim the gesture before dispatching
     // any callbacks. Remove unneeded listeners even if they would decline it.
     fn needs_wheel(&self) -> bool {
+        if !self.can_scroll
+            || self.range == 0.0
+            || (self.behavior == Behavior::ExitAlways && self.screen_reader)
+        {
+            return false;
+        }
         match self.behavior {
             Behavior::Pinned => false,
             Behavior::ExitAlways => {
@@ -155,7 +253,9 @@ impl State {
     }
 
     fn accepts_input(&self, tx: &Tx) -> bool {
-        self.follows_viewport(tx) && !matches!(self.gesture, Gesture::Dragging { .. })
+        tx.window_visible()
+            && self.follows_viewport(tx)
+            && !matches!(self.gesture, Gesture::Dragging { .. })
     }
 
     fn recover_at_start(&mut self, tx: &mut Tx) -> bool {
@@ -175,13 +275,24 @@ impl State {
     }
 
     pub(super) fn viewport(&mut self, pos: ScrollPos, tx: &mut Tx) -> bool {
+        let before = self.visual();
+        let had_wheel = self.needs_wheel();
+        self.screen_reader = tx.system_screen_reader();
+        if let Some(first) = self.replay.take()
+            && first != pos
+        {
+            self.observe(first, tx);
+        }
+        self.observe(pos, tx);
+        self.refresh_wheel() || self.visual() != before || self.needs_wheel() != had_wheel
+    }
+
+    pub(super) fn observe(&mut self, pos: ScrollPos, tx: &mut Tx) {
         let raw_y = pos.offset[1];
         let max = pos.max[1];
         if !raw_y.is_finite() || !max.is_finite() || max < 0.0 {
-            return false;
+            return;
         }
-        let before = self.visual();
-        let had_wheel = self.needs_wheel();
         let last = self.viewport;
         let lost_range = max == 0.0 && last.is_none_or(|v| v.max > 0.0);
         let viewport = Viewport {
@@ -192,11 +303,11 @@ impl State {
         };
         self.viewport = Some(viewport);
         if !self.follows_viewport(tx) {
-            return false;
+            return;
         }
         let y = viewport.y();
         self.at_start = y == 0.0;
-        let delta = last.map_or(0.0, Viewport::y) - y;
+        let delta = last.map_or(y, Viewport::y) - y;
         if self.behavior != Behavior::Pinned && !matches!(self.gesture, Gesture::Dragging { .. }) {
             // A nonelastic pan stops reporting at zero. Elastic pulls also
             // report negative Y when starting at zero. Only the outward leg
@@ -217,7 +328,6 @@ impl State {
         if last.map_or(pos.source != ScrollSource::None, |v| v.y() != y) {
             self.content = -y;
         }
-        self.visual() != before || self.needs_wheel() != had_wheel
     }
 
     fn wait_for_idle(&mut self, tx: &mut Tx) {
@@ -225,7 +335,9 @@ impl State {
         // follows the last delta in a burst without accumulating deadlines.
         self.motion = if self.snap && (0.01..1.0).contains(&self.fraction()) {
             let due = tx.clock() + SCROLL_IDLE.as_secs_f64();
-            tx.wake_at_key(self.wake_key, due);
+            if tx.window_visible() {
+                tx.wake_at_key(self.wake_key, due);
+            }
             Motion::Waiting(due)
         } else {
             tx.cancel_wake(self.wake_key);

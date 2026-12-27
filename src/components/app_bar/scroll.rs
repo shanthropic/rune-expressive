@@ -56,9 +56,10 @@ impl TopAppBarState {
         self.0.borrow().overlap()
     }
 
-    /// Chain just the wheel pre-scroll handler. Use this alongside a shared
-    /// `on_scroll_offset_handler` that calls [`Self::on_viewport`] on both
-    /// bars. [`Self::bind_viewport`] already installs it for a single bar.
+    /// Chain wheel pre-scroll and read the initial viewport position. Use this
+    /// alongside a shared `on_scroll_offset_handler` that calls
+    /// [`Self::on_viewport`] on both bars. [`Self::bind_viewport`] already
+    /// installs it for a single bar.
     pub fn bind_wheel(&self, viewport: El) -> El {
         input::bind_wheel(&self.0, viewport)
     }
@@ -120,9 +121,10 @@ macro_rules! scroll_api {
             }
 
             /// Gate nested scroll input, equivalent to `canScroll`. Direct
-            /// dragging of the bar remains available.
+            /// dragging of the bar remains available. Rebuild the viewport
+            /// after changing this setting to update Rune's wheel routing.
             pub fn set_can_scroll(&self, enabled: bool) {
-                self.0.borrow_mut().can_scroll = enabled;
+                self.0.borrow_mut().set_can_scroll(enabled);
             }
 
             /// Enable or disable the post-release snap (enabled by default).
@@ -177,10 +179,12 @@ macro_rules! scroll_api {
             /// stateful scroll-offset handler. To share a viewport, forward its
             /// reports to each controller's [`Self::on_viewport`] instead.
             ///
-            /// Collapsible top bars chain wheel pre-scroll. Rune reports native
-            /// movement after consumption and supplies viewport momentum. The
-            /// adapter snaps after 120 ms of inactivity and expands when content
-            /// returns to the start, pulls past it or loses its scroll range.
+            /// Collapsible top bars chain wheel pre-scroll. Wheel steps accumulate
+            /// until the bar reaches its limit. A phased trackpad gesture can snap
+            /// on release. Rune reports native movement after consumption and
+            /// supplies viewport momentum. The adapter estimates the end of native
+            /// movement after 120 ms of inactivity and expands when content returns
+            /// to the start, pulls past it or loses its scroll range.
             /// With no range, wheel input passes through and a released bar drag
             /// returns to expanded so a hidden toolbar stays reachable. If
             /// collapsing removed the last overflow, scrolling leaves the bar
@@ -188,7 +192,8 @@ macro_rules! scroll_api {
             ///
             /// A nonelastic viewport already at the start reports no further
             /// downward touch travel. Scroll away and back, wheel toward the
-            /// start, or focus the viewport and press Home, Page Up or Up. For
+            /// start, or give the viewport `.focusable(true).keyboard_focus_only()`
+            /// and press Home, Page Up or Up while it has focus. For
             /// exact nested consumption use the explicit pre-scroll, post-scroll
             /// and post-fling calls instead.
             pub fn bind_viewport(&self, viewport: El) -> El {
@@ -206,7 +211,9 @@ macro_rules! scroll_api {
             /// Observe one Rune viewport report. Returns whether the bar or its
             /// input bindings need a rebuild. Multiple bars can share one
             /// `on_scroll_offset_handler`. Reports alone cannot detect keys or
-            /// wheel input that leaves the viewport at the same position.
+            /// wheel input that leaves the viewport at the same position. The
+            /// first report establishes a baseline. When sharing an observer,
+            /// replay the retained position to any replacement controller.
             pub fn on_viewport(&self, pos: ScrollPos, tx: &mut Tx) -> bool {
                 self.0.borrow_mut().viewport(pos, tx)
             }
@@ -221,12 +228,22 @@ macro_rules! scroll_api {
             /// from the application poll hook to rebuild the bar.
             pub fn poll(&self, tx: &mut Tx) -> Result<bool, MotionError> {
                 let mut state = self.0.borrow_mut();
+                if !tx.window_visible() {
+                    state.cancel_drag(tx);
+                    if matches!(state.motion, Motion::Waiting(_)) {
+                        tx.cancel_wake(state.wake_key);
+                    } else if matches!(state.motion, Motion::Wheel) {
+                        state.motion = Motion::Idle;
+                    }
+                    return Ok(false);
+                }
                 let mut next = *state;
                 next.advance(tx)?;
                 let reported = next.reported;
                 next.reported = next.visual();
+                let wheel_changed = next.refresh_wheel();
                 *state = next;
-                Ok(next.reported != reported)
+                Ok(next.reported != reported || wheel_changed)
             }
 
             /// Forget input, motion and offsets when removing the bar. Preserve
@@ -236,6 +253,8 @@ macro_rules! scroll_api {
                 state.gesture = Gesture::Idle;
                 state.motion = Motion::Idle;
                 state.viewport = None;
+                state.replay = None;
+                state.bound_wheel = None;
                 state.at_start = true;
                 state.content = 0.0;
                 state.offset = 0.0;
@@ -259,6 +278,8 @@ enum Behavior {
 #[derive(Clone, Copy)]
 enum Motion {
     Idle,
+    // Unphased wheels never send an end event. Don't arm a timer for them.
+    Wheel,
     Waiting(f64),
     PendingSnap,
     Fling(Fling),
@@ -273,6 +294,9 @@ struct State {
     offset: f32,
     content: f32,
     viewport: Option<Viewport>,
+    replay: Option<ScrollPos>,
+    bound_wheel: Option<bool>,
+    screen_reader: bool,
     at_start: bool,
     reported: (f32, f32),
     scale: f32,
@@ -296,6 +320,9 @@ impl State {
             offset: 0.0,
             content: 0.0,
             viewport: None,
+            replay: None,
+            bound_wheel: None,
+            screen_reader: false,
             at_start: true,
             reported: (0.0, 0.0),
             scale: 1.0,
@@ -340,6 +367,11 @@ impl State {
         }
         self.scale = scale;
         self.range = range;
+        if range == 0.0 {
+            // The bar will drop its drag handler, so no release can follow.
+            self.gesture = Gesture::Idle;
+            self.motion = Motion::Idle;
+        }
         self.offset = self.offset.clamp(-range, 0.0);
         self.reported = self.visual();
     }
@@ -447,9 +479,9 @@ impl State {
     }
 
     fn advance(&mut self, tx: &mut Tx) -> Result<(), MotionError> {
-        if !tx.window_visible() {
-            self.cancel_drag(tx);
-            return Ok(());
+        self.screen_reader = tx.system_screen_reader();
+        if let Some(pos) = self.replay.take() {
+            self.observe(pos, tx);
         }
         if let Motion::Waiting(due) = self.motion {
             if tx.clock() < due {
@@ -458,7 +490,7 @@ impl State {
             }
             self.release(0.0);
         }
-        if matches!(self.motion, Motion::Idle) {
+        if matches!(self.motion, Motion::Idle | Motion::Wheel) {
             return Ok(());
         }
         let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| MotionError::InvalidTime)?;

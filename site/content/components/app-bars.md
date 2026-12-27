@@ -44,7 +44,14 @@ use rune_expressive::MediumFlexibleTopAppBar;
 let bar = MediumFlexibleTopAppBar::new("Fox ridge")
     .scroll_behavior(&state.scroll)
     .view(cx, &state.top);
-let feed = state.viewport.view(cx, content).w_full().grow(1.0).min_h(0.0);
+let feed = state.viewport.view(cx, content)
+    .w_full()
+    .grow(1.0)
+    .min_h(0.0)
+    .role("region")
+    .label("Trail guide")
+    .focusable(true)
+    .keyboard_focus_only();
 rune::col().w_full().h_full()
     .child(bar)
     .child(state.scroll.bind_viewport(feed))
@@ -52,9 +59,11 @@ rune::col().w_full().h_full()
 
 Return the rebuild flag from `state.scroll.poll(tx)` in the app poll hook. Call `state.scroll.clear()` when removing the bar. Use `enter_always()` to expand as soon as scrolling reverses, or `pinned()` to keep the height fixed while tracking overlap.
 
-`bind_viewport` uses Rune's stateful scroll observer. For two bars on the same viewport, call each controller's `on_viewport` from one observer. Rune reports touch and keyboard scrolling after the viewport moves, so the bar can move with the content.
+`bind_viewport` picks up the current scroll position when you replace or clear the controller. To reset the page too, reset the viewport's scroll position. For two bars, call each controller's `on_viewport` from one stateful observer and use the top bar's `bind_wheel` on the viewport. If you replace a controller, pass it the last position from that observer.
 
-The bar reopens when scrolling returns to the start or the content fits the viewport. If collapsing the bar removes the last bit of overflow, it stays open until there is enough content to scroll past it. At the start of a focused viewport with `bind_viewport`, press Home, Page Up or Up to reveal hidden actions.
+Small wheel steps add up until the bar collapses. Rune reports touch and keyboard scrolling after the viewport moves, so the bar can move with the content. To pause the bar's response to scrolling, call `state.scroll.set_can_scroll(false)` and rebuild the viewport. You can still drag the bar directly.
+
+The bar reopens when scrolling returns to the start or the content fits the viewport. If collapsing the bar removes the last bit of overflow, it stays open until there is enough content to scroll past it. At the start of the page, Tab to **Trail guide** and press Home, Page Up or Up to reveal hidden actions. These shortcuts work while the viewport itself has focus.
 
 In the [playground](/playground/), choose **Two rows** and scroll the guide. You can also drag the bar or focus **Collapse top app bar** and press Space. The bottom controls stay visible.
 
