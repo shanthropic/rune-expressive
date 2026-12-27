@@ -232,6 +232,7 @@ fn guide(s: &State, cx: &Cx<State>, trail: &Trail) -> El {
         .label("Trail guide")
         .focusable(s.enabled)
         .keyboard_focus_only();
+    s.trails.top.set_can_scroll(s.enabled);
     s.trails.top.bind_viewport(viewport)
 }
 
