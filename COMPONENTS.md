@@ -1,6 +1,6 @@
 # Selected Material 3 Expressive components
 
-**20 selected** · [13 added](#added) · [1 deferred](#deferred) · [6 planned](#planned)
+**20 selected** · [15 added](#added) · [1 deferred](#deferred) · [4 planned](#planned)
 
 Only these 20 components are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
 
@@ -21,6 +21,8 @@ Only these 20 components are in scope. **Wait for an explicit implementation req
 | Radio button | [`RadioButton`](src/components/radio_button.rs) | [Single selection](site/content/components/radio-buttons.md) |
 | Divider | [`HorizontalDivider`](src/components/divider.rs), [`VerticalDivider`](src/components/divider.rs) | [Dividers](site/content/components/dividers.md) |
 | Switches | [`Switch`](src/components/switch.rs) | [Independent settings](site/content/components/switches.md) |
+| App bars | [`TopAppBar`, `MediumFlexibleTopAppBar`, `LargeFlexibleTopAppBar`, `TwoRowsTopAppBar`](src/components/app_bar/top.rs), [`FlexibleBottomAppBar`](src/components/app_bar/bottom.rs) | [App bars and scrolling](site/content/components/app-bars.md) |
+| Bottom sheets | [`BottomSheet`, `ModalBottomSheet`](src/components/bottom_sheet/mod.rs), [`SheetState`](src/components/bottom_sheet/state.rs) | [Sheet states and dismissal](site/content/components/bottom-sheets.md) |
 
 ## Deferred
 
@@ -30,8 +32,7 @@ Only these 20 components are in scope. **Wait for an explicit implementation req
 
 | Area | Components |
 | --- | --- |
-| Navigation | App bars, Navigation bar, Navigation rail |
-| Layout | Bottom sheets |
+| Navigation | Navigation bar, Navigation rail |
 | Input and selection | Menus, Search |
 
 ## How to read the sources
@@ -62,7 +63,7 @@ Component names link to the implementation references. The Kotlin names identify
 | [Navigation rail][rail] | Use `WideNavigationRail` with `contentPadding` and [WideNavigationRailItem][rail-item] with `indicatorPadding`. [State starts collapsed][rail-state]. Icons move from top to start on expansion. Use `ModalWideNavigationRail` for modal presentation. Exclude the older `NavigationRail` family. |
 | [Bottom sheets][bottom] | `BottomSheet` renders in the layout without an automatic scrim. [ModalBottomSheet][modal] owns the scrim and focus. Use [rememberBottomSheetState][sheet-state] with `initialValue` and `enabledValues` for both. Skip the deprecated modal and standard state factories. |
 | [Side sheets][side-spec] | Selected, with a source gap. The pinned Compose Material3 module has no `SideSheet` API. Use the official side sheet specification to verify the requested presentation and logical start/end behavior. Use [the web port][side-web] in `sources/material/src/components/side-sheet/` for comparison only. Do not substitute a navigation rail or drawer. |
-| [App bars][app-bars] | Use the `TopAppBar` overload with subtitle and title alignment, `MediumFlexibleTopAppBar`, `LargeFlexibleTopAppBar`, or `TwoRowsTopAppBar`. For bottom placement use [FlexibleBottomAppBar][bottom-bar]. Skip the older fixed layouts. |
+| [App bars][app-bars] | Use the `TopAppBar` overload with subtitle and title alignment, [MediumFlexibleTopAppBar][medium-bar], [LargeFlexibleTopAppBar][large-bar], or [TwoRowsTopAppBar][two-rows]. For bottom placement use [FlexibleBottomAppBar][bottom-bar]. Skip the older fixed layouts. |
 | [Lists][lists] | **Segmented lists by default.** Use `SegmentedListItem`, `segmentedColors()`, [`segmentedShapes(index, count)`][list-shapes], and `ListItemDefaults.SegmentedGap`. Apply the correct outer corners for a single item and for the first and last items. Exclude the old `headlineContent` API. |
 | [Divider][divider] | Use `HorizontalDivider` or `VerticalDivider` with `DividerDefaults` (1 dp, `outlineVariant`). Skip the deprecated `Divider` alias. |
 | [Menus][menus] | **Vertical menus by default.** Use `DropdownMenuPopup` with `DropdownMenuGroup` and [position-dependent group and item shapes][menu-shapes]. Use the `shape` overload of `DropdownMenuItem` for actions, `CheckableDropdownMenuItem` for checks, and `SelectableDropdownMenuItem` for selection. Exclude baseline `DropdownMenu` and legacy items, including in overflow. |
@@ -103,6 +104,9 @@ Component names link to the implementation references. The Kotlin names identify
 [side-spec]: https://m3.material.io/components/side-sheets/specs
 [side-web]: https://github.com/floor/material/blob/fb3661eede1011286667f4943f5fd3d8b812dd9e/src/components/side-sheet/constants.ts#L3-L42
 [app-bars]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/AppBar.kt#L438-L454
+[medium-bar]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/AppBar.kt#L618-L666
+[large-bar]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/AppBar.kt#L814-L862
+[two-rows]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/AppBar.kt#L934-L980
 [bottom-bar]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/AppBar.kt#L1288-L1303
 [lists]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/ListItem.kt#L583-L605
 [list-shapes]: https://github.com/androidx/androidx/blob/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/ListItemDefaults.kt#L438-L507
