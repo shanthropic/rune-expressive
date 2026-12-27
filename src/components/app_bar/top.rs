@@ -139,6 +139,10 @@ impl TopAppBarScope {
     /// Advance `animateColorAsState` on Rune's scaled clock. The live fill
     /// redraws directly; this call never requires a view rebuild.
     pub fn poll(&self, tx: &mut Tx) -> Result<(), MotionError> {
+        if !tx.window_visible() {
+            // Rune polls once when the window becomes visible again.
+            return Ok(());
+        }
         let mut fill = self.fill.borrow_mut();
         let Some(fill) = fill.as_mut() else {
             return Ok(());
