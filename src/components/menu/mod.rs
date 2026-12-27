@@ -295,12 +295,15 @@ impl DropdownMenuPopup {
             .origin(ox, oy)
             .live_scale(&state.scale_live)
             .live_opacity(&state.alpha_live);
-        // A zero-height anchor the width of the menu places its top at the
-        // chosen y in *both* directions. Disable Rune's second flip/clamp pass.
-        let popup = col()
-            .key(&self.key)
+        // Rune's accessibility mask follows keyed anchors, not explicit
+        // rectangles. Anchor the menu to its trigger at the boundary origin.
+        // The outer boundary supplies Material's exact window position, also
+        // visible to window_layout when a row anchors another popup.
+        let bounds_key = format!("{}-bounds", self.key);
+        let bounds = col()
+            .key(&bounds_key)
             .w(width)
-            .h_fit()
+            .h(height.min(max_height))
             .anchored_rect(
                 [placement.x, placement.y, width, 0.0],
                 Side::Bottom,
@@ -313,26 +316,32 @@ impl DropdownMenuPopup {
             .anchored_flip_align(false)
             .anchored_shift(false)
             .frame_motion(Anim::INSTANT)
+            .transition(Transition::none());
+        let popup = col()
+            .key(&self.key)
+            .w(width)
+            .h_fit()
+            .anchored_backdrop(anchor_key)
+            .anchored_in(bounds_key)
+            .frame_motion(Anim::INSTANT)
             .transition(Transition::none())
             .role("menu")
             .labelled_by(anchor_key)
             .focus_group()
             .preserve_focus_on_press(true)
             .no_focus_follows();
-        if !expanded {
+        let popup = if expanded {
+            self.bind_dismissal(popup.child(body), anchor_key, on_dismiss)
+        } else {
             // Keep the modal scope until removal so focus returns exactly once.
             let closing = popup.child(body.inert().a11y_hidden());
-            return Ok(Some(if self.focusable {
+            if self.focusable {
                 closing.focus_return(anchor_key).modal_trap()
             } else {
                 closing.inert().a11y_hidden()
-            }));
-        }
-        Ok(Some(self.bind_dismissal(
-            popup.child(body),
-            anchor_key,
-            on_dismiss,
-        )))
+            }
+        };
+        Ok(Some(bounds.child(popup)))
     }
 
     fn bind_dismissal<S: 'static>(
