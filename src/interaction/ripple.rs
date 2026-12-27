@@ -352,7 +352,7 @@ impl RippleState {
     ) -> Result<bool, RippleError> {
         let changed = self.handle(event, timestamp(tx)?)?;
         if self.is_animating() {
-            tx.wake_after(Duration::ZERO);
+            crate::motion::wake_frame(tx);
         }
         Ok(changed)
     }
@@ -397,7 +397,7 @@ impl RippleState {
         let changed = self.publish(shapes);
         receiver.commit(cursor);
         if animating {
-            tx.wake_after(Duration::ZERO);
+            crate::motion::wake_frame(tx);
         }
         Ok(changed)
     }
@@ -405,8 +405,8 @@ impl RippleState {
     /// Publishes one frame and requests another only while a trajectory runs.
     ///
     /// A held ripple stops waking after expansion. Completed exits stop waking.
-    /// Paused unfinished motion retains its wake because pinned Rune exposes no
-    /// clock-resume subscription. Errors preserve the last frame and trajectory.
+    /// Paused unfinished motion retains its wake while the window is visible.
+    /// Errors preserve the last frame and trajectory.
     /// The returned bool reports live publication, not a need to rebuild the view.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
         let now = timestamp(tx)?;
@@ -421,8 +421,7 @@ impl RippleState {
         let shapes = state.shapes(now)?;
         state.advance(now);
         if state.is_animating(now) {
-            // shortcut: paused motion retains this wake; use a clock subscription when Rune exposes one.
-            tx.wake_after(Duration::ZERO);
+            crate::motion::wake_frame(tx);
         }
         drop(state);
         Ok(self.publish(shapes))

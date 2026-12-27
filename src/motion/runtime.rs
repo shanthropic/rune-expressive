@@ -23,6 +23,14 @@ use rune::{
 use super::value::MaterialValue;
 use super::{DEFAULT_VISIBILITY_THRESHOLD, MotionSpec, SpringAnimation};
 
+// Rune polls on visibility changes. A paused clock in a visible window has
+// no corresponding resume notification, so keep its unfinished motion awake.
+pub(crate) fn wake_frame(tx: &mut Tx) {
+    if tx.window_visible() {
+        tx.wake_after(Duration::ZERO);
+    }
+}
+
 /// Start a poll for motion requested while building a view, before a `Tx` is
 /// available. Remount only the observer so consecutive reversals get a fresh
 /// wake without changing the paths of measured or interactive content.
@@ -40,7 +48,9 @@ pub(crate) fn poll_after_build_at(generation: u64) -> El {
         .a11y_hidden()
         .on_mount_any(|tx| {
             tx.live_only();
-            tx.request_poll();
+            if tx.window_visible() {
+                tx.request_poll();
+            }
         })
 }
 
@@ -288,8 +298,8 @@ impl<T: MaterialValue<N>, const N: usize> AnimatedValue<T, N> {
         self.set_reduced_motion(cx.is_reduced_motion());
     }
 
-    /// Handler entry point on Rune's scaled animation clock. Schedules a poll even
-    /// for an immediate landing so live bindings receive the new target.
+    /// Handler entry point on Rune's scaled animation clock. Visible windows
+    /// schedule a poll even for an immediate landing to update live bindings.
     pub fn animate_to_tx(
         &self,
         target: T,
@@ -299,7 +309,7 @@ impl<T: MaterialValue<N>, const N: usize> AnimatedValue<T, N> {
         let now = timestamp(tx)?;
         let changed = self.animate_to(target, spec, now)?;
         if changed || self.is_running(now) {
-            tx.wake_after(Duration::ZERO);
+            wake_frame(tx);
         }
         Ok(changed)
     }
@@ -315,7 +325,7 @@ impl<T: MaterialValue<N>, const N: usize> AnimatedValue<T, N> {
     ) -> Result<bool, MotionError> {
         let changed = self.animate_to_with_velocity(target, spec, timestamp(tx)?, velocity)?;
         if changed {
-            tx.wake_after(Duration::ZERO);
+            wake_frame(tx);
         }
         Ok(changed)
     }
@@ -323,16 +333,15 @@ impl<T: MaterialValue<N>, const N: usize> AnimatedValue<T, N> {
     /// Call from the app poll hook. Requests another display frame only while
     /// running. Animation time follows Rune's window time scale, including pause;
     /// element-local `El::time_scale` does not change the public `Tx` clock.
-    /// A paused, unfinished animation retains its poll wake: `Tx` exposes neither
-    /// the time scale nor a notification that a paused animation clock resumed.
+    /// Visible windows retain a wake for paused, unfinished animation. Hidden
+    /// windows resume polling on visibility change.
     /// A sample error leaves the trajectory unchanged and requests no further wake;
     /// the caller can handle it explicitly, for example with `snap_to`.
     pub fn poll(&self, tx: &mut Tx) -> Result<ValueSample<T, N>, MotionError> {
         let now = timestamp(tx)?;
         let sample = self.sample(now)?;
         if self.is_running(now) {
-            // shortcut: paused motion retains this wake; use a clock subscription when Rune exposes one.
-            tx.wake_after(Duration::ZERO);
+            wake_frame(tx);
         } else {
             self.phase.set(Phase::Rest);
         }

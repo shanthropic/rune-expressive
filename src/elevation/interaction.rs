@@ -140,7 +140,7 @@ impl AnimatedElevation {
         let now = timestamp(tx)?;
         let changed = self.animate_to(target_dp, from, to, now)?;
         if changed || self.is_running(now) {
-            tx.wake_after(Duration::ZERO);
+            crate::motion::wake_frame(tx);
         }
         Ok(changed)
     }
@@ -186,13 +186,12 @@ impl AnimatedElevation {
         Ok(sample)
     }
 
-    /// Requests frames only while motion is unfinished; a paused trajectory retains its wake
-    /// because pinned Rune has no clock-resume subscription.
+    /// Requests frames while visible and unfinished, including a paused clock.
     pub fn poll(&self, tx: &mut Tx) -> Result<ValueSample<f32, 1>, MotionError> {
         let now = timestamp(tx)?;
         let sample = self.sample(now)?;
         if self.is_running(now) {
-            tx.wake_after(Duration::ZERO);
+            crate::motion::wake_frame(tx);
         } else {
             self.phase.set(Phase::Rest);
         }

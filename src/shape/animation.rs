@@ -372,13 +372,13 @@ impl AnimatedShape {
         let now = timestamp(tx)?;
         let changed = self.animate_to(target, spec, now)?;
         if changed || self.is_running(now) {
-            tx.wake_after(Duration::ZERO);
+            crate::motion::wake_frame(tx);
         }
         Ok(changed)
     }
 
     /// Returns whether the view needs rebuilding. Paused, unfinished motion
-    /// keeps its wake because Rune exposes no clock-resume notification.
+    /// keeps its wake while the window is visible.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, MotionError> {
         let now = timestamp(tx)?;
         let shape = self.sample(now)?;
@@ -386,7 +386,7 @@ impl AnimatedShape {
         let changed = shape != state.displayed;
         state.displayed = shape;
         if state.motion.running(now) {
-            tx.wake_after(Duration::ZERO);
+            crate::motion::wake_frame(tx);
         } else if !matches!(state.motion, ScalarMotion::Rest(_)) {
             state.settle();
         }

@@ -29,6 +29,8 @@ Use the active `Shapes` scale for corners and `MaterialShapes` for the polygon c
 
 Use `MotionScheme` for the active springs. Sync reduced motion each build, start with `animate_to_tx`, then call `poll_live` from Rune’s poll hook. Bind the live value directly.
 
+Keep calling the poll hook when visibility changes so controls can cancel held input. Motion stops requesting frames while the window is hidden. Rune schedules a poll when the window becomes visible again.
+
 ## Scrolling
 
 Retain one `ScrollViewport` for each bounded scroll area. Use `view_x` for horizontal scrolling and `view_xy` for both axes.
