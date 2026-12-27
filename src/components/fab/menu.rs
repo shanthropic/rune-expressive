@@ -17,8 +17,8 @@
 //! without it the item uses the 56 dp minimum width while the face is clipped.
 //! A height-constrained menu does not scroll its item column automatically;
 //! wrap the menu in a bounded [`crate::ScrollViewport`] when needed. Keyboard
-//! traversal within the items follows Rune's document order. Forward Tab or
-//! Down from an expanded trigger moves focus into the actions.
+//! traversal follows Rune's document order: actions, then trigger. Down from
+//! an expanded trigger enters the actions; Tab continues past the trigger.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -30,18 +30,17 @@ use rune::{Color, Cx, El, Icon, Key, LineHeightMode, Spring, Tx, col, el, icon, 
 
 use super::super::button::{ButtonInteractions, button_direction, button_label};
 use super::FloatingActionButtonAlignment;
-use crate::LayoutDirection;
 use crate::TypographyStyle;
 use crate::color::{ColorScheme, content_color_for, material_copy_alpha};
 use crate::elevation::{AbsoluteTonalElevation, Elevation, apply_tonal_elevation};
 use crate::interaction::{Indication, RippleError, RippleLayout};
 use crate::layout::MeasurementToken;
 use crate::motion::{MotionRole, MotionScheme, MotionSpec, ScalarMotion};
-use crate::shape::{CornerBasedShape, Shape};
+use crate::shape::CornerBasedShape;
 use crate::theme::{TextStyleScope, ThemeValues};
 
 const ITEM_MIN_WIDTH_DP: f32 = 56.0;
-const ITEM_HEIGHT_DP: f32 = 56.0;
+const ITEM_MIN_HEIGHT_DP: f32 = 56.0;
 const ITEM_PADDING_HORIZONTAL_DP: f32 = 24.0;
 const ITEM_ICON_SIZE_DP: f32 = 24.0;
 const ITEM_SPACING_VERTICAL_DP: f32 = 4.0;
@@ -148,9 +147,12 @@ impl FloatingActionButtonMenuItem {
             .merge(style.as_override())
             .resolve_scaled_font(style.font, cx.system_text_scale(), cx.env().scale)
             .ok()?;
-        let options = RichLayoutOptions::new().line_height_mode(LineHeightMode::Absolute);
+        let options = RichLayoutOptions::new()
+            .line_height_mode(LineHeightMode::Absolute)
+            .wrap_anywhere();
         let (width, _) = rune::text::measure_with(&self.label, &[], font, None, options);
-        width.is_finite().then_some(width)
+        let scale = cx.env().scale;
+        width.is_finite().then_some((width * scale).ceil() / scale)
     }
 
     /// Intrinsic width used for the item's width motion, including padding.
@@ -184,52 +186,49 @@ impl FloatingActionButtonMenuItem {
         cx: &Cx<S>,
         on_press: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
-        let theme = ThemeValues::current(cx);
-        let width = self.natural_width(cx, &theme);
-        self.build(
-            cx,
-            None,
-            width,
-            width,
-            ITEM_HEIGHT_DP,
-            1.0,
-            FloatingActionButtonAlignment::End,
-            on_press,
-        )
+        let item = self.build(cx, None, FloatingActionButtonAlignment::End, on_press)?;
+        Ok(super::with_direction(cx, item))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn build<S: 'static>(
         self,
         cx: &Cx<S>,
-        interactions: Option<&ButtonInteractions>,
-        full_width: f32,
-        animated_width: f32,
-        height: f32,
-        alpha: f32,
+        member: Option<&MenuMember>,
         alignment: FloatingActionButtonAlignment,
         on_press: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
         let theme = ThemeValues::current(cx);
         let (container, content_color) = self.resolved_colors(cx, &theme.color_scheme);
-        let width = animated_width.clamp(0.0, full_width.max(0.0));
-        if width <= 0.0 {
-            return Ok(el().size(0.0, height).inert().a11y_hidden());
+        let scale = cx.env().scale;
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(RippleError::InvalidScale);
         }
-        let corners = [width.min(height) * 0.5; 4];
+        let full_width = self.natural_width(cx, &theme);
+        let progress = member.map_or(1.0, |m| m.width_presented.max(0.0));
+        let alpha = member.map_or(1.0, |m| m.alpha_presented.clamp(0.0, 1.0));
+        // Only the lower bound is clamped. FastSpatial can expand the surface
+        // past the row's measured width while the row stays aligned to its edge.
+        let width = (full_width * scale * progress).round() / scale;
+        if !width.is_finite() {
+            return Err(RippleError::InvalidSize);
+        }
 
-        let row_content = if let Some(content) = self.content {
-            el().w(full_width)
-                .h(height)
-                .items_center()
-                .justify_center()
-                .child(content)
+        // Keep the full row in flow during the reveal, including at zero
+        // width. Its measured height drives the clip, hit target and column.
+        let mut line = el()
+            .w(full_width)
+            .min_h(ITEM_MIN_HEIGHT_DP)
+            .center()
+            .inert();
+        if width > 0.0 {
+            // Allow wrapping under an outer width constraint without treating
+            // the reveal itself as a request to wrap the label more tightly.
+            line = line.max_w_frac((full_width / width).max(1.0));
+        }
+        if let Some(content) = self.content {
+            line = line.child(content);
         } else {
-            let mut line = el()
-                .w(full_width)
-                .h(height)
-                .items_center()
-                .justify_center()
+            line = line
                 .gap(MeasurementToken::Space100.dp())
                 .px(ITEM_PADDING_HORIZONTAL_DP);
             if let Some(glyph) = self.icon {
@@ -243,83 +242,78 @@ impl FloatingActionButtonMenuItem {
                     content_color,
                 ));
             }
-            line
-        };
-        // Reveal keeps the full intrinsic row aligned to the selected logical
-        // edge inside the animated rounded clip.
-        let direction = button_direction(cx);
-        let dx = match alignment {
-            FloatingActionButtonAlignment::Start => match direction {
-                LayoutDirection::Ltr => 0.0,
-                LayoutDirection::Rtl => width - full_width,
-            },
-            FloatingActionButtonAlignment::Center => (width - full_width) * 0.5,
-            FloatingActionButtonAlignment::End => match direction {
-                LayoutDirection::Ltr => width - full_width,
-                LayoutDirection::Rtl => 0.0,
-            },
-        };
-        let aligned = el()
-            .size(full_width, height)
-            // Rune already mirrors child placement in RTL. The physical dx
-            // above resolves alignment explicitly; do not mirror it a second time.
-            // Its descendants still inherit RTL for icon and text ordering.
-            .unmirrored()
-            .offset(dx, 0.0)
-            .child(row_content)
-            .inert();
+        }
+        let mut target = col()
+            .w(width)
+            .min_w(0.0)
+            .max_w_full()
+            .items_stretch()
+            .motion(Spring::NONE);
+        if width <= 0.0 || alpha <= 0.0 {
+            if let Some(member) = member {
+                member.interactions.clear();
+            }
+            return Ok(target.inert().a11y_hidden().opacity(0.0).child(line));
+        }
 
         let background = apply_tonal_elevation(
             cx,
             container,
             AbsoluteTonalElevation::current(cx) + Elevation::Level0.dp(),
         );
-        let mut visible = el()
-            .size(width, height)
-            .motion(Spring::NONE)
-            .corners(corners)
-            .clip_corners(corners)
-            .fill(background)
-            .child(aligned);
+        // Rune clamps uniform radii to half the final short edge, including
+        // when a scaled label or custom row makes the face taller than 56 dp.
+        let corners = [width * 0.5; 4];
+        let mut visible = match alignment {
+            FloatingActionButtonAlignment::Start => el().justify_start(),
+            FloatingActionButtonAlignment::Center => el().justify_center(),
+            FloatingActionButtonAlignment::End => el().justify_end(),
+        }
+        .min_w(0.0)
+        .motion(Spring::NONE)
+        .corners(corners)
+        .clip_corners(corners)
+        .fill(background)
+        .child(line);
         if alpha < 1.0 {
             visible = visible.opacity(alpha);
         }
-        if let Some(state) = interactions {
-            visible = visible.child(state.overlay()?);
-        } else if self.enabled {
-            let hover = match Indication::current(cx).unwrap_or_default() {
-                Indication::None => None,
-                Indication::Ripple(params) => params
-                    .resolve_in(cx, content_color, &theme.color_scheme)
-                    .and_then(|resolved| {
-                        resolved.hovered_alpha.map(|alpha| (resolved.color, alpha))
-                    }),
-            };
-            if let Some((color, alpha)) = hover {
-                let layer = material_copy_alpha(color, alpha);
-                visible = visible.group_fill(overlay_color(background, layer));
-            }
-        }
-
-        let mut target = el()
-            .size(width, height)
-            .motion(Spring::NONE)
+        target = target
             .role("button")
-            .label(self.label.clone())
+            .label(self.label)
             .disabled(!self.enabled)
             .focusable(self.enabled)
             .keyboard_focus_only()
             .press_on_return()
-            .center();
+            .press_on_space_release();
         if self.enabled {
             target = target.on_press(on_press);
+            let configuration = match Indication::current(cx).unwrap_or_default() {
+                Indication::None => None,
+                Indication::Ripple(params) => {
+                    params.resolve_in(cx, content_color, &theme.color_scheme)
+                }
+            };
+            if let Some(member) = member {
+                member
+                    .interactions
+                    .sync(cx, configuration, member.ripple_layout(cx, width)?)?;
+                visible = visible.child(member.interactions.overlay()?);
+                target = member.interactions.attach::<S>(target, true);
+            } else if let Some(ripple) = configuration
+                && let Some(alpha) = ripple.hovered_alpha
+            {
+                let layer = material_copy_alpha(ripple.color, alpha);
+                visible = visible.group_fill(overlay_color(background, layer));
+                target = target.hover_group_pointer();
+            }
         } else {
+            if let Some(member) = member {
+                member.interactions.clear();
+            }
             target = target
                 .hit()
                 .on_hover_handler(rune::TxHandler::any(|tx| tx.live_only()));
-        }
-        if let Some(state) = interactions {
-            target = state.attach::<S>(target, self.enabled);
         }
         Ok(target.child(visible))
     }
@@ -392,38 +386,24 @@ impl FloatingActionButtonMenu {
         let count = items.len();
         let mut state = self.state.borrow_mut();
 
-        if state.members.len() != count {
-            state.members.resize_with(count, MenuMember::new);
-            state.members.truncate(count);
+        state.composed |= expanded;
+        state.members.truncate(count);
+        while state.composed && state.members.len() < count {
+            let key = format!("{}-item-{}", self.key, state.members.len());
+            state.members.push(MenuMember::new(key));
         }
-        state.count = count;
         state.expanded = expanded;
         state.fast_spatial = fast_spatial;
         state.fast_effects = fast_effects;
         state.slow_effects = slow_effects;
         state.reduced = cx.is_reduced_motion();
 
-        if !state.composed && expanded {
-            state.composed = true;
-        }
-        if !state.initialized {
+        let target_visible = if expanded { count as f32 } else { 0.0 };
+        if !state.initialized || state.reduced {
+            // Synchronize on every reduced-motion build, including when the
+            // animation clock is paused or no poll is pending.
             state.initialized = true;
-            let initial = if expanded && state.composed {
-                count as f32
-            } else {
-                0.0
-            };
-            state.stagger = ScalarMotion::Rest(initial);
-            let value = if initial > 0.0 { 1.0 } else { 0.0 };
-            for member in &mut state.members {
-                member.snap(value);
-            }
-            state.visible_count = if initial > 0.0 { count } else { 0 };
-            state.first_build = true;
-        } else if state.reduced {
-            // Synchronize on every build, including a reduced-motion change
-            // while the animation clock is paused or no poll is pending.
-            state.stagger = ScalarMotion::Rest(if expanded { count as f32 } else { 0.0 });
+            state.stagger = ScalarMotion::Rest(target_visible);
             state.visible_count = if expanded { count } else { 0 };
             for member in &mut state.members {
                 member.snap(if expanded { 1.0 } else { 0.0 });
@@ -434,122 +414,67 @@ impl FloatingActionButtonMenu {
             .members
             .iter()
             .any(|member| member.alpha_presented > 0.0);
-        type ItemPress<S> = Rc<dyn Fn(&mut S, usize)>;
-        let callbacks: ItemPress<S> = Rc::new(on_press);
-        for (index, item) in items.iter().enumerate() {
-            let member = &state.members[index];
-            let (_, content) = item.resolved_colors(cx, &theme.color_scheme);
-            let configuration = match Indication::current(cx).unwrap_or_default() {
-                Indication::None => None,
-                Indication::Ripple(params) => params.resolve_in(cx, content, &theme.color_scheme),
-            };
-            let full_width = item.natural_width(cx, &theme);
-            let animated_width = full_width * member.width_presented.clamp(0.0, 1.0);
-            let width = animated_width.max(0.01);
-            let shape = Shape::CornerBased(CornerBasedShape::FULL);
-            let outline = shape
-                .resolve_outline([0.0, 0.0, width, ITEM_HEIGHT_DP], button_direction(cx))
-                .map_err(RippleError::Shape)?;
-            let layout = RippleLayout {
-                size: [width, ITEM_HEIGHT_DP],
-                bounded_clip: Some(outline.clone()),
-                focus_ring_shape: Some(outline),
-            };
-            state.members[index]
-                .interactions
-                .sync(cx, configuration, layout)?;
-        }
-        let mut rendered = Vec::with_capacity(count);
-        for (index, item) in items.iter().cloned().enumerate() {
-            let full_width = item.natural_width(cx, &theme);
-            let (animated_width, alpha) = {
-                let member = &state.members[index];
-                (
-                    full_width * member.width_presented.clamp(0.0, 1.0),
-                    member.alpha_presented.clamp(0.0, 1.0),
-                )
-            };
-            if !any_visible {
-                continue;
-            }
-            let callback = Rc::clone(&callbacks);
-            let member = &state.members[index];
-            let face = item.build(
-                cx,
-                Some(&member.interactions),
-                full_width,
-                animated_width,
-                ITEM_HEIGHT_DP,
-                alpha,
-                self.alignment,
-                move |s: &mut S| callback(s, index),
-            )?;
-            let mut wrapper = el()
-                .size(animated_width, ITEM_HEIGHT_DP)
-                .items_center()
-                .child(face);
-            if alpha <= 0.0 {
-                wrapper = wrapper.inert().a11y_hidden();
-            }
-            rendered.push((wrapper, index));
-        }
-        let target_visible = if expanded { count as f32 } else { 0.0 };
-        let needs_wake = state.stagger.target() != target_visible;
-        let first_build = state.first_build;
-        state.first_build = false;
-        drop(state);
-
         let align = |e: El| match self.alignment {
             FloatingActionButtonAlignment::Start => e.items_start(),
             FloatingActionButtonAlignment::Center => e.items_center(),
             FloatingActionButtonAlignment::End => e.items_end(),
         };
         let items_key = format!("{}-items", self.key);
-        let mut column = align(col()).w_fit().h_fit();
+        let mut column = align(col()).w_fit().max_w_full().h_fit();
         if any_visible {
+            let callbacks = Rc::new(on_press);
             let mut list = align(col())
                 .key(&items_key)
                 .w_fit()
+                .max_w_full()
                 .h_fit()
                 .gap(ITEM_SPACING_VERTICAL_DP);
-            for (item, _) in rendered {
-                list = list.child(item);
+            for (index, (member, item)) in state.members.iter().zip(items).enumerate() {
+                let callback = Rc::clone(&callbacks);
+                let face = item
+                    .clone()
+                    .build(cx, Some(member), self.alignment, move |s| {
+                        callback(s, index)
+                    })?;
+                list = list.child(face.key(&member.key));
             }
             column = column
                 .child(list)
                 .child(el().size(1.0, MENU_BUTTON_GAP_DP).inert().a11y_hidden());
+        } else {
+            for member in &state.members {
+                member.interactions.clear();
+            }
         }
-        // Bubble after the supplied trigger's own handlers rather than replacing
-        // them. Rune focuses a keyed region's first shown, focusable descendant;
-        // keep the request owed if the reveal has not mounted an action yet.
+        // Keep the trigger path across insertion of the list and spacer. Rune
+        // tabs through actions before the trigger, so redirecting Tab here as
+        // Compose does would loop. Down can wait for the first shown action.
         let has_enabled_item = items.iter().any(|item| item.enabled);
         let button = el()
+            .key(format!("{}-trigger", self.key))
             .w_fit()
             .h_fit()
             .on_key_any(move |event, tx| {
-                if expanded
-                    && has_enabled_item
-                    && (event.key == Key::Down || (event.key == Key::Tab && !event.mods.shift))
-                {
+                if expanded && has_enabled_item && event.key == Key::Down {
                     tx.focus_when_shown(&items_key, true);
                     return true;
                 }
                 false
             })
-            .child(button);
+            .child(button.press_on_space_release());
         let mut root = align(el())
             .key(&self.key)
             .w_fit()
+            .max_w_full()
             .h_fit()
             .px(MENU_PADDING_HORIZONTAL_DP)
             .pb(MENU_BUTTON_PADDING_BOTTOM_DP)
             .role("group")
             .child(column.child(button));
-        let rebuild = std::mem::take(&mut self.state.borrow_mut().needs_build);
-        if rebuild || needs_wake || first_build {
+        if state.stagger.target() != target_visible {
             root = root.child(crate::motion::poll_after_build());
         }
-        Ok(root)
+        Ok(super::with_direction(cx, root))
     }
 
     /// Advances the item stagger, width and alpha transitions and item
@@ -560,8 +485,13 @@ impl FloatingActionButtonMenu {
         if !state.composed || !state.initialized {
             return Ok(false);
         }
+        if !tx.window_visible() {
+            // The shared input path cancels captures, pending timers and keys.
+            // Rune wakes poll on visibility changes; leave motion untouched.
+            return state.poll_buttons(tx);
+        }
         let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| RippleError::InvalidTime)?;
-        let count = state.count;
+        let count = state.members.len();
         let target_visible = if state.expanded { count as f32 } else { 0.0 };
         let stagger = state
             .stagger
@@ -592,10 +522,7 @@ impl FloatingActionButtonMenu {
             running |= width.running(now) || alpha.running(now);
             candidates.push((width, alpha, new_width, new_alpha));
         }
-        let mut rebuild = visible_count != state.visible_count;
-        for member in &state.members {
-            rebuild |= member.interactions.poll_button(tx)?;
-        }
+        let mut rebuild = state.poll_buttons(tx)? || visible_count != state.visible_count;
         state.stagger = settled(stagger, now);
         state.visible_count = visible_count;
         for (member, (width, alpha, new_width, new_alpha)) in
@@ -612,9 +539,6 @@ impl FloatingActionButtonMenu {
                 rebuild = true;
             }
         }
-        if rebuild {
-            state.needs_build = true;
-        }
         if running {
             // Keep unfinished motion subscribed while Tx::t is paused so a
             // resumed window animation clock can advance it without new input.
@@ -626,15 +550,10 @@ impl FloatingActionButtonMenu {
     /// Cancels item presses, detaches indications and discards retained motion.
     pub fn clear(&self) {
         let mut state = self.state.borrow_mut();
-        for member in &mut state.members {
-            member.interactions.clear();
-        }
         state.members.clear();
         state.composed = false;
         state.initialized = false;
-        state.count = 0;
         state.visible_count = 0;
-        state.needs_build = false;
         state.stagger = ScalarMotion::Rest(0.0);
     }
 }
@@ -650,15 +569,22 @@ struct MenuState {
     stagger: ScalarMotion,
     composed: bool,
     initialized: bool,
-    count: usize,
     expanded: bool,
     visible_count: usize,
     fast_spatial: MotionSpec,
     fast_effects: MotionSpec,
     slow_effects: MotionSpec,
     reduced: bool,
-    needs_build: bool,
-    first_build: bool,
+}
+
+impl MenuState {
+    fn poll_buttons(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        let mut rebuild = false;
+        for member in &self.members {
+            rebuild |= member.interactions.poll_button(tx)?;
+        }
+        Ok(rebuild)
+    }
 }
 
 impl Default for MenuState {
@@ -669,20 +595,18 @@ impl Default for MenuState {
             stagger: ScalarMotion::Rest(0.0),
             composed: false,
             initialized: false,
-            count: 0,
             expanded: false,
             visible_count: 0,
             fast_spatial: scheme.fast_spatial,
             fast_effects: scheme.fast_effects,
             slow_effects: scheme.slow_effects,
             reduced: false,
-            needs_build: false,
-            first_build: false,
         }
     }
 }
 
 struct MenuMember {
+    key: String,
     interactions: ButtonInteractions,
     width: ScalarMotion,
     alpha: ScalarMotion,
@@ -691,8 +615,9 @@ struct MenuMember {
 }
 
 impl MenuMember {
-    fn new() -> Self {
+    fn new(key: String) -> Self {
         Self {
+            key,
             interactions: ButtonInteractions::new(),
             width: ScalarMotion::Rest(0.0),
             alpha: ScalarMotion::Rest(0.0),
@@ -706,6 +631,33 @@ impl MenuMember {
         self.alpha = ScalarMotion::Rest(value);
         self.width_presented = value;
         self.alpha_presented = value;
+    }
+
+    fn ripple_layout<S: 'static>(
+        &self,
+        cx: &Cx<S>,
+        width: f32,
+    ) -> Result<RippleLayout, RippleError> {
+        // The overlay is absolute. Rune can settle this layout read in the
+        // same commit without the ripple changing the measured row size.
+        let size = cx
+            .layout_size(&self.key)
+            .filter(|size| size.iter().all(|v| v.is_finite() && *v > 0.0))
+            .unwrap_or([width, ITEM_MIN_HEIGHT_DP]);
+        let outline = CornerBasedShape::FULL
+            .resolve_outline([0.0, 0.0, size[0], size[1]], button_direction(cx))
+            .map_err(RippleError::Shape)?;
+        Ok(RippleLayout {
+            size,
+            bounded_clip: Some(outline.clone()),
+            focus_ring_shape: Some(outline),
+        })
+    }
+}
+
+impl Drop for MenuMember {
+    fn drop(&mut self) {
+        self.interactions.clear();
     }
 }
 
