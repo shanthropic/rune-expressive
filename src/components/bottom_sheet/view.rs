@@ -30,8 +30,7 @@ pub struct BottomSheetScope {
     surface: SurfaceScope,
     handle: ButtonInteractions,
     focus: Rc<SheetFocus>,
-    dialog_open: Cell<bool>,
-    alternate_key: Cell<bool>,
+    dialog_open: Rc<Cell<bool>>,
     back: Rc<PredictiveBack>,
 }
 
@@ -43,8 +42,7 @@ impl Default for BottomSheetScope {
             surface: SurfaceScope::new(),
             handle: ButtonInteractions::new(),
             focus: Rc::default(),
-            dialog_open: Cell::new(false),
-            alternate_key: Cell::new(false),
+            dialog_open: Rc::default(),
             back: Rc::new(PredictiveBack {
                 progress: Cell::new(0.0),
                 dismissing: Cell::new(false),
@@ -63,34 +61,61 @@ impl BottomSheetScope {
     /// transform can require a rebuild; the indication redraws directly.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
         self.handle.poll(tx)?;
-        let focus = self.focus.poll(&self.key, tx);
-        if self.back.motion.duration().is_zero() || !tx.window_visible() {
-            return Ok(focus);
+        if !tx.window_visible() {
+            return Ok(false);
+        }
+        let changed = self.focus.poll(&self.key, self.dialog_open.get(), tx);
+        if self.back.motion.duration().is_zero() {
+            return Ok(changed);
         }
         let value = self.back.motion.poll(tx)?.value;
-        Ok(self.back.progress.replace(value) != value || focus)
+        Ok(self.back.progress.replace(value) != value || changed)
     }
 
     /// Clear transient input before reuse. Unmounting also performs this cleanup.
     pub fn clear(&self) {
         self.handle.clear_with_source();
         self.focus.clear();
+        self.dialog_open.set(false);
         self.back.snap(0.0);
     }
 
-    fn dialog_key(&self, open: bool) -> &'static str {
-        // Rune records modal focus by path. Adding a trap to a measured node
-        // opens it, but only removal of that path releases its saved focus.
-        // Rotate once on close, keeping the next measurement and opening on
-        // the same path. The outer measurement host never changes identity.
-        if self.dialog_open.replace(open) && !open {
-            self.alternate_key.set(!self.alternate_key.get());
-        }
-        if self.alternate_key.get() {
-            "material-sheet-dialog-b"
-        } else {
-            "material-sheet-dialog-a"
-        }
+    fn host(&self) -> El {
+        let back = self.back.clone();
+        let input = self.handle.clone();
+        let focus = self.focus.clone();
+        let dialog_open = self.dialog_open.clone();
+        col()
+            .key(&self.key)
+            .w_full()
+            .h_full()
+            .items_center()
+            .clip_rounded(0.0)
+            .a11y_clip()
+            .on_unmount_any(move |tx| {
+                tx.live_only();
+                back.snap(0.0);
+                input.clear_with_source();
+                focus.clear();
+                dialog_open.set(false);
+            })
+    }
+
+    fn measured_empty<S: 'static>(&self, cx: &Cx<S>, host: &mut El) -> bool {
+        // A pending entrance must retry empty content on a subsequent build.
+        // The panel may remain 0 × 0, so its size alone cannot distinguish a
+        // fresh measurement from the previous commit's empty placeholder.
+        let key = format!("material-sheet-measure-{}", rune::commit_generation());
+        let measured = cx.layout_size_in(&self.key, &key).is_some();
+        host.push_child(
+            el().key(key)
+                .absolute(0.0, 0.0)
+                .size(0.0, 0.0)
+                .transition(Transition::none())
+                .inert()
+                .a11y_hidden(),
+        );
+        measured
     }
 }
 
@@ -98,11 +123,19 @@ impl BottomSheetScope {
 struct SheetFocus {
     within_content: Cell<bool>,
     partial_target: Cell<Option<&'static str>>,
+    expanding_backward: Cell<Option<bool>>,
     pending: RefCell<Option<FocusAction>>,
 }
 
 enum FocusAction {
-    Enter(SheetState),
+    Enter {
+        sheet: SheetState,
+        backward: bool,
+    },
+    Check {
+        from: Option<String>,
+        backward: bool,
+    },
     Collapse,
 }
 
@@ -110,13 +143,28 @@ impl SheetFocus {
     fn clear(&self) {
         self.within_content.set(false);
         self.partial_target.set(None);
+        self.expanding_backward.set(None);
         self.pending.take();
     }
 
-    fn sync(&self, target: Option<&'static str>) -> bool {
+    fn sync(&self, target: Option<&'static str>, state: &SheetState) -> bool {
         let previous = self.partial_target.replace(target);
+        if state.current_value() == SheetValue::Expanded
+            || state.target_value() == SheetValue::Hidden
+        {
+            self.expanding_backward.set(None);
+        }
         if target.is_none() {
             self.pending.take();
+        } else if let Some(backward) = self.expanding_backward.take()
+            && !state.is_animation_running()
+        {
+            // A late veto can restore the partial anchor in the same build
+            // under reduced motion. Check visibility without requesting again.
+            self.pending.replace(Some(FocusAction::Check {
+                from: None,
+                backward,
+            }));
         } else if previous.is_none() && self.within_content.get() {
             // An existing focus does not generate a new focus-within event as
             // its control slides off screen. Respect the requested collapse.
@@ -133,9 +181,10 @@ impl SheetFocus {
             tx.live_only();
             focus.within_content.set(within);
             if !within {
+                focus.expanding_backward.set(None);
                 focus.pending.take();
             } else if tx.focus_visible() && focus.partial_target.get().is_some() {
-                focus.enter(&sheet, tx);
+                focus.enter(&sheet, tx.mods().shift, tx);
             }
         });
         if self.partial_target.get().is_none() {
@@ -147,52 +196,110 @@ impl SheetFocus {
         let focus = self.clone();
         let sheet = state.clone();
         content.chain_on_key_preview::<S>(move |_, event, tx| {
-            if matches!(
-                event.key,
-                Key::Tab
-                    | Key::Up
-                    | Key::Down
-                    | Key::Left
-                    | Key::Right
-                    | Key::Home
-                    | Key::End
-                    | Key::PageUp
-                    | Key::PageDown
-            ) && !(event.mods.ctrl || event.mods.alt || event.mods.cmd || event.mods.logo)
+            // A focus step takes effect at commit. Don't let a second key in
+            // the same batch activate a control we are still passing over.
+            if focus.pending.borrow().is_some()
+                && (event.key == Key::Enter || matches!(&event.key, Key::Text(s) if s == " "))
             {
-                focus.enter(&sheet, tx);
+                return true;
             }
+            if event.mods.ctrl || event.mods.alt || event.mods.cmd || event.mods.logo {
+                return false;
+            }
+            let backward = match event.key {
+                Key::Tab => event.mods.shift,
+                Key::Left => tx.key_direction() == rune::Direction::Ltr,
+                Key::Right => tx.key_direction() == rune::Direction::Rtl,
+                Key::Up | Key::Home | Key::PageUp => true,
+                Key::Down | Key::End | Key::PageDown => false,
+                _ => return false,
+            };
+            focus.enter(&sheet, backward, tx);
             false
         })
     }
 
-    fn enter(&self, sheet: &SheetState, tx: &mut Tx) {
-        self.pending
-            .replace(Some(FocusAction::Enter(sheet.clone())));
+    fn enter(&self, sheet: &SheetState, backward: bool, tx: &mut Tx) {
+        self.pending.replace(Some(FocusAction::Enter {
+            sheet: sheet.clone(),
+            backward,
+        }));
         tx.request_poll();
     }
 
-    fn poll(&self, scope: &str, tx: &mut Tx) -> bool {
+    fn poll(self: &Rc<Self>, scope: &str, modal: bool, tx: &mut Tx) -> bool {
         let (Some(action), Some(target)) = (self.pending.take(), self.partial_target.get()) else {
             return false;
         };
         if !self.within_content.get() || !tx.focus_within(scope) {
             return false;
         }
-        if let FocusAction::Enter(sheet) = action {
-            if !tx.focus_visible() || sheet.target_value() != SheetValue::PartiallyExpanded {
-                return false;
-            }
-            sheet.expand();
-            if sheet.target_value() == SheetValue::Expanded {
-                tx.request_poll();
+        let backward = match action {
+            FocusAction::Collapse => {
+                tx.focus_in(scope, target, tx.focus_visible());
                 return true;
             }
-        }
-        // Both a collapse and a veto need a reachable landing place. Blurring
-        // would let the modal rescue focus onto the same clipped control.
-        tx.focus_in(scope, target, tx.focus_visible());
-        true
+            FocusAction::Enter { sheet, backward } => {
+                if !tx.focus_visible() || sheet.target_value() != SheetValue::PartiallyExpanded {
+                    return false;
+                }
+                sheet.expand();
+                if sheet.target_value() != SheetValue::PartiallyExpanded {
+                    self.expanding_backward.set(Some(backward));
+                    tx.request_poll();
+                    return true;
+                }
+                backward
+            }
+            FocusAction::Check { from, backward } => {
+                if from.as_deref() == tx.focused_path() {
+                    // A clamped step reached the window or modal boundary.
+                    // Release inline focus so the next Tab can wrap. Modal
+                    // rescue would land on the same clipped control.
+                    if modal {
+                        tx.focus_in(scope, target, true);
+                    } else {
+                        tx.blur();
+                    }
+                    return true;
+                }
+                backward
+            }
+        };
+        // A veto leaves every visible stop usable. Only inspect the presented
+        // tree on this path; normal entry uses the expansion above. Step in the
+        // window root so an inline sheet can pass focus to the next app control.
+        // Rune still applies modal boundaries, roving groups and Tab indices.
+        let Some(path) = tx.focused_path().map(str::to_owned) else {
+            return false;
+        };
+        let focus = self.clone();
+        tx.read_elements_erased(move |_, elements, tx| {
+            if !focus.within_content.get()
+                || focus.partial_target.get().is_none()
+                || elements.iter().any(|e| {
+                    e.focused
+                        && !e.exiting
+                        && (e.path != path || (e.visible[2] > 0.0 && e.visible[3] > 0.0))
+                })
+            {
+                tx.live_only();
+                return;
+            }
+            let Some((root, _)) = path.split_once('/') else {
+                return;
+            };
+            if backward {
+                tx.focus_previous_in(root.to_owned(), true);
+            } else {
+                tx.focus_next_in(root.to_owned(), true);
+            }
+            focus.pending.replace(Some(FocusAction::Check {
+                from: Some(path),
+                backward,
+            }));
+        });
+        false
     }
 }
 
@@ -208,7 +315,8 @@ impl Sheet {
         // Read untransformed sizes. Changing the top offset or compensating a
         // spring overshoot must never change the next measurement's anchors.
         let parent = cx.layout_with(&scope.key, |r| r[3]).unwrap_or_default();
-        let size = cx.layout_size_in(&scope.key, PANEL).unwrap_or_default();
+        let measured = cx.layout_size_in(&scope.key, PANEL);
+        let size = measured.unwrap_or_default();
         let modal = self.modal.is_some();
         state.sync(cx, parent, if size[0] > 0.0 { size[1] } else { 0.0 }, modal);
         // Visibility follows accepted anchor crossings. Isolation runs from
@@ -219,14 +327,41 @@ impl Sheet {
                 || state.target_value() != SheetValue::Hidden
                 || (state.is_animation_running()
                     && (scope.dialog_open.get() || state.offset() < parent)));
-        let dialog_key = scope.dialog_key(modal && presented);
+        scope.dialog_open.set(modal && presented);
+        let mut host = scope.host();
+        let dormant = !state.is_animation_running()
+            && state.current_value() == SheetValue::Hidden
+            && (!modal || state.has_expanded_state());
+        let retain_height = if presented {
+            false
+        } else if dormant {
+            measured.is_some()
+        } else {
+            scope.measured_empty(cx, &mut host)
+        };
+        if retain_height {
+            // Rune settles layout reads before registering modals. After the
+            // first measurement retain just the panel's height: even an inert
+            // subtree can register a nested window modal. Rebuild the content
+            // on show so layout can update the anchors before presentation.
+            scope.clear();
+            let placeholder = el()
+                .key(PANEL)
+                .w_full()
+                .h(size[1])
+                .max_h_full()
+                .frame_motion(Anim::INSTANT)
+                .inert()
+                .a11y_hidden();
+            return layer(host.child(placeholder), state.needs_poll_after_build());
+        }
         let partial = presented && state.target_value() == SheetValue::PartiallyExpanded;
         let handle_enabled = self.handle
             && (state.current_value() != SheetValue::Expanded
                 || self.gestures
                 || state.enabled_values().contains(&SheetValue::Hidden));
         let focus_target = partial.then_some(if handle_enabled { HANDLE } else { PANEL });
-        let poll_focus = scope.focus.sync(focus_target);
+        let poll_focus = scope.focus.sync(focus_target, state);
         scope.back.motion.sync(cx);
         if !presented
             || !self.back
@@ -330,63 +465,53 @@ impl Sheet {
             panel = panel.role("region").label(&self.label);
         }
         if focus_target == Some(PANEL) {
-            // A handleless modal needs a safe entry before caller autofocus
-            // and before the first Tab stop. Keep it out of sequential order.
-            panel = panel.focusable(true).keyboard_focus_only().tab_index(-1);
+            // A handleless modal needs a safe entry before caller autofocus.
+            panel = panel.focusable(true).keyboard_focus_only();
             if modal {
-                panel = panel.autofocus();
+                // Native focus rescue on this Rune version ignores autofocus
+                // and picks the first Tab stop. Make the panel that stop too.
+                panel = panel
+                    .label(&self.label)
+                    .autofocus()
+                    .tab_always(true)
+                    .preserve_focus_on_press(true);
+            } else {
+                panel = panel.tab_index(-1);
             }
         }
         if !presented {
-            // Keep measuring while hidden so a later show can start at once.
+            // Provisional layout, including an empty modal awaiting content.
             scope.focus.clear();
             panel = panel.opacity(0.0).inert().a11y_hidden();
         }
-        let back = scope.back.clone();
-        let input = scope.handle.clone();
-        let focus = scope.focus.clone();
-        let mut host = col()
-            .key(&scope.key)
-            .w_full()
-            .h_full()
-            .items_center()
-            .clip_rounded(0.0)
-            .a11y_clip()
-            .on_unmount_any(move |tx| {
-                tx.live_only();
-                back.snap(0.0);
-                input.clear_with_source();
-                focus.clear();
-            });
         let back_enabled = presented && self.back && state.can_go_back();
-        if let Some(properties) = self.modal {
+        if let Some(properties) = self.modal.filter(|_| presented) {
+            // Rune restores saved focus only when the dialog path disappears.
+            // Mount this wrapper exclusively for the accepted presentation.
             let mut dialog = col()
-                .key(dialog_key)
+                .key("material-sheet-dialog")
                 .w_full()
                 .h_full()
                 .items_center()
                 .transition(Transition::none())
-                .child(panel.paint_order(1));
-            if presented {
+                .role("dialog")
+                .label(self.label)
+                .modal_trap()
                 // Keep the dismiss action after the panel in accessibility order.
-                dialog = dialog
-                    .role("dialog")
-                    .label(self.label)
-                    .modal_trap()
-                    .child(properties.scrim(cx, state));
-                if let Some(trigger) = &properties.focus_return {
-                    dialog = dialog.focus_return(trigger);
-                }
-                dialog = if back_enabled {
-                    scope.back.bind::<S>(dialog, state)
-                } else {
-                    // Focused children get their own Escape first. Nothing
-                    // behind the modal may receive Back during either motion.
-                    dialog
-                        .on_back_gesture::<S>(|_, _, _| true)
-                        .on_escape::<S>(|_, _| {})
-                };
+                .child(panel.paint_order(1))
+                .child(properties.scrim(cx, state));
+            if let Some(trigger) = &properties.focus_return {
+                dialog = dialog.focus_return(trigger);
             }
+            dialog = if back_enabled {
+                scope.back.bind::<S>(dialog, state)
+            } else {
+                // Focused children get their own Escape first. Nothing
+                // behind the modal may receive Back during either motion.
+                dialog
+                    .on_back_gesture::<S>(|_, _, _| true)
+                    .on_escape::<S>(|_, _| {})
+            };
             host = host.child(dialog);
         } else {
             if back_enabled {
@@ -394,15 +519,7 @@ impl Sheet {
             }
             host = host.child(panel);
         }
-        if poll_focus || state.needs_poll_after_build() {
-            host = host.child(crate::motion::poll_after_build());
-        }
-        // Keep the measurement key private so callers can key the returned El.
-        let edge = Some(0.0);
-        let layer = col()
-            .pin(edge, edge, edge, edge)
-            .frame_motion(Anim::INSTANT)
-            .child(host);
+        let layer = layer(host, poll_focus || state.needs_poll_after_build());
         if modal && presented {
             layer.raise()
         } else {
@@ -428,6 +545,18 @@ impl Sheet {
         }
         insets
     }
+}
+
+fn layer(mut host: El, poll: bool) -> El {
+    if poll {
+        host = host.child(crate::motion::poll_after_build());
+    }
+    // Keep the measurement key private so callers can key the returned El.
+    let edge = Some(0.0);
+    col()
+        .pin(edge, edge, edge, edge)
+        .frame_motion(Anim::INSTANT)
+        .child(host)
 }
 
 impl Modal {
@@ -562,9 +691,17 @@ impl Sheet {
             .help_above()
             .keyboard_focus_only()
             .press_on_return()
+            .press_on_space_release()
             .child(marker.inert().a11y_hidden());
         if partial {
-            target = target.expanded(expanded);
+            // Rune maps native Expand/Collapse on an expanded button to its
+            // ordinary press. Here an expanded handle's press dismisses, so
+            // announce the position and expose named actions separately.
+            target = target.description_static(match state.current_value() {
+                SheetValue::Expanded => "Expanded",
+                SheetValue::PartiallyExpanded => "Partially expanded",
+                SheetValue::Hidden => "Hidden",
+            });
         }
         if !expanded || dismissible {
             let action = state.clone();

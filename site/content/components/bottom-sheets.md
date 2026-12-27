@@ -71,6 +71,8 @@ In the [playground](/playground/), choose **Open sheet**. Both trail choices app
 
 Turn on **Start modal halfway** and open it again. Press Tab to move from the handle into the sheet. The sheet expands to reveal its controls. Press Escape once to collapse it and again to close it.
 
+If `confirm_value_change` rejects expansion, Tab and Shift+Tab still reach visible controls and skip fully clipped ones. An inline sheet lets focus continue to the rest of the page. A partial modal without a handle starts with focus on the panel.
+
 ## Dismissal and polling
 
 Use `dismiss()` for a user action such as **Done**. Keep the modal mounted while it closes. In the [app poll hook](/get-started/#src-main-rs), consume the dismissal once, clear the sheet state and rebuild without the modal:
@@ -90,12 +92,14 @@ poll: Some(|state, _, tx| {
 }),
 ```
 
-`hide()` moves the sheet offscreen without sending a dismissal event. A mounted modal releases focus and its scrim when hiding completes. You can call `show()` to open it again. Keep any values you want to preserve in application state because Rune remounts the content on close. Call `clear()` whenever you remove a sheet, including when navigating to another screen.
+`hide()` moves the sheet offscreen without sending a dismissal event. A modal releases focus and its scrim when hiding completes. Both sheet types unmount their content, including any nested dialogs. Keep values you want to preserve in application state. Call `show()` to measure the content again and reopen the sheet. Call `clear()` on the state and scope when removing the sheet, including when navigating to another screen.
 
 ## Dragging and back
 
-Activating the handle expands a partial sheet or dismisses an expanded one. Back and Escape first collapse an expanded sheet if partial expansion is available. At its lowest enabled position, a persistent inline sheet leaves Back and Escape to the application. An outside click dismisses the modal directly.
+Activating the handle expands a partial sheet or dismisses an expanded one. With gestures enabled, use Up to expand or Down to collapse to the partial position. The handle exposes separate accessibility actions for these moves and for dismissal when available.
 
-During a drag, `current_value()` reports the last settled position and `target_value()` reports the nearest anchor. `is_visible()` follows the last anchor accepted by `confirm_value_change`. Keep this callback quick and free of side effects because it can run during movement.
+Back and Escape first collapse an expanded sheet if partial expansion is available. At its lowest enabled position, a persistent inline sheet leaves Back and Escape to the application. An outside click dismisses the modal directly.
+
+During a drag or fling, `current_value()` reports the last settled position and `target_value()` reports the nearest anchor. `is_visible()` follows the last anchor accepted by `confirm_value_change`. Keep this callback quick and free of side effects because it can run on request, during movement and at completion. A veto at completion prevents the dismissal event.
 
 A scrollable child can claim a vertical drag in Rune, so keep the handle and a keyboard-accessible close action reachable.

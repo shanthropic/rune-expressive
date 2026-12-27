@@ -11,13 +11,19 @@
 //! rebuild if either returns `true`.
 //! Consume [`SheetState::take_dismissed`] for user dismissals. A programmatic
 //! [`SheetState::hide`] releases modal input without sending a dismissal event.
-//! A hidden sheet can stay mounted for a later [`SheetState::show`]. When
-//! removing it, call [`SheetState::clear`] to rearm automatic modal entrance.
+//! A hidden sheet can stay mounted for a later [`SheetState::show`]. Its host
+//! retains the measured height and unmounts the handle and content, including
+//! nested modals. Keep application state outside the content subtree. Showing
+//! the sheet measures the content again. While waiting for a nonempty layout,
+//! load data from the host since the content may have no mounted elements.
+//! On removal call [`SheetState::clear`] to rearm automatic modal entrance.
 //!
 //! Rune's visual clip leaves partially covered controls in the Tab order.
 //! Keyboard navigation into the content requests expansion, even for a control
-//! already in view. Collapsing with content focused or vetoing expansion moves
-//! focus to the handle, or to the panel when the handle is unavailable.
+//! already in view. If expansion is vetoed, visible controls keep focus. Rune
+//! steps past fully clipped controls one commit at a time, using the last
+//! presented bounds. Collapsing with content focused returns focus to the
+//! handle or, when unavailable, the panel.
 //!
 //! Rune owns scrolling and gesture arbitration. Supply a shrinkable, bounded
 //! scroll viewport for long content. The host has no Compose nested pre-scroll
@@ -94,11 +100,10 @@ pub struct BottomSheet {
 /// scrim. Rune uses a same-window modal, so ancestor clips still apply.
 /// An initially hidden sheet requests entry after its first nonempty measurement.
 /// The scrim and focus trap appear only on accepted entry and stay through
-/// dismissal. Rune restores focus on hiding or removal. Hiding a mounted modal
-/// remounts its content once to release Rune's dialog path; retain application
-/// state outside the content subtree.
+/// dismissal. Rune restores focus when the dialog unmounts on hiding or removal.
 ///
 /// A partial modal initially focuses the handle or, when omitted, the panel.
+/// The panel then serves as a safe Tab stop for native focus recovery.
 /// An expanded modal uses Rune's normal focus order, including caller autofocus.
 #[derive(Clone)]
 pub struct ModalBottomSheet {
