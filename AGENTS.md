@@ -15,7 +15,7 @@
 - When a component, feature, layout or design token becomes available, review both [site](site/AGENTS.md) and [demo](demo/AGENTS.md) in the same change. Replace or refactor every matching custom implementation to use the public API and remove superseded code.
 - Keep implementation source URLs in `COMPONENTS.md`. Exclude design reference names, URLs, screenshots and copied assets from the site, docs, demo and their generated output. Preserve upstream code attribution.
 - Use the documented Expressive or current modern overload at the pinned AndroidX revision, including experimental APIs. Check the implementation and defaults. Skip deprecated and hidden overloads. Never add baseline, old, or legacy variants, even as fallbacks.
-- Local references under `sources/` are gitignored and read-only. Use the pinned links in [COMPONENTS.md](COMPONENTS.md) when the checkouts are absent. Use `sources/androidx` for Material behavior, `sources/rune-latest-20261223` for current public framework capabilities (`sources/rune` preserves the previous revision), and `sources/material` for web comparisons only.
+- Local references under `sources/` are gitignored and read-only. Use the pinned links in [COMPONENTS.md](COMPONENTS.md) when the checkouts are absent. Use `sources/androidx` for Material behavior, `sources/rune` for current public framework capabilities, Cargo's checkout for the pinned Rune revision, and `sources/material` for web comparisons only.
 
 ## Library checks
 
