@@ -7,8 +7,10 @@
 
 use rune::{Anim, Color, Cx, Direction, El, TxHandler, col, el, row};
 
-use super::{BottomAppBarState, rounded};
+use super::{BarClip, BottomAppBarState, layout_scale, pixels, rounded};
 use crate::{LayoutDirection, MeasurementToken, SurfaceScope, ThemeValues};
+
+const ACTIONS: &str = "material-bottom-actions";
 
 /// Placement along the logical horizontal axis of a flexible bottom app bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -74,6 +76,9 @@ impl BottomAppBarDefaults {
 /// Build the actions inside [`Self::view`] so that they inherit the surface's
 /// content color and accumulated tonal elevation. Put the bar after the growing
 /// content in a column. The caller decides which actions fit the available width.
+/// Return controls separately: each fully clipped action is made inert based on
+/// its layout rectangle. Rune cannot infer separate targets inside a compound
+/// action or the position of an animated paint transform from that rectangle.
 #[derive(Clone)]
 pub struct FlexibleBottomAppBar {
     container: Option<Color>,
@@ -162,20 +167,21 @@ impl FlexibleBottomAppBar {
         let container = self
             .container
             .unwrap_or_else(|| BottomAppBarDefaults::container_color(cx));
-        let scale = cx.env().scale;
+        let scale = layout_scale(cx);
         let dp = |v: f32| rounded(v, scale);
         let [top, right, bottom, left] = self
             .insets
             .unwrap_or_else(|| BottomAppBarDefaults::window_insets(cx))
-            .map(dp);
-        let height = dp(dp(self.height) + top + bottom);
+            .map(|v| pixels(v, scale));
+        let height_px = pixels(self.height, scale) + top + bottom;
         let scroll = self.scroll.filter(|_| !cx.system_screen_reader());
-        let visible = scroll.as_ref().map_or(height, |state| {
-            state.sync(cx, height);
-            dp(height + state.height_offset()).min(height)
+        let visible_px = scroll.as_ref().map_or(height_px, |state| {
+            state.sync(cx, height_px / scale);
+            (height_px + state.height_offset() * scale).max(0.0).round()
         });
         let [start, above, end, below] = self.padding.map(dp);
         let mut actions = row()
+            .key(ACTIONS)
             .w_full()
             .h(dp(self.height))
             .items_center()
@@ -193,16 +199,27 @@ impl FlexibleBottomAppBar {
             });
         }
         let bar = scope.provide(cx, container, self.content, 0.0, |cx, color| {
+            let key = scope.layout_key();
+            let clip = BarClip {
+                scope: key,
+                origin_width: cx.layout_with(key, |[x, y, w, _]| [x, y, w]),
+                height_px: visible_px,
+            };
+            let items = build(cx)
+                .into_iter()
+                .enumerate()
+                .map(|(i, action)| clip.slot(cx, ACTIONS, action, i));
             let mut content = col()
+                .key(key)
                 .w_full()
-                .h(height)
+                .h(height_px / scale)
                 .shrink_by(0.0)
-                .pl(left)
-                .pt(top)
-                .pr(right)
-                .pb(bottom)
-                .child(self.arrangement.arrange(actions, build(cx)));
-            if visible == 0.0 {
+                .pl(left / scale)
+                .pt(top / scale)
+                .pr(right / scale)
+                .pb(bottom / scale)
+                .child(self.arrangement.arrange(actions, items));
+            if visible_px == 0.0 {
                 // Hide controls without cancelling a drag at the boundary.
                 content = content.inert().a11y_hidden();
             }
@@ -212,7 +229,7 @@ impl FlexibleBottomAppBar {
                 .role("toolbar")
                 .frame_motion(Anim::INSTANT)
                 .w_full()
-                .h(visible)
+                .h(visible_px / scale)
                 .shrink_by(0.0)
                 .min_h(0.0)
                 .fill(color)
@@ -222,6 +239,11 @@ impl FlexibleBottomAppBar {
                 .on_hover_handler(TxHandler::any(|tx| tx.live_only()))
                 .child(content)
         });
+        let bar = if visible_px == 0.0 {
+            bar.a11y_hidden()
+        } else {
+            bar
+        };
         match scroll {
             Some(state) => state.bind_drag(bar),
             None => bar,

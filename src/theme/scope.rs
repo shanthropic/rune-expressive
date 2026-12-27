@@ -5,7 +5,8 @@
 //! revision `eb1a68925b0b9759246783c594a7533e600dbc8c`.
 //! Sources: `Surface.kt`, `internal/ProvideContentColorTextStyle.kt`, and foundation `BorderRenderer.kt`.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::{Color, Cx, El, Provided, Shadow};
 
@@ -291,11 +292,20 @@ impl TextStyleScope {
 pub struct SurfaceScope {
     content_color: RefCell<Option<Provided<ContentColor>>>,
     elevation: RefCell<Option<Provided<AbsoluteTonalElevation>>>,
+    layout_key: OnceCell<String>,
 }
 
 impl SurfaceScope {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    // Providers are replaced when inherited colors or elevation change.
+    // Retain layout identity independently so focused descendants survive.
+    pub(crate) fn layout_key(&self) -> &str {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.layout_key
+            .get_or_init(|| format!("material-surface-{}", NEXT.fetch_add(1, Ordering::Relaxed)))
     }
 
     /// Adds the local elevation and supplies the semantic or explicit content color.
