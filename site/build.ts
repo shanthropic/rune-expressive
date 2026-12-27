@@ -156,6 +156,43 @@ function geometry(defaults: string, size: number) {
   return { em, space, spacing, corner }
 }
 
+function actionStyles() {
+  const button = librarySource('components/button')
+  const split = librarySource('components/split_button')
+  const menu = librarySource('components/fab/menu')
+  const trigger = librarySource('components/fab/toggle')
+  const label = typeStyle('label_large')
+  const { em, space, corner } = geometry(split, label.size)
+  const small = (source: string, method: string) => sourceMatch(source,
+    new RegExp(`fn ${method}\\([^}]*?::Small(?: \\| \\w+::Medium)? => ([^\\n]+)`), method)[1]
+  const number = (source: string, method: string) => em(sourceMatch(small(source, method), /^([\d.]+),/, method)[1])
+  const [, start, end] = sourceMatch(small(split, 'leading_padding_dp'), /\[(Space\d+)\.dp\(\), (Space\d+)/, 'leading padding')
+  const gap = sourceMatch(small(button, 'icon_spacing_dp'), /MeasurementToken::(Space\d+)/, 'icon gap')[1]
+  const inner = corner(sourceMatch(small(split, 'inner_corners'), /\[CornerSize::(\w+),/, 'split corner')[1])
+  const item = geometry(menu, bodyLarge.size)
+  return `\n.split-buttons {
+  gap: ${dimension(split, 'SPACING_DP')}px;
+  --split-inner: ${inner};
+  --split-leading: ${space(start)} ${space(end)};
+  --split-trailing: ${number(split, 'trailing_padding_dp')};
+  --split-icon: ${number(button, 'icon_size_dp')};
+  --split-secondary-icon: ${number(split, 'trailing_icon_size_dp')};
+  --split-height: ${number(button, 'height_dp')};
+  --split-gap: ${space(gap)};
+  --split-font: ${font('label_large')};
+}
+.fab-menu {
+  ${previewColors('fab', ['primary_container', 'on_primary_container', 'primary', 'on_primary'])};
+  --fab-item-height: ${item.spacing('ITEM_MIN_HEIGHT_DP')};
+  --fab-padding: ${item.spacing('ITEM_PADDING_HORIZONTAL_DP')};
+  --fab-icon: ${item.spacing('ITEM_ICON_SIZE_DP')};
+  --fab-item-gap: ${item.spacing('ITEM_SPACING_VERTICAL_DP')};
+  --fab-gap: ${item.spacing('MENU_BUTTON_GAP_DP')};
+  --fab-size: ${item.em(defaultNumber(trigger, 'FINAL_SIZE_DP'))};
+  --fab-close: ${item.em(defaultNumber(trigger, 'FINAL_ICON_SIZE_DP'))};
+}\n`
+}
+
 function listStyles() {
   const defaults = librarySource('components/list_item/defaults')
   const { em, space, spacing, corner } = geometry(defaults, bodyLarge.size)
@@ -532,7 +569,7 @@ function article(g: Guide | Component) {
 }
 
 if (!existsSync('demo/web/app_bg.wasm')) throw Error('Run bash demo/build-web.sh first.')
-const styles = controlStyles() + listStyles() + menuStyles() + navigationStyles() + appBarStyles() + sheetStyles()
+const styles = controlStyles() + actionStyles() + listStyles() + menuStyles() + navigationStyles() + appBarStyles() + sheetStyles()
 rmSync(out, { recursive: true, force: true })
 cpSync('site/assets', `${out}/assets`, { recursive: true })
 appendFileSync(`${out}/assets/site.css`, styles)
