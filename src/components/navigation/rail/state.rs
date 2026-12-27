@@ -706,6 +706,13 @@ impl WideNavigationRailState {
             return Ok(changed);
         };
         if !tx.window_visible() {
+            // A suspended window may miss the release. Resume toward the
+            // shared target, preserving a committed Back transform on exit.
+            motion.gesture = Gesture::Idle;
+            if self.is_expanded() {
+                motion.backing = false;
+            }
+            self.0.motion.set(Some(motion));
             return Ok(changed);
         }
         let mut target = self.target_value();
