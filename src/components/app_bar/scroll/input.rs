@@ -270,20 +270,19 @@ impl State {
         }
         if matches!(self.gesture, Gesture::Pending) {
             // Match Rune's press arbitration and remove slop exactly once.
-            let (distance, slop) = if drag.touch() {
-                (drag.dx.hypot(drag.dy), 8.0)
-            } else {
-                (drag.dx.abs().max(drag.dy.abs()), 4.0)
-            };
-            if distance > slop && drag.dy.abs() >= drag.dx.abs() {
+            if let Some(fraction) = crate::interaction::drag_slop_fraction(drag) {
+                if drag.dy.abs() < drag.dx.abs() {
+                    self.gesture = Gesture::Idle;
+                    return;
+                }
                 if matches!(self.motion, Motion::Waiting(_)) {
                     tx.cancel_wake(self.wake_key);
                 }
                 self.motion = Motion::Idle;
                 self.gesture = Gesture::Dragging {
-                    last_y: drag.dy * (slop / distance),
+                    last_y: drag.dy * fraction,
                 };
-            } else if distance > slop || drag.phase == Phase::Up {
+            } else if drag.phase == Phase::Up {
                 self.gesture = Gesture::Idle;
             }
         }

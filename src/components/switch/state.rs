@@ -296,18 +296,12 @@ impl SwitchState {
             if matches!(motion.gesture, Gesture::Pending) {
                 // Follow Rune's click/drag arbitration, consuming the slop only
                 // once. An orthogonal swipe must never become a later toggle.
-                let slop = if drag.touch() { 8.0 } else { 4.0 };
-                let distance = if drag.touch() {
-                    dx.hypot(drag.dy)
-                } else {
-                    dx.abs().max(drag.dy.abs())
-                };
-                if distance > slop {
+                if let Some(fraction) = crate::interaction::drag_slop_fraction(drag) {
                     self.0.input.cancel_pointer(tx);
                     motion.gesture = if dx.abs() >= drag.dy.abs() {
                         Gesture::Dragging {
                             id: source.drag_start(),
-                            last: dx * (slop / distance),
+                            last: dx * fraction,
                             offset: motion.offset_px / motion.scale,
                         }
                     } else {

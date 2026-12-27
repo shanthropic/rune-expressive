@@ -313,24 +313,16 @@ impl SheetState {
                 return;
             }
             if drag.data == 0.0 {
-                let (slop, distance) = if drag.touch() {
-                    (8.0, drag.dx.hypot(drag.dy))
-                } else {
-                    (
-                        rune::drag_out::DRAG_THRESHOLD,
-                        drag.dx.abs().max(drag.dy.abs()),
-                    )
-                };
-                if distance <= slop {
+                let Some(fraction) = crate::interaction::drag_slop_fraction(drag) else {
                     return;
-                }
+                };
                 if drag.dy.abs() < drag.dx.abs() {
                     drag.data = -1.0;
                     return;
                 }
                 drag.data = 1.0;
                 frame.activity = Activity::Dragging {
-                    last_y: drag.dy * (slop / distance),
+                    last_y: drag.dy * fraction,
                 };
             }
             let Activity::Dragging { last_y } = frame.activity else {
