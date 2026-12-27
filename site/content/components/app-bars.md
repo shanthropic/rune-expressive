@@ -54,6 +54,8 @@ Return the rebuild flag from `state.scroll.poll(tx)` in the app poll hook. Call 
 
 `bind_viewport` uses Rune's stateful scroll observer. For two bars on the same viewport, call each controller's `on_viewport` from one observer. Rune reports touch and keyboard scrolling after the viewport moves, so the bar can move with the content.
 
+The bar reopens when scrolling returns to the start or the content fits the viewport. If collapsing the bar removes the last bit of overflow, it stays open until there is enough content to scroll past it. At the start of a focused viewport with `bind_viewport`, press Home, Page Up or Up to reveal hidden actions.
+
 In the [playground](/playground/), choose **Two rows** and scroll the guide. You can also drag the bar or focus **Collapse top app bar** and press Space. The bottom controls stay visible.
 
 ## Bottom actions

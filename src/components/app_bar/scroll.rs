@@ -17,7 +17,7 @@ use std::{
 use rune::{Cx, El, ScrollPos, Tx, WakeKey};
 
 use self::fling::Fling;
-use self::input::Gesture;
+use self::input::{Gesture, Viewport};
 use crate::motion::{MotionError, MotionRole, MotionScheme, MotionSpec, ScalarMotion};
 use crate::theme::ThemeValues;
 
@@ -177,15 +177,24 @@ macro_rules! scroll_api {
             /// stateful scroll-offset handler. To share a viewport, forward its
             /// reports to each controller's [`Self::on_viewport`] instead.
             ///
-            /// Collapsible top bars also chain a wheel handler for pre-scroll.
-            /// Rune reports touch, key and scrollbar movement after consumption;
-            /// the adapter follows those deltas, expands exit-until-collapsed at
-            /// the leading edge and snaps after 120 ms of inactivity. Rune supplies
-            /// viewport momentum. For exact nested consumption use the explicit
-            /// pre-scroll, post-scroll and post-fling calls instead.
+            /// Collapsible top bars chain wheel pre-scroll. Rune reports native
+            /// movement after consumption and supplies viewport momentum. The
+            /// adapter snaps after 120 ms of inactivity and expands when content
+            /// returns to the start, pulls past it or loses its scroll range.
+            /// With no range, wheel input passes through and a released bar drag
+            /// returns to expanded so a hidden toolbar stays reachable. If
+            /// collapsing removed the last overflow, scrolling leaves the bar
+            /// expanded until the range exceeds the bar's collapse distance.
+            ///
+            /// A nonelastic viewport already at the start reports no further
+            /// downward touch travel. Scroll away and back, wheel toward the
+            /// start, or focus the viewport and press Home, Page Up or Up. For
+            /// exact nested consumption use the explicit pre-scroll, post-scroll
+            /// and post-fling calls instead.
             pub fn bind_viewport(&self, viewport: El) -> El {
                 let state = self.clone();
-                input::bind_wheel(&self.0, viewport).on_scroll_offset_handler(move |_, pos, tx| {
+                let viewport = input::bind_wheel(&self.0, viewport);
+                input::bind_keys(&self.0, viewport).on_scroll_offset_handler(move |_, pos, tx| {
                     if state.on_viewport(pos, tx) {
                         tx.instant();
                     } else {
@@ -194,8 +203,10 @@ macro_rules! scroll_api {
                 })
             }
 
-            /// Observe one Rune viewport report. Returns whether the bar needs a
-            /// rebuild. Multiple bars can share one `on_scroll_offset_handler`.
+            /// Observe one Rune viewport report. Returns whether the bar or its
+            /// input bindings need a rebuild. Multiple bars can share one
+            /// `on_scroll_offset_handler`. Reports alone cannot detect keys or
+            /// wheel input that leaves the viewport at the same position.
             pub fn on_viewport(&self, pos: ScrollPos, tx: &mut Tx) -> bool {
                 self.0.borrow_mut().viewport(pos, tx)
             }
@@ -224,7 +235,7 @@ macro_rules! scroll_api {
                 let mut state = self.0.borrow_mut();
                 state.gesture = Gesture::Idle;
                 state.motion = Motion::Idle;
-                state.viewport_y = None;
+                state.viewport = None;
                 state.at_start = true;
                 state.content = 0.0;
                 state.offset = 0.0;
@@ -261,7 +272,7 @@ struct State {
     range: f32,
     offset: f32,
     content: f32,
-    viewport_y: Option<f32>,
+    viewport: Option<Viewport>,
     at_start: bool,
     reported: (f32, f32),
     scale: f32,
@@ -284,7 +295,7 @@ impl State {
             range: f32::MAX,
             offset: 0.0,
             content: 0.0,
-            viewport_y: None,
+            viewport: None,
             at_start: true,
             reported: (0.0, 0.0),
             scale: 1.0,
@@ -437,7 +448,7 @@ impl State {
 
     fn advance(&mut self, tx: &mut Tx) -> Result<(), MotionError> {
         if !tx.window_visible() {
-            self.cancel_drag();
+            self.cancel_drag(tx);
             return Ok(());
         }
         if let Motion::Waiting(due) = self.motion {
