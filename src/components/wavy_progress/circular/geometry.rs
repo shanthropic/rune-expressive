@@ -4,6 +4,7 @@
 //! Final-size circle/star morph and local arc-length segmentation.
 
 use std::f32::consts::PI;
+use std::rc::Rc;
 
 use rune::{Shape, shape::LineCap};
 
@@ -13,8 +14,8 @@ use crate::material_shapes::{CornerRounding, Cubic, Morph, Point, RoundedPolygon
 const MAX_VERTICES: usize = 256;
 const MAX_POINTS: usize = 1_048_576;
 
-pub(super) struct CircularGeometry {
-    pub count: usize,
+struct CircularGeometry {
+    count: usize,
     circle: RoundedPolygon,
     star: RoundedPolygon,
     morph: Morph,
@@ -102,11 +103,73 @@ pub(super) fn validate(config: Resolved, size: Point) -> Result<usize, ProgressI
     Ok(count as usize)
 }
 
+/// One pair of measured contours per indicator. Moving a segment changes only
+/// its endpoints and rotation; changing amplitude leaves the track intact.
+pub(super) struct Contours {
+    pub size: Point,
+    width: f32,
+    amplitude: f32,
+    morph: bool,
+    geometry: Rc<CircularGeometry>,
+    progress: Rc<Measure>,
+    track: Rc<Measure>,
+}
+
+impl Contours {
+    pub fn count(&self) -> usize {
+        self.geometry.count
+    }
+
+    pub fn prepare(
+        previous: Option<&Self>,
+        config: Resolved,
+        size: Point,
+        frame: Frame,
+    ) -> Result<Self, ProgressIndicatorError> {
+        let count = validate(config, size)?;
+        let previous = previous.filter(|c| c.geometry.count == count);
+        let geometry = match previous {
+            Some(c) => c.geometry.clone(),
+            None => Rc::new(CircularGeometry::new(count)?),
+        };
+        let width = config.active.width;
+        let previous = previous.filter(|c| c.size == size && c.width == width);
+        let track = match previous {
+            Some(c) => c.track.clone(),
+            None => Rc::new(Measure::new(geometry.circle.cubics(), size, width)?),
+        };
+        let progress = if let Some(c) = previous
+            && c.amplitude == frame.amplitude
+            && c.morph == frame.morph
+        {
+            c.progress.clone()
+        } else if frame.morph {
+            let cubics = geometry
+                .morph
+                .try_as_cubics(frame.amplitude)
+                .map_err(|_| ProgressIndicatorError::UnrepresentableSample)?;
+            Rc::new(Measure::new(&cubics, size, width)?)
+        } else if frame.amplitude == 0.0 {
+            track.clone()
+        } else {
+            Rc::new(Measure::new(geometry.star.cubics(), size, width)?)
+        };
+        Ok(Self {
+            size,
+            width,
+            amplitude: frame.amplitude,
+            morph: frame.morph,
+            geometry,
+            progress,
+            track,
+        })
+    }
+}
+
 pub(super) fn render(
     config: Resolved,
-    size: Point,
     frame: Frame,
-    geometry: &CircularGeometry,
+    contours: &Contours,
 ) -> Result<Shape, ProgressIndicatorError> {
     if ![frame.amplitude, frame.sweep, frame.rotation, frame.offset]
         .into_iter()
@@ -114,18 +177,9 @@ pub(super) fn render(
     {
         return Err(ProgressIndicatorError::UnrepresentableSample);
     }
-    let active = if frame.morph {
-        geometry
-            .morph
-            .try_as_cubics(frame.amplitude)
-            .map_err(|_| ProgressIndicatorError::UnrepresentableSample)?
-    } else if frame.amplitude == 0.0 {
-        geometry.circle.cubics().to_vec()
-    } else {
-        geometry.star.cubics().to_vec()
-    };
-    let progress = Measure::new(&active, size, config.active.width)?;
-    let track = Measure::new(geometry.circle.cubics(), size, config.active.width)?;
+    let size = contours.size;
+    let progress = &contours.progress;
+    let track = &contours.track;
     let stop = frame.sweep * progress.length;
     let cap = if config.active.cap == LineCap::Butt && config.track.cap == LineCap::Butt
         || size[1] > size[0]

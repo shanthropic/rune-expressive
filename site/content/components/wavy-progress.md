@@ -36,7 +36,9 @@ poll: Some(|state, _, tx| {
 }),
 ```
 
-Live drawing can update while `poll` returns `false`; do not force a view rebuild for each animation frame. Call `clear()` on the corresponding controller when removing it. Keep controllers across task updates, and let the library synchronize reduced motion during view builds rather than adding a second clock.
+Live drawing can update while `poll` returns `false`; do not force a view rebuild for each animation frame. Call `clear()` on the corresponding controller when removing it. Keep controllers across task updates. Both indicators pause while the window is hidden and synchronize reduced motion on each view build.
+
+When linear progress becomes measurable, the indicator lets the moving strokes finish before showing the measured value. It includes the second stroke only if that stroke has started by the next animation frame.
 
 Circular layout errors retain the previous drawing and are reported by `poll`. Handle the error without removing the controller if the layout may recover. Recovery retries back off to once per second; very small live resizes can therefore take up to a second to resume motion.
 

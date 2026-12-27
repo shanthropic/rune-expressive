@@ -30,7 +30,7 @@ use rune::{Color, Cx, El, LiveRev, Shape, Tx, el};
 use super::{ProgressIndicatorError, WavyProgressStroke, default_wavy_amplitude};
 use crate::motion::MaterialEasing;
 use crate::theme::ThemeValues;
-use geometry::{CircularGeometry, render, validate};
+use geometry::{Contours, render, validate};
 
 #[derive(Clone)]
 struct Config {
@@ -122,8 +122,64 @@ impl Default for Amplitude {
     }
 }
 
-#[derive(Clone)]
+#[derive(Default)]
 struct State {
+    animation: Animation,
+    contours: Option<Contours>,
+    pending: Option<Shape>,
+}
+
+impl State {
+    fn draw_size(&self) -> [f32; 2] {
+        self.contours.as_ref().map_or([0.0; 2], |c| c.size)
+    }
+
+    fn repaint(
+        &mut self,
+        animation: Animation,
+        size: [f32; 2],
+    ) -> Result<(), ProgressIndicatorError> {
+        let Some(config) = animation.config else {
+            return Ok(());
+        };
+        let contours = Contours::prepare(self.contours.as_ref(), config, size, animation.frame)?;
+        let paint = render(config, animation.frame, &contours)?;
+        // Commit the clocks, measurements and pending paint together only after
+        // both final-size contours and the moving segments have been validated.
+        self.animation = animation;
+        self.contours = Some(contours);
+        self.pending = Some(paint);
+        Ok(())
+    }
+
+    fn paint(&mut self, size: [f32; 2], error: &Cell<Option<ProgressIndicatorError>>) -> Shape {
+        if size.iter().all(|v| v.is_finite() && *v >= 0.0) && size.contains(&0.0) {
+            error.set(None);
+            return Shape::new();
+        }
+        let resize = if self.draw_size() != size {
+            self.repaint(self.animation, size)
+        } else {
+            Ok(())
+        };
+        error.set(resize.err());
+        if let Some(shape) = self.pending.take() {
+            return shape;
+        }
+        // Rune owns the previous shape. A scale-only redraw or failed resize
+        // can replay the last valid frame from the retained measurements.
+        let (Some(config), Some(contours)) = (self.animation.config, &self.contours) else {
+            return Shape::new();
+        };
+        render(config, self.animation.frame, contours).unwrap_or_else(|failure| {
+            error.set(Some(failure));
+            Shape::new()
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Animation {
     config: Option<Resolved>,
     reduced: bool,
     progress: f32,
@@ -135,12 +191,9 @@ struct State {
     mode_time: Option<f64>,
     wave_time: Option<f64>,
     frame: Frame,
-    geometry: Option<Rc<CircularGeometry>>,
-    draw_size: [f32; 2],
-    paint: Shape,
 }
 
-impl Default for State {
+impl Default for Animation {
     fn default() -> Self {
         Self {
             config: None,
@@ -154,14 +207,11 @@ impl Default for State {
             mode_time: None,
             wave_time: None,
             frame: Frame::default(),
-            geometry: None,
-            draw_size: [0.0; 2],
-            paint: Shape::new(),
         }
     }
 }
 
-impl State {
+impl Animation {
     fn amplitude_running(&self) -> bool {
         !self.reduced && self.amplitude.elapsed < 0.5
     }
@@ -180,20 +230,10 @@ impl State {
         self.amplitude_running() || self.mode_running() || self.wave_running()
     }
 
-    fn repaint(&mut self, size: [f32; 2]) -> Result<(), ProgressIndicatorError> {
-        let Some(config) = self.config else {
-            return Ok(());
-        };
-        let count = validate(config, size)?;
-        let geometry = match &self.geometry {
-            Some(geometry) if geometry.count == count => geometry.clone(),
-            _ => Rc::new(CircularGeometry::new(count)?),
-        };
-        let paint = render(config, size, self.frame, &geometry)?;
-        self.geometry = Some(geometry);
-        self.draw_size = size;
-        self.paint = paint;
-        Ok(())
+    fn pause(&mut self) {
+        self.amplitude_time = None;
+        self.mode_time = None;
+        self.wave_time = None;
     }
 
     fn sync(&mut self, config: Resolved, progress: f32, amplitude: f32, reduced: bool) {
@@ -310,7 +350,7 @@ impl State {
         };
     }
 
-    fn advance(&mut self, now: f64) -> Result<(), ProgressIndicatorError> {
+    fn advance(&mut self, now: f64, count: usize) -> Result<(), ProgressIndicatorError> {
         let Some(config) = self.config else {
             return Ok(());
         };
@@ -354,7 +394,6 @@ impl State {
             Mode::Determinate => Mode::Determinate,
         };
         if config.speed > 0.0 && (self.frame.amplitude > 0.0 || self.amplitude.target > 0.0) {
-            let count = validate(config, self.draw_size)?;
             // fastRoundToInt is applied after multiplication by the vertex count.
             let millis = (config.wavelength / config.speed * 1000.0 * count as f32)
                 .round()
@@ -503,7 +542,8 @@ impl CircularWavyProgressIndicator {
         } else {
             amplitude.clamp(0.0, 1.0)
         };
-        let mut candidate = self.state.borrow().clone();
+        let mut retained = self.state.borrow_mut();
+        let mut candidate = retained.animation;
         let resized = candidate
             .config
             .is_none_or(|previous| previous.size != config.size);
@@ -511,11 +551,11 @@ impl CircularWavyProgressIndicator {
         let size = if resized {
             [config.size; 2]
         } else {
-            candidate.draw_size
+            retained.draw_size()
         };
-        candidate.repaint(size)?;
+        retained.repaint(candidate, size)?;
         let running = candidate.running();
-        *self.state.borrow_mut() = candidate;
+        drop(retained);
         self.paint_error.set(None);
         self.paint_retry.set(PaintRetry::default());
         self.revision.bump();
@@ -524,56 +564,34 @@ impl CircularWavyProgressIndicator {
         let error = self.paint_error.clone();
         let layout_state = self.state.clone();
         let layout_error = self.paint_error.clone();
-        let mut visual = el()
-            .size(config.size, config.size)
-            .role("progressbar")
-            .range_value(f64::from(value), 0.0, 1.0)
-            .motion(rune::Spring::NONE)
-            .on_layout_any(move |_, tx| {
-                tx.live_only();
-                if layout_error.get().is_some() && layout_state.borrow().running() {
-                    // Poll on the following frame, after this frame's paint
-                    // has had a chance to clear the layout-time error.
-                    tx.wake_after(Duration::ZERO);
-                }
-            })
-            .shape_with_live(&self.revision, move |size, _, _| {
-                if size.iter().all(|v| v.is_finite() && *v >= 0.0) && size.contains(&0.0) {
-                    error.set(None);
-                    return Shape::new();
-                }
-                let mut retained = state.borrow_mut();
-                if retained.draw_size != size {
-                    let mut candidate = retained.clone();
-                    match candidate.repaint(size) {
-                        Ok(()) => {
-                            *retained = candidate;
-                            error.set(None);
-                        }
-                        Err(failure) => {
-                            error.set(Some(failure));
-                        }
-                    }
-                } else {
-                    // Returning to the last successfully rendered size needs
-                    // no repaint, but still recovers from an intervening error.
-                    error.set(None);
-                }
-                retained.paint.clone()
-            });
-        if running {
-            visual = visual.child(crate::motion::poll_after_build());
-        }
-        Ok(visual)
+        let visual = el().shape_with_live(&self.revision, move |size, _, _| {
+            state.borrow_mut().paint(size, &error)
+        });
+        let root = super::progress_bar([config.size; 2], value, visual, running);
+        Ok(root.on_layout_any(move |_, tx| {
+            tx.live_only();
+            if tx.window_visible()
+                && layout_error.get().is_some()
+                && layout_state.borrow().animation.running()
+            {
+                // Poll on the following frame, after this frame's paint
+                // has had a chance to clear the layout-time error.
+                tx.wake_after(Duration::ZERO);
+            }
+        }))
     }
 
     /// Advances on Rune's scaled clock. Always returns false: LiveRev repaints
     /// the visual without rebuilding the view. Failed samples preserve all state.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, ProgressIndicatorError> {
+        if !tx.window_visible() {
+            self.state.borrow_mut().animation.pause();
+            return Ok(false);
+        }
         let now = tx.t();
         Duration::try_from_secs_f64(now).map_err(|_| ProgressIndicatorError::InvalidTime)?;
         if let Some(error) = self.paint_error.get() {
-            if self.state.borrow().running() {
+            if self.state.borrow().animation.running() {
                 let mut retry = self.paint_retry.get();
                 let clock = tx.clock();
                 // Keep just one pending retry. Unrelated animation polls must
@@ -588,15 +606,21 @@ impl CircularWavyProgressIndicator {
             }
             return Err(error);
         }
-        let mut candidate = self.state.borrow().clone();
-        let previous = candidate.frame;
-        candidate.advance(now)?;
-        if candidate.frame != previous {
-            candidate.repaint(candidate.draw_size)?;
+        let mut retained = self.state.borrow_mut();
+        let Some(contours) = &retained.contours else {
+            return Ok(false);
+        };
+        let mut candidate = retained.animation;
+        let size = contours.size;
+        candidate.advance(now, contours.count())?;
+        let changed = candidate.frame != retained.animation.frame;
+        if changed {
+            retained.repaint(candidate, size)?;
+        } else {
+            retained.animation = candidate;
         }
-        let changed = candidate.frame != previous;
         let running = candidate.running();
-        *self.state.borrow_mut() = candidate;
+        drop(retained);
         // Failed animation samples leave the retry schedule untouched too.
         self.paint_retry.set(PaintRetry::default());
         if changed {
