@@ -136,16 +136,17 @@ function switchGlyph(checked: boolean) {
 const switchOff = switchGlyph(false)
 const switchOn = switchGlyph(true)
 
+const em = (value: string | number) => `${Number(value) / bodyLarge.size}em`
+const shape = librarySource('shape')
+const corner = (token: string) => em(sourceMatch(shape, new RegExp(`\\b${token}:\\s*Self\\s*=\\s*Self::Dp\\(\\s*([0-9.]+)\\s*\\)`), token)[1])
+const layout = librarySource('layout')
+const space = (token: string) => em(sourceMatch(layout, new RegExp(`Self::${token}\\s*=>\\s*([0-9.]+)`), token)[1])
+const spacing = (source: string, field: string) => space(sourceMatch(source, new RegExp(`${field}:\\s*f32\\s*=\\s*MeasurementToken::(Space\\d+)`), field)[1])
+
 // Native links keep browser navigation and focus. Share the resting geometry
 // and palette with the static illustration, scaling the artwork with its type.
 function listStyles() {
   const defaults = librarySource('components/list_item/defaults')
-  const layout = librarySource('layout')
-  const shape = librarySource('shape')
-  const em = (value: string | number) => `${Number(value) / bodyLarge.size}em`
-  const space = (token: string) => em(sourceMatch(layout, new RegExp(`Self::${token}\\s*=>\\s*([0-9.]+)`), token)[1])
-  const spacing = (field: string) => space(sourceMatch(defaults, new RegExp(`${field}:\\s*f32\\s*=\\s*MeasurementToken::(Space\\d+)`), field)[1])
-  const corner = (token: string) => em(sourceMatch(shape, new RegExp(`\\b${token}:\\s*Self\\s*=\\s*Self::Dp\\(\\s*([0-9.]+)\\s*\\)`), token)[1])
   const padding = sourceMatch(defaults, /CONTENT_PADDING_DP:[^=]+=\s*\[([^\]]+)\]/, 'list padding')[1]
   const insets = Array.from(padding.matchAll(/MeasurementToken::(Space\d+)/g), ([, token]) => space(token))
   if (insets.length !== 4) throw Error('Expected four list padding tokens.')
@@ -155,10 +156,10 @@ function listStyles() {
   ${colors};
   font-weight: ${bodyLarge.weight};
   line-height: ${bodyLarge.lineHeight};
-  --list-gap: ${spacing('SEGMENTED_GAP_DP')};
+  --list-gap: ${spacing(defaults, 'SEGMENTED_GAP_DP')};
   --list-inline: ${start} ${end};
   --list-block: ${top} ${bottom};
-  --list-spacing: ${spacing('INTERNAL_SPACING_DP')};
+  --list-spacing: ${spacing(defaults, 'INTERNAL_SPACING_DP')};
   --list-height: ${em(defaultNumber(defaults, 'ONE_LINE_MIN_HEIGHT_DP'))};
   --list-radio: ${em(radioSize)};
   --list-inner: ${corner('EXTRA_SMALL')};
@@ -183,9 +184,11 @@ function font(role: string) {
 // native navigation, disclosure and focus handling, including without scripts.
 function appBarStyles() {
   const top = librarySource('components/app_bar/top')
+  const bottom = librarySource('components/app_bar/bottom')
   const height = defaultNumber(top, 'EXPANDED_HEIGHT_DP')
   const padding = sourceMatch(librarySource('components/app_bar/top/layout'), /let side = dp\(([\d.]+)\)/, 'top bar padding')[1]
   const iconSize = sourceMatch(librarySource('components/icon_button'), /ButtonSize::Small \| ButtonSize::Medium => ([\d.]+)/, 'small icon')[1]
+  const container = sourceMatch(bottom, /color_scheme\.(\w+)/, 'bottom bar container')[1]
   return `\n:root {
   ${previewColors('bar', ['container', 'navigation_icon', 'title', 'subtitle', 'action_icon'], top)};
   --bar-height: max(${height}px, ${height / bodyLarge.size}rem);
@@ -193,7 +196,39 @@ function appBarStyles() {
   --bar-icon: ${iconSize}px;
   --bar-title-font: ${font('title_large')};
   --bar-subtitle-font: ${font('label_medium')};
+}
+.bottom-bar {
+  --bottom-bar-height: ${defaultNumber(bottom, 'FLEXIBLE_HEIGHT_DP')}px;
+  --bottom-bar-padding: ${spacing(bottom, 'FLEXIBLE_HORIZONTAL_PADDING_DP')};
+  --bottom-bar-container: ${schemeColor(container)};
+  --bottom-bar-content: ${schemeColor('on_surface')};
 }\n`
+}
+
+function appBarPreview() {
+  return `<div class="bar-sample">
+    <div class="top-bar">${icon('menu')}<div>Fox ridge<small>4 km · 1 hour</small></div>${icon('heart')}</div>
+    <div class="bottom-bar">${icon('search')}${icon('foundations')}${icon('start')}</div>
+  </div>`
+}
+
+function sheetStyles() {
+  const sheet = librarySource('components/bottom_sheet/mod')
+  const container = sourceMatch(sheet, /color_scheme\.(\w+)/, 'sheet container')[1]
+  return `\n.sheet-sample {
+  --sheet-container: ${schemeColor(container)};
+  --sheet-content: ${schemeColor('on_surface')};
+  --sheet-handle: ${schemeColor('on_surface_variant')};
+  --sheet-corner: ${corner('EXTRA_LARGE')};
+  --sheet-handle-padding: ${defaultNumber(sheet, 'DRAG_HANDLE_VERTICAL_PADDING_DP')}px;
+  --sheet-handle-width: ${defaultNumber(sheet, 'DRAG_HANDLE_WIDTH_DP')}px;
+  --sheet-handle-height: ${defaultNumber(sheet, 'DRAG_HANDLE_HEIGHT_DP')}px;
+  --sheet-body-font: ${font('body_large')};
+}\n`
+}
+
+function sheetPreview() {
+  return `<div class="sheet-sample"><div>Fox ridge</div>4 km · 1 hour</div>`
 }
 
 function loadingPreview() {
@@ -249,6 +284,8 @@ const previews: [string, string, string, string][] = [
   ['radio-buttons', 'RadioButton', 'radio_button', `<div class="control-sample"><div>${radioGlyph(true)}Terrain</div><div>${radioGlyph(false)}Street</div></div>`],
   ['dividers', 'HorizontalDivider', 'divider', '<div class="control-sample"><div>Map summary</div><div>Map style<br>Terrain</div><div>Layers visible<br>2 of 4</div></div>'],
   ['switches', 'Switch', 'switch', `<div class="control-sample"><div>Trails${switchOn}</div><div>Bike routes${switchOff}</div></div>`],
+  ['app-bars', 'TopAppBar', 'app_bar', appBarPreview()],
+  ['bottom-sheets', 'BottomSheet', 'bottom_sheet', sheetPreview()],
 ]
 const sections = [
   ['/', 'Home', 'home'], ['/get-started/', 'Get started', 'start'],
@@ -379,7 +416,7 @@ function article(g: Guide | Component) {
 }
 
 if (!existsSync('demo/web/app_bg.wasm')) throw Error('Run bash demo/build-web.sh first.')
-const styles = controlStyles() + listStyles() + appBarStyles()
+const styles = controlStyles() + listStyles() + appBarStyles() + sheetStyles()
 rmSync(out, { recursive: true, force: true })
 cpSync('site/assets', `${out}/assets`, { recursive: true })
 appendFileSync(`${out}/assets/site.css`, styles)
