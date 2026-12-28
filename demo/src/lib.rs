@@ -12,14 +12,15 @@ use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el,
 use rune_expressive::{
     Button, ButtonColors, ButtonGroup, ButtonGroupItem, ButtonInteractions, ButtonSize,
     ButtonStyle, CircularWavyProgressIndicator, ColorScheme, ContainedLoadingIndicator,
-    DropdownMenuPopup, DropdownMenuPopupPositionProvider, FlexibleBottomAppBar,
-    FloatingActionButtonMenu, FloatingActionButtonMenuItem, IconButtonStyle, IconButtonWidthOption,
-    IconToggleButton, LargeExtendedFloatingActionButton, LinearWavyProgressIndicator,
-    LoadingIndicator, MaterialExpressiveTheme, MediumExtendedFloatingActionButton,
-    MediumFloatingActionButton, MenuAnchorPosition, RippleError, ScrollViewport,
-    SmallExtendedFloatingActionButton, SplitButtonAction, SplitButtonDefaults, SplitButtonLayout,
-    SurfaceScope, Switch, SwitchState, TextStyleScope, ThemeScope, ThemeValues,
-    ToggleFloatingActionButton, text_with_style,
+    DropdownMenuPopup, DropdownMenuPopupPositionProvider, ExtendedFloatingActionButtonExpansion,
+    FlexibleBottomAppBar, FloatingActionButtonMenu, FloatingActionButtonMenuItem,
+    FloatingActionButtonVisibility, FloatingActionButtonVisibilityAlignment, IconButtonStyle,
+    IconButtonWidthOption, IconToggleButton, LargeExtendedFloatingActionButton,
+    LinearWavyProgressIndicator, LoadingIndicator, MaterialExpressiveTheme,
+    MediumExtendedFloatingActionButton, MediumFloatingActionButton, MenuAnchorPosition,
+    RippleError, ScrollViewport, SmallExtendedFloatingActionButton, SplitButtonAction,
+    SplitButtonDefaults, SplitButtonLayout, SurfaceScope, Switch, SwitchState, TextStyleScope,
+    ThemeScope, ThemeValues, ToggleFloatingActionButton, text_with_style,
 };
 
 const SIZES: [&str; 5] = ["XS", "S", "M", "L", "XL"];
@@ -61,6 +62,7 @@ impl FeedbackPreview {
 #[derive(Default)]
 struct Examples {
     icons: [bool; 4],
+    compact_fabs: bool,
     playing: bool,
     shuffle: bool,
     period: usize,
@@ -106,6 +108,9 @@ struct State {
     reset: ButtonInteractions,
     footer: SurfaceScope,
     fab: ButtonInteractions,
+    fab_mode: SwitchState,
+    visibility: FloatingActionButtonVisibility,
+    expansion: [ExtendedFloatingActionButtonExpansion; 2],
     extended: [ButtonInteractions; 3],
     play_mix_text: TextStyleScope,
     play_mix_surface: SurfaceScope,
@@ -154,6 +159,11 @@ impl State {
             reset: ButtonInteractions::new(),
             footer: SurfaceScope::new(),
             fab: ButtonInteractions::new(),
+            fab_mode: SwitchState::default(),
+            visibility: FloatingActionButtonVisibility::new(
+                FloatingActionButtonVisibilityAlignment::Center,
+            ),
+            expansion: Default::default(),
             extended: Default::default(),
             play_mix_text: TextStyleScope::new(),
             play_mix_surface: SurfaceScope::new(),
@@ -198,12 +208,17 @@ impl State {
         changed |= self.reset.poll_button(tx).map_err(demo_error)?;
         for switch in [
             &self.enable_examples,
+            &self.fab_mode,
             &self.loading_mode,
             &self.progress_mode,
         ] {
             changed |= switch.poll(tx).map_err(demo_error)?;
         }
         changed |= self.fab.poll_button(tx).map_err(demo_error)?;
+        changed |= self.visibility.poll(tx).map_err(demo_error)?;
+        for expansion in &self.expansion {
+            changed |= expansion.poll(tx).map_err(demo_error)?;
+        }
         changed |= ButtonInteractions::poll_all(&self.extended, tx).map_err(demo_error)?;
         for group in [&self.sizes, &self.periods, &self.period_steps] {
             changed |= group.poll(tx).map_err(demo_error)?;
@@ -234,6 +249,11 @@ impl State {
 
     fn cancel_selection_input(&mut self) {
         self.demo.menu_open = false;
+        self.fab_mode.clear();
+        self.visibility.clear();
+        for expansion in &self.expansion {
+            expansion.clear();
+        }
         self.menu.clear();
         self.toggle.clear();
         self.loading_mode.clear();
@@ -532,6 +552,7 @@ fn fabs(
 ) -> Result<El, RippleError> {
     let medium = MediumFloatingActionButton::new("Favorite")
         .enabled(s.enabled)
+        .animate_visibility(&s.visibility, !s.demo.compact_fabs)
         .view_with_interactions(
             cx,
             &s.fab,
@@ -556,7 +577,9 @@ fn fabs(
             },
         )?;
     let medium_extended = MediumExtendedFloatingActionButton::new("New note")
+        .available_width_dp(width - 2.0 * PANEL_INSET)
         .enabled(s.enabled)
+        .animate_expansion(&s.expansion[0], !s.demo.compact_fabs)
         .view_with_interactions_and_icon(
             cx,
             &s.extended[1],
@@ -564,19 +587,32 @@ fn fabs(
             |state| state.demo.record("New note"),
         )?;
     let large = LargeExtendedFloatingActionButton::new("Archive")
+        .available_width_dp(width - 2.0 * PANEL_INSET)
         .enabled(s.enabled)
+        .animate_expansion(&s.expansion[1], !s.demo.compact_fabs)
         .view_with_interactions_and_icon(
             cx,
             &s.extended[2],
             |tint, size| icon(&glyphs::ARCHIVE, size).color(tint),
             |state| state.demo.record("Archive"),
         )?;
-    let hint = label(
-        "Medium, small, medium and large",
-        13.0,
-        400.0,
-        scheme.on_surface_variant,
-    );
+    let hint = row()
+        .items_center()
+        .gap(8.0)
+        .child(control_label(cx, "Compact"))
+        .child(
+            Switch::new(s.demo.compact_fabs)
+                .label("Compact floating actions")
+                .enabled(s.enabled)
+                .view_with_state(cx, &s.fab_mode, |s, compact| {
+                    s.demo.compact_fabs = compact;
+                    s.demo.record(if compact {
+                        "Compact actions"
+                    } else {
+                        "Expanded actions"
+                    });
+                })?,
+        );
     Ok(
         panel(scheme, "05", "Floating action buttons", width, Some(hint)).child(
             row()
