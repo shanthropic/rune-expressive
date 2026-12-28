@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-rune-expressive = { git = "https://github.com/shanthropic/rune-expressive" }
+rune-expressive = { git = "https://github.com/shanthropic/rune-expressive", features = ["extended"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
