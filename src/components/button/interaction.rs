@@ -16,9 +16,8 @@ use super::{
     button_direction,
 };
 use crate::interaction::{
-    Indication, IndicationBinding, PressId, PressInteractionReceiver, PressInteractionSource,
-    ResolvedRipple, RippleError, RippleInteraction, RippleLayout, TouchPressAdapter,
-    in_scroll_container,
+    IndicationBinding, PressId, PressInteractionReceiver, PressInteractionSource, ResolvedRipple,
+    RippleError, RippleInteraction, RippleLayout, TouchPressAdapter, in_scroll_container,
 };
 use crate::motion::{MotionRole, MotionScheme};
 use crate::shape::{LayoutDirection, Shape, ShapeOutline};
@@ -407,15 +406,7 @@ impl ButtonInteractions {
             .filter(|l| l.explicit.is_some())
         {
             Some(layout) => (layout.configuration, layout.explicit.clone()),
-            None => (
-                match Indication::current(cx).unwrap_or_default() {
-                    Indication::None => None,
-                    Indication::Ripple(params) => {
-                        params.resolve_in(cx, spec.colors.1, &theme.color_scheme)
-                    }
-                },
-                None,
-            ),
+            None => (spec.resolve_ripple(cx, &theme.color_scheme), None),
         };
         let text_toggle = spec.checked.is_some() && spec.sizing == ButtonSizing::ExactWidth;
         let layout = ButtonLayout {

@@ -6,9 +6,10 @@
 use rune::{Color, Cx, El, Live, ScrollSpec, Spring, TxHandler, el};
 
 use super::{ButtonDefaults, ButtonElevation, ButtonInteractions, ButtonShapes};
-use crate::color::material_copy_alpha;
+use crate::color::{ColorScheme, ContentColor, material_copy_alpha};
+use crate::components::icon_button::IconButtonStyle;
 use crate::elevation::{AbsoluteTonalElevation, apply_tonal_elevation};
-use crate::interaction::{Indication, RippleError, StateLayer};
+use crate::interaction::{Indication, ResolvedRipple, RippleError, RippleParameters, StateLayer};
 use crate::shape::{CornerSize, CornerTreatment, LayoutDirection, OpticalCentering, Shape};
 use crate::theme::surface_border;
 
@@ -17,12 +18,13 @@ pub(crate) enum ButtonSizing {
     Intrinsic,
     ExactWidth,
     Icon,
+    IconToggle(IconButtonStyle),
     Split,
 }
 
 impl ButtonSizing {
     pub(super) fn exact_width(self) -> bool {
-        matches!(self, Self::ExactWidth | Self::Icon)
+        matches!(self, Self::ExactWidth | Self::Icon | Self::IconToggle(_))
     }
 }
 
@@ -47,6 +49,27 @@ pub(crate) struct ButtonFace {
 }
 
 impl ButtonFace {
+    pub(super) fn resolve_ripple<S: 'static>(
+        &self,
+        cx: &Cx<S>,
+        scheme: &ColorScheme,
+    ) -> Option<ResolvedRipple> {
+        // IconToggleButton installs its own ripple. The standard Box provides
+        // the icon tint only to its child; the other styles use a Surface.
+        if let ButtonSizing::IconToggle(style) = self.sizing {
+            let content = if style == IconButtonStyle::Standard {
+                ContentColor::current(cx)
+            } else {
+                self.colors.1
+            };
+            return RippleParameters::default().resolve_in(cx, content, scheme);
+        }
+        match Indication::current(cx).unwrap_or_default() {
+            Indication::None => None,
+            Indication::Ripple(params) => params.resolve_in(cx, self.colors.1, scheme),
+        }
+    }
+
     /// `target` carries activation and minimum size. `visual` carries content
     /// sizing and padding. The shadow caster must stay outside the content clip.
     pub fn view<S: 'static>(
@@ -67,6 +90,13 @@ impl ButtonFace {
         };
         let border =
             surface_border(self.border, size, scale).map_err(|_| RippleError::InvalidSize)?;
+        let hover = self.enabled && interactions.is_none();
+        let hover_layer = if hover {
+            self.resolve_ripple(cx, &crate::theme::ThemeValues::current(cx).color_scheme)
+                .and_then(|resolved| resolved.hovered_alpha.map(|alpha| (resolved.color, alpha)))
+        } else {
+            None
+        };
         let (shape, elevation) = if let Some(state) = interactions {
             (state.prepare(cx, &self)?, state.elevation_dp())
         } else {
@@ -76,7 +106,11 @@ impl ButtonFace {
             )
         };
         let (container, foreground) = self.colors;
-        let background = apply_tonal_elevation(cx, container, AbsoluteTonalElevation::current(cx));
+        let background = if self.sizing == ButtonSizing::IconToggle(IconButtonStyle::Standard) {
+            container
+        } else {
+            apply_tonal_elevation(cx, container, AbsoluteTonalElevation::current(cx))
+        };
         let toggle = self.checked.is_some() && self.sizing != ButtonSizing::Split;
         let mut target = target
             .role(if toggle { "checkbox" } else { "button" })
@@ -170,22 +204,8 @@ impl ButtonFace {
         if let Some(state) = interactions {
             inner = state.observe_size(inner);
             target = state.attach::<S>(target, self.enabled);
-        } else if self.enabled {
-            let hover = match Indication::current(cx).unwrap_or_default() {
-                Indication::None => None,
-                Indication::Ripple(params) => params
-                    .resolve_in(
-                        cx,
-                        foreground,
-                        &crate::theme::ThemeValues::current(cx).color_scheme,
-                    )
-                    .and_then(|resolved| {
-                        resolved.hovered_alpha.map(|alpha| (resolved.color, alpha))
-                    }),
-            };
-            if let Some((color, alpha)) = hover {
-                outer = outer.group_fill(material_state_layer(background, color, alpha));
-            }
+        } else if let Some((color, alpha)) = hover_layer {
+            outer = outer.group_fill(material_state_layer(background, color, alpha));
         }
         let layer = || {
             let edge = Some(0.0);
@@ -212,7 +232,6 @@ impl ButtonFace {
                 material_copy_alpha(foreground, foreground.a * StateLayer::Pressed.opacity());
             outer = outer.child(layer().fill(tint));
         }
-        let hover = self.enabled && interactions.is_none();
         if self.sizing == ButtonSizing::Split {
             // The row stretches both faces to its tallest content. A centered
             // hit area can then extend into the parent reservation without

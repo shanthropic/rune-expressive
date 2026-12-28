@@ -18,13 +18,56 @@ use super::button::{
 use crate::color::{ColorScheme, ContentColor, material_copy_alpha};
 use crate::interaction::RippleError;
 use crate::layout::{MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP, MinimumInteractiveComponentSize};
-use crate::shape::{ShapeRole, Shapes};
+use crate::shape::{Shape, ShapeRole, Shapes};
 use crate::theme::ThemeValues;
 
 /// Enabled and disabled container and icon colors. See [`IconButtonDefaults::colors`].
 pub use super::button::ButtonColors as IconButtonColors;
 /// Resting and pressed shapes, animated with the theme's default effects motion.
 pub use super::button::ButtonShapes as IconButtonShapes;
+
+/// A press takes precedence over either resting shape, including while checked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IconToggleButtonShapes {
+    pub shape: Shape,
+    pub pressed_shape: Shape,
+    pub checked_shape: Shape,
+}
+
+impl IconToggleButtonShapes {
+    fn resolve(self, checked: bool) -> IconButtonShapes {
+        IconButtonShapes {
+            shape: if checked {
+                self.checked_shape
+            } else {
+                self.shape
+            },
+            pressed_shape: self.pressed_shape,
+        }
+    }
+}
+
+/// The disabled pair applies to both values of the toggle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IconToggleButtonColors {
+    pub unchecked: IconButtonColors,
+    pub checked_container: Color,
+    pub checked_content: Color,
+}
+
+impl IconToggleButtonColors {
+    pub fn resolve(self, checked: bool) -> IconButtonColors {
+        if checked {
+            IconButtonColors {
+                container: self.checked_container,
+                content: self.checked_content,
+                ..self.unchecked
+            }
+        } else {
+            self.unchecked
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IconButtonStyle {
@@ -95,7 +138,7 @@ impl IconButtonDefaults {
     }
 
     /// Standard and outlined actions inherit the nearest surface's content color.
-    /// Group toggles use the scheme's vibrant colors instead.
+    /// Toggles use the scheme's vibrant colors instead.
     pub fn colors(
         style: IconButtonStyle,
         scheme: &ColorScheme,
@@ -120,6 +163,36 @@ impl IconButtonDefaults {
             content,
             disabled_container: material_copy_alpha(scheme.on_surface, 0.10),
             disabled_content: material_copy_alpha(scheme.on_surface, 0.38),
+        }
+    }
+
+    pub fn toggleable_shapes(size: ButtonSize, shapes: &Shapes) -> IconToggleButtonShapes {
+        let round = Self::shapes(size, shapes);
+        IconToggleButtonShapes {
+            shape: round.shape,
+            pressed_shape: round.pressed_shape,
+            checked_shape: Self::square_shapes(size, shapes).shape,
+        }
+    }
+
+    pub fn toggle_colors(style: IconButtonStyle, scheme: &ColorScheme) -> IconToggleButtonColors {
+        use IconButtonStyle::*;
+        let mut unchecked = Self::colors(style, scheme, scheme.on_surface_variant);
+        unchecked.disabled_content = material_copy_alpha(scheme.on_surface, 0.38);
+        let (checked_container, checked_content) = match style {
+            Standard => (Color::TRANSPARENT, scheme.primary),
+            Filled => {
+                unchecked.container = scheme.surface_container;
+                unchecked.content = scheme.on_surface_variant;
+                (scheme.primary, scheme.on_primary)
+            }
+            FilledTonal => (scheme.secondary, scheme.on_secondary),
+            Outlined => (scheme.inverse_surface, scheme.inverse_on_surface),
+        };
+        IconToggleButtonColors {
+            unchecked,
+            checked_container,
+            checked_content,
         }
     }
 
@@ -149,7 +222,7 @@ pub struct IconButton {
     semantic_label: String,
     border: Option<Option<(f32, Color)>>,
     group_width_dp: Option<f32>,
-    group_checked: Option<bool>,
+    checked: Option<bool>,
 }
 
 impl IconButton {
@@ -165,7 +238,7 @@ impl IconButton {
             semantic_label: label.into(),
             border: None,
             group_width_dp: None,
-            group_checked: None,
+            checked: None,
         }
     }
 
@@ -223,7 +296,7 @@ impl IconButton {
     ) -> Self {
         self.group_width_dp = Some(width_dp);
         self.shapes = self.shapes.or(shapes);
-        self.group_checked = checked;
+        self.checked = checked;
         self
     }
 
@@ -265,42 +338,18 @@ impl IconButton {
         let theme = ThemeValues::current(cx);
         let inherited = ContentColor::current(cx);
         let scheme = &theme.color_scheme;
-        let checked = self.group_checked == Some(true);
-        let colors = if let Some(colors) = self.colors {
-            colors.resolve(self.enabled)
-        } else {
-            // IconButtonDefaults uses the same disabled pair in both states.
-            match (self.style, self.group_checked) {
-                (IconButtonStyle::Standard | IconButtonStyle::Outlined, Some(_))
-                    if !self.enabled =>
-                {
-                    (
-                        Color::TRANSPARENT,
-                        material_copy_alpha(scheme.on_surface, 0.38),
-                    )
-                }
-                (IconButtonStyle::Standard | IconButtonStyle::Outlined, Some(false)) => {
-                    (Color::TRANSPARENT, scheme.on_surface_variant)
-                }
-                (IconButtonStyle::Standard, Some(true)) => (Color::TRANSPARENT, scheme.primary),
-                (IconButtonStyle::Filled, Some(false)) if self.enabled => {
-                    (scheme.surface_container, scheme.on_surface_variant)
-                }
-                (IconButtonStyle::FilledTonal, Some(true)) if self.enabled => {
-                    (scheme.secondary, scheme.on_secondary)
-                }
-                (IconButtonStyle::Outlined, Some(true)) => {
-                    (scheme.inverse_surface, scheme.inverse_on_surface)
-                }
-                _ => {
-                    IconButtonDefaults::colors(self.style, scheme, inherited).resolve(self.enabled)
-                }
-            }
-        };
+        let checked = self.checked == Some(true);
+        let colors = self
+            .colors
+            .unwrap_or_else(|| match self.checked {
+                Some(value) => IconButtonDefaults::toggle_colors(self.style, scheme).resolve(value),
+                None => IconButtonDefaults::colors(self.style, scheme, inherited),
+            })
+            .resolve(self.enabled);
         let border = if self.style == IconButtonStyle::Outlined {
             self.border.unwrap_or_else(|| {
                 (!checked).then(|| {
-                    let outline = if self.group_checked.is_some() {
+                    let outline = if self.checked.is_some() {
                         scheme.outline_variant
                     } else {
                         inherited
@@ -344,9 +393,116 @@ impl IconButton {
             size,
             direction: button_direction(cx),
             optical: None,
-            checked: self.group_checked,
-            sizing: ButtonSizing::Icon,
+            checked: self.checked,
+            sizing: if self.checked.is_some() {
+                ButtonSizing::IconToggle(self.style)
+            } else {
+                ButtonSizing::Icon
+            },
         }
         .view(cx, interactions, target, visual, content)
+    }
+}
+
+/// A standalone two-state icon button. The callback requests a new value;
+/// the application supplies the authoritative value on the next build.
+#[derive(Clone)]
+pub struct IconToggleButton {
+    button: IconButton,
+    checked: bool,
+}
+
+impl IconToggleButton {
+    pub fn new(label: impl Into<String>, checked: bool) -> Self {
+        Self {
+            button: IconButton::new(label),
+            checked,
+        }
+    }
+
+    pub fn standard(label: impl Into<String>, checked: bool) -> Self {
+        Self::new(label, checked)
+    }
+
+    pub fn filled(label: impl Into<String>, checked: bool) -> Self {
+        Self::new(label, checked).style(IconButtonStyle::Filled)
+    }
+
+    pub fn filled_tonal(label: impl Into<String>, checked: bool) -> Self {
+        Self::new(label, checked).style(IconButtonStyle::FilledTonal)
+    }
+
+    pub fn outlined(label: impl Into<String>, checked: bool) -> Self {
+        Self::new(label, checked).style(IconButtonStyle::Outlined)
+    }
+
+    pub fn style(mut self, style: IconButtonStyle) -> Self {
+        self.button.style = style;
+        self
+    }
+
+    pub fn size(mut self, size: ButtonSize) -> Self {
+        self.button.size = size;
+        self
+    }
+
+    pub fn width(mut self, width: IconButtonWidthOption) -> Self {
+        self.button.width = width;
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.button.enabled = enabled;
+        self
+    }
+
+    pub fn colors(mut self, colors: IconToggleButtonColors) -> Self {
+        self.button.colors = Some(colors.resolve(self.checked));
+        self
+    }
+
+    pub fn shapes(mut self, shapes: IconToggleButtonShapes) -> Self {
+        self.button.shapes = Some(shapes.resolve(self.checked));
+        self
+    }
+
+    /// Override the outlined style's border. By default only unchecked toggles have one.
+    pub fn border(mut self, border: Option<(f32, Color)>) -> Self {
+        self.button.border = Some(border);
+        self
+    }
+
+    /// Retain a [`ButtonInteractions`] per toggle and poll it for ripple and shape motion.
+    pub fn view_with_interactions<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        interactions: &ButtonInteractions,
+        icon: impl FnOnce(Color, f32) -> El,
+        on_change: impl Fn(&mut S, bool) + 'static,
+    ) -> Result<El, RippleError> {
+        self.view_inner(cx, Some(interactions), icon, on_change)
+    }
+
+    /// Compact activation without retained press feedback.
+    pub fn view<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        icon: impl FnOnce(Color, f32) -> El,
+        on_change: impl Fn(&mut S, bool) + 'static,
+    ) -> Result<El, RippleError> {
+        self.view_inner(cx, None, icon, on_change)
+    }
+
+    fn view_inner<S: 'static>(
+        mut self,
+        cx: &Cx<S>,
+        interactions: Option<&ButtonInteractions>,
+        icon: impl FnOnce(Color, f32) -> El,
+        on_change: impl Fn(&mut S, bool) + 'static,
+    ) -> Result<El, RippleError> {
+        let checked = self.checked;
+        self.button.checked = Some(checked);
+        self.button
+            .view_inner(cx, interactions, icon, move |s| on_change(s, !checked))
     }
 }

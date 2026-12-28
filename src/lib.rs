@@ -104,6 +104,8 @@
 //!     .view_with_interactions(cx, &state.save, |s| s.save_document())?
 //! ```
 //!
+//! [`IconToggleButton`] shares the same interactions. Pass the checked value
+//! from your model; the callback receives the requested next value.
 //! Icon builders receive a tint and a logical size. For right-to-left layouts,
 //! see the direction contract in [`components::button`].
 //!
@@ -270,6 +272,9 @@ pub use components::icon_button::IconButtonDefaults;
 pub use components::icon_button::IconButtonShapes;
 pub use components::icon_button::IconButtonStyle;
 pub use components::icon_button::IconButtonWidthOption;
+pub use components::icon_button::IconToggleButton;
+pub use components::icon_button::IconToggleButtonColors;
+pub use components::icon_button::IconToggleButtonShapes;
 pub use components::list_item::ListItemColors;
 pub use components::list_item::ListItemDefaults;
 pub use components::list_item::ListItemElevation;
