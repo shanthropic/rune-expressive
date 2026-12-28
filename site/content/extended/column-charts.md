@@ -45,8 +45,12 @@ let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 let sales = [2400, 3100, 3700, 4920, 5400, 7200,
              7820, 6980, 4300, 3200, 2100, 2950];
-let revenue: Vec<_> = months.into_iter().zip(sales)
-    .map(|(month, value)| ChartPoint::new(month, month, f64::from(value)))
+let year = 2026;
+let revenue: Vec<_> = months.into_iter().zip(sales).enumerate()
+    .map(|(i, (month, value))| {
+        let key = format!("{year}-{:02}", i + 1);
+        ChartPoint::new(key, format!("{month} {year}"), f64::from(value)).short_label(month)
+    })
     .collect();
 
 let chart = ColumnChart::new(&revenue)
@@ -116,4 +120,3 @@ Keep one `ColumnChartState` per chart and window. Call `state.chart.poll(tx)?` f
 When paging between weeks or years, key each point by its date (`2026-06-15`) or year and month (`2026-06`). This clears a held selection when its observation leaves the chart, even if the new period uses the same labels.
 
 For a date pager, combine a date label with two [icon buttons](/components/icon-buttons/). For a period selector, retain a [connected button group](/components/button-groups/#example). Pass the resulting element to `header_action` and supply the columns for the selected period. Poll and clear the controls independently. The segmented playground example starts on **Week** with 20 columns.
-
