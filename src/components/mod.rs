@@ -13,6 +13,7 @@ pub mod list_item;
 pub mod loading_indicator;
 pub mod menu;
 pub mod navigation;
+pub mod pull_to_refresh;
 pub mod radio_button;
 pub mod scroll_field;
 pub mod search;
