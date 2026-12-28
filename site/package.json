@@ -1,0 +1,16 @@
+{
+  "name": "rune-expressive-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4",
+    "highlight.js": "11.13.0",
+    "typescript": "6.0.3"
+  },
+  "dependencies": {
+    "material": "3.23.15"
+  }
+}
