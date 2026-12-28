@@ -466,7 +466,8 @@ const foundations = guide('foundations', 'MaterialExpressiveTheme', 'theme/struc
 type Guide = ReturnType<typeof guide>
 type Component = Guide & { key: string, preview: string }
 const components: Component[] = previews.map(([key, symbol, module, preview]) => {
-  return { ...guide(`components/${key}`, symbol, `components/${module}/struct.${symbol}.html`), key, preview }
+  const kind = existsSync(`target/doc/rune_expressive/components/${module}/type.${symbol}.html`) ? 'type' : 'struct'
+  return { ...guide(`components/${key}`, symbol, `components/${module}/${kind}.${symbol}.html`), key, preview }
 })
 const guides = [start, ...components, foundations]
 const escape = Bun.escapeHTML
