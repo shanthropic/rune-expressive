@@ -3,6 +3,18 @@
 //! Extensions can compose [`crate::components`]
 //! and use the same [`crate::MaterialExpressiveTheme`], interaction and motion
 //! foundations. Enabling this feature preserves Material defaults.
+//!
+//! # Data visualization
+//!
+//! - Compare [`ChartPoint`] values with [`ColumnChart::new`] or follow them over
+//!   ordered intervals with [`TrendChart`]. Both preserve missing measurements.
+//! - Use [`ColumnChart::segmented`] to inspect how series contribute to each total.
+//! - Inspect a matrix of observations by row and column with [`IntensityGrid`].
+//! - Divide a fixed budget between categories with [`CapacityIndicator`].
+//!
+//! Keep one matching state per mounted view and window. Pass the state to
+//! `view_with_state`, call `poll` from the application poll hook, and `clear`
+//! on removal. The app owns the data, localization and header controls.
 
 pub mod capacity_indicator;
 pub mod column_chart;
