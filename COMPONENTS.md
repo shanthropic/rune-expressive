@@ -1,10 +1,14 @@
-# Selected Material 3 Expressive components
+# Rune Expressive components
 
-**27 selected** · [26 added](#added) · [1 deferred](#deferred)
+Only components selected in the [Material](#material-components) or [Extended](#extended-components) catalog are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
 
-Only the [selected components](#selected-components) are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
+## Material components
 
-## Added
+**27 selected** · [26 added](#added) · [1 deferred](#deferred) · [Defaults and sources](#selected-components)
+
+The default [Material catalog](src/components/mod.rs) covers official Material APIs, sample compositions and specifications, including designs without a matching Compose API. Extended FABs belong here.
+
+### Added
 
 | Component | Public API | Guide |
 | --- | --- | --- |
@@ -35,11 +39,11 @@ Only the [selected components](#selected-components) are in scope. **Wait for an
 | Time pickers | [`TimePicker`, `TimeInput`, `TimeScroll`](src/components/time_picker.rs), [`VibrantTimePickerDialog`](src/components/time_picker/dialog.rs) | [Time entry and dialogs](site/content/components/time-pickers.md) |
 | Pull-to-refresh | [`PullToRefreshBox`, `PullToRefreshState`](src/components/pull_to_refresh.rs) | [Pull gestures and refresh](site/content/components/pull-to-refresh.md) |
 
-## Deferred
+### Deferred
 
 **Side sheets** remain in scope. The pinned Compose Material3 module has no `SideSheet` API. See the [side sheet specification][side-spec] for presentation and logical edges.
 
-## How to read the sources
+### How to read the sources
 
 Use the latest Expressive or modern API in [AndroidX Material3 `1.6.0-alpha03`][m3], pinned at `eb1a68925b0b9759246783c594a7533e600dbc8c` in [src/lib.rs](src/lib.rs). The links below work without the gitignored, read-only `sources/` checkouts. For local lookup, open `sources/androidx/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/`.
 
@@ -50,7 +54,7 @@ Use the latest Expressive or modern API in [AndroidX Material3 `1.6.0-alpha03`][
 
 The short navigation bar and wide navigation rail share [item measurement, indication and selection motion][navigation-item].
 
-## Selected components
+### Selected components
 
 Component names link to the implementation references. The Kotlin names identify the behavior to reproduce with public Rune APIs.
 
@@ -83,6 +87,12 @@ Component names link to the implementation references. The Kotlin names identify
 | [Time pickers][time] | Use the `TimePickerShapes` overloads of `TimePicker`, `TimeInput` and `TimeScroll` with vibrant colors. Share state across [switchable and uncontained modes][time-modes]. Use [VibrantTimePickerDialog][time-dialog] for modal presentation. Exclude baseline pickers and dialogs. |
 | [Radio button][radio] | Use `RadioButton` with caller-owned selection. Animate the dot with `FastSpatial` and enabled color with `DefaultEffects`. When the parent row handles selection, pass no click handler to the indicator so there is one interactive target. |
 | [Switches][switch] | Use `Switch` for [independent on/off settings][switch-overview]. The caller owns the checked state. Default to a plain thumb with optional icon content. Follow the [thumb geometry and colors][switch-defaults], `FastSpatial` motion and horizontal drag anchors. Omit the change handler when the parent owns activation. |
+
+## Extended components
+
+**No components selected or implemented.** The opt-in `extended` feature exposes [`rune_expressive::extended`](src/extended/mod.rs) for original, reusable Rune Expressive designs. Keep application-specific content in the demo or consuming app.
+
+For each selection, document the behavior, defaults, theme roles, motion, accessibility, and required capabilities here. Reuse Material components and the shared foundations.
 
 [m3]: https://github.com/androidx/androidx/tree/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3
 [tokens]: https://github.com/androidx/androidx/tree/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens

@@ -39,6 +39,8 @@ The [desktop example](site/content/get-started.md#srcmainrs) shows how to wrap y
 
 ## Components
 
+The default build includes the shared foundations and all implemented Material components. Import these directly from `rune_expressive`.
+
 - [Buttons](site/content/components/buttons.md), [icon buttons](site/content/components/icon-buttons.md), [split buttons](site/content/components/split-buttons.md), and [button groups](site/content/components/button-groups.md)
 - [Floating action buttons](site/content/components/floating-action-buttons.md), [extended FABs](site/content/components/extended-fabs.md), and [FAB menus](site/content/components/fab-menu.md)
 - [Toggle buttons](site/content/components/toggle-buttons.md), [chips](site/content/components/chips.md) and [floating toolbars](site/content/components/floating-toolbars.md)
@@ -48,6 +50,14 @@ The [desktop example](site/content/get-started.md#srcmainrs) shows how to wrap y
 - [Loading indicators](site/content/components/loading-indicators.md), [wavy progress indicators](site/content/components/wavy-progress.md) and [pull-to-refresh](site/content/components/pull-to-refresh.md)
 - [Short navigation bars](site/content/components/navigation-bar.md) and [wide navigation rails](site/content/components/navigation-rail.md)
 - [App bars](site/content/components/app-bars.md) and [bottom sheets](site/content/components/bottom-sheets.md)
+
+### Extended components
+
+The optional `extended` Cargo feature exposes `rune_expressive::extended` for original Rune Expressive designs. [The namespace is currently empty](COMPONENTS.md#extended-components). Enabling it preserves the existing theme and Material defaults.
+
+```toml
+rune-expressive = { git = "https://github.com/shanthropic/rune-expressive", features = ["extended"] }
+```
 
 [Theming and motion](site/content/foundations.md) · [Component status](COMPONENTS.md) · [Playground source](demo/src/lib.rs) · [Build the docs and playground](site/README.md)
 
