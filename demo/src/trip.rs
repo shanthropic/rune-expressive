@@ -1,15 +1,18 @@
 use rune::{Cx, El, Tx, row};
 use rune_expressive::{
-    ButtonInteractions, ColorScheme, RippleError, ToggleButton, VerticalButtonGroup,
+    ButtonInteractions, ChipState, ColorScheme, ElevatedFilterChip, FilterChip, InputChip,
+    RippleError, ToggleButton, VerticalButtonGroup,
 };
 
-use super::{State, demo_error, panel};
+use super::{State, demo_error, glyphs, panel};
 
 pub(super) struct Controls {
     choices: VerticalButtonGroup,
     pace: usize,
     saved: bool,
     save: ButtonInteractions,
+    chips: [ChipState; 3],
+    filters: [bool; 3],
 }
 
 impl Controls {
@@ -19,18 +22,24 @@ impl Controls {
             pace: 0,
             saved: false,
             save: Default::default(),
+            chips: Default::default(),
+            filters: [true, false, true],
         }
     }
 
     pub fn poll(&mut self, tx: &mut Tx) -> Result<bool, String> {
         let mut changed = self.choices.poll(tx).map_err(demo_error)?;
         changed |= self.save.poll_button(tx).map_err(demo_error)?;
+        changed |= ChipState::poll_all(&self.chips, tx).map_err(demo_error)?;
         Ok(changed)
     }
 
     pub fn cancel(&mut self) {
         self.choices.clear();
         self.save.clear();
+        for chip in &self.chips {
+            chip.clear();
+        }
     }
 }
 
@@ -74,4 +83,43 @@ pub(super) fn toggles(
             .child(pace)
             .child(save),
     ))
+}
+pub(super) fn chips(
+    s: &State,
+    cx: &Cx<State>,
+    colors: &ColorScheme,
+    width: f32,
+) -> Result<El, RippleError> {
+    let toggle = |i: usize, name: &'static str| {
+        move |s: &mut State| {
+            s.trip.filters[i] = !s.trip.filters[i];
+            s.demo.record(format!(
+                "{name} {}",
+                if s.trip.filters[i] { "on" } else { "off" }
+            ));
+        }
+    };
+    let [near, open, camp] = s.trip.filters;
+    let mut nearby = FilterChip::new("Nearby", near).enabled(s.enabled);
+    if near {
+        nearby = nearby.leading_icon(&glyphs::CHECK);
+    }
+    let mut available = ElevatedFilterChip::new("Open", open).enabled(s.enabled);
+    if open {
+        available = available.leading_icon(&glyphs::CHECK);
+    }
+    let chips = &s.trip.chips;
+    let strip = row()
+        .items_center()
+        .gap(8.0)
+        .flex_wrap()
+        .child(nearby.view_with_state(cx, &chips[0], toggle(0, "Nearby"))?)
+        .child(available.view_with_state(cx, &chips[1], toggle(1, "Open"))?)
+        .child(
+            InputChip::new("Camping", camp)
+                .leading_icon(&glyphs::CAMP)
+                .enabled(s.enabled)
+                .view_with_state(cx, &chips[2], toggle(2, "Camping"))?,
+        );
+    Ok(panel(colors, "21", "Chips", width, None).child(strip))
 }
