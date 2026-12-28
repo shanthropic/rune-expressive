@@ -38,10 +38,20 @@ impl Viewport {
 pub(super) enum Gesture {
     Idle,
     Pending,
-    Dragging { last_y: f32 },
+    Dragging { last: f32 },
 }
 
 pub(super) fn bind_drag(shared: &Rc<RefCell<State>>, element: El) -> El {
+    let reverse = shared.borrow().behavior == Behavior::ExitAlways;
+    bind_drag_axis(shared, element, false, reverse)
+}
+
+pub(super) fn bind_drag_axis(
+    shared: &Rc<RefCell<State>>,
+    element: El,
+    horizontal: bool,
+    reverse: bool,
+) -> El {
     let state = shared.borrow();
     if state.behavior == Behavior::Pinned || state.range == 0.0 {
         return element;
@@ -51,15 +61,15 @@ pub(super) fn bind_drag(shared: &Rc<RefCell<State>>, element: El) -> El {
         .on_drag_any(move |drag, tx| {
             let mut state = shared.borrow_mut();
             let before = state.offset;
-            state.drag(drag, tx);
+            state.drag(drag, tx, horizontal, reverse);
             if state.offset == before {
                 tx.live_only();
             } else {
                 tx.instant();
             }
         })
-        .touch_drag_axis(false)
-        .claims_drag_axis(false)
+        .touch_drag_axis(horizontal)
+        .claims_drag_axis(horizontal)
 }
 
 // Rune replays unchanged geometry to a new synchronous observer, but not to a
@@ -365,8 +375,13 @@ impl State {
         }
     }
 
-    fn drag(&mut self, drag: &Drag, tx: &mut Tx) {
-        let velocity = drag.velocity()[1];
+    fn drag(&mut self, drag: &Drag, tx: &mut Tx, horizontal: bool, reverse: bool) {
+        let velocity = drag.velocity()[usize::from(!horizontal)];
+        let (main, cross) = if horizontal {
+            (drag.dx, drag.dy)
+        } else {
+            (drag.dy, drag.dx)
+        };
         if drag.cancelled()
             || !tx.window_visible()
             || ![drag.dx, drag.dy, velocity].into_iter().all(f32::is_finite)
@@ -383,7 +398,7 @@ impl State {
         if matches!(self.gesture, Gesture::Pending) {
             // Match Rune's press arbitration and remove slop exactly once.
             if let Some(fraction) = crate::interaction::drag_slop_fraction(drag) {
-                if drag.dy.abs() < drag.dx.abs() {
+                if main.abs() < cross.abs() {
                     self.gesture = Gesture::Idle;
                     return;
                 }
@@ -392,26 +407,22 @@ impl State {
                 }
                 self.motion = Motion::Idle;
                 self.gesture = Gesture::Dragging {
-                    last_y: drag.dy * fraction,
+                    last: main * fraction,
                 };
             } else if drag.phase == Phase::Up {
                 self.gesture = Gesture::Idle;
             }
         }
-        if let Gesture::Dragging { last_y } = self.gesture {
-            // AppBar.kt reverses only the bottom bar's drag deltas. Both
-            // onDragStopped callbacks pass through the vertical velocity.
-            let delta = drag.dy - last_y;
-            self.shift(if self.behavior == Behavior::ExitAlways {
-                -delta
-            } else {
-                delta
-            });
+        if let Gesture::Dragging { last } = self.gesture {
+            // Both app bars and floating toolbars reverse only drag deltas,
+            // passing the physical axis velocity through on release.
+            let delta = main - last;
+            self.shift(if reverse { -delta } else { delta });
             if drag.phase == Phase::Up {
                 self.finish_drag(velocity, tx);
                 tx.request_poll();
             } else {
-                self.gesture = Gesture::Dragging { last_y: drag.dy };
+                self.gesture = Gesture::Dragging { last: main };
             }
         }
     }
