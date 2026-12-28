@@ -1,3 +1,5 @@
+mod calendar;
+
 use rune::{Cx, El, Tx, icon, row};
 use rune_expressive::extended::{ChartLabel, IntensityGrid, IntensityGridState};
 use rune_expressive::{
@@ -36,6 +38,7 @@ impl Report {
 pub(crate) struct IntensitySelection {
     report: Report,
     open: bool,
+    calendar_period: usize,
 }
 
 impl Default for IntensitySelection {
@@ -43,12 +46,14 @@ impl Default for IntensitySelection {
         Self {
             report: Report::Visitors(0),
             open: false,
+            calendar_period: 2,
         }
     }
 }
 
 pub(crate) struct IntensityControls {
     grid: IntensityGridState,
+    calendar: calendar::Calendar,
     trigger: ButtonInteractions,
     date_style: TextStyleScope,
     menu: DropdownMenuPopup,
@@ -64,6 +69,7 @@ impl IntensityControls {
     pub(crate) fn new() -> Self {
         Self {
             grid: IntensityGridState::new(),
+            calendar: calendar::Calendar::new(),
             trigger: ButtonInteractions::new(),
             date_style: TextStyleScope::new(),
             menu: DropdownMenuPopup::new(),
@@ -95,6 +101,7 @@ impl IntensityControls {
 
     pub(crate) fn poll(&self, tx: &mut Tx) -> Result<bool, String> {
         let mut changed = self.grid.poll(tx).map_err(demo_error)?;
+        changed |= self.calendar.poll(tx)?;
         changed |= self.trigger.poll_button(tx).map_err(demo_error)?;
         changed |= self.menu.poll(tx).map_err(demo_error)?;
         Ok(changed)
@@ -103,6 +110,7 @@ impl IntensityControls {
     pub(crate) fn clear(&self, selection: &mut IntensitySelection) {
         selection.open = false;
         self.grid.clear();
+        self.calendar.clear();
         self.trigger.clear();
         self.menu.clear();
     }
@@ -207,7 +215,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> Resul
     .enabled(s.enabled)
     .view_with_state(cx, &controls.grid)
     .map_err(demo_error)?;
-    Ok(section(scheme, "28", "Intensity grids", None).child(grid))
+    Ok(section(scheme, "28", "Intensity grids", None)
+        .child(grid)
+        .child(controls.calendar.view(s, cx)?))
 }
 
 pub(crate) fn range_menu(s: &State, cx: &mut Cx<State>) -> Result<Option<El>, RippleError> {
