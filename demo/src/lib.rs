@@ -80,6 +80,7 @@ struct Examples {
     destination: usize,
     trails: trails::Selection,
     columns: extended::ColumnSelection,
+    trend_period: usize,
     count: u32,
     last: String,
 }
@@ -141,6 +142,7 @@ struct State {
     inputs: inputs::Controls,
     trip: trip::Controls,
     columns: extended::ColumnControls,
+    trend: extended::TrendControls,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -196,6 +198,7 @@ impl State {
             inputs: inputs::Controls::new(),
             trip: trip::Controls::new(),
             columns: extended::ColumnControls::new(),
+            trend: extended::TrendControls::new(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -230,6 +233,7 @@ impl State {
         changed |= self.inputs.poll(tx)?;
         changed |= self.trip.poll(&mut self.demo.last, tx)?;
         changed |= self.columns.poll(tx)?;
+        changed |= self.trend.poll(tx)?;
         changed |= ButtonInteractions::poll_all(&self.extended, tx).map_err(demo_error)?;
         for group in [&self.sizes, &self.periods, &self.period_steps] {
             changed |= group.poll(tx).map_err(demo_error)?;
@@ -268,6 +272,7 @@ impl State {
         self.inputs.cancel();
         self.trip.cancel(&mut self.demo.last);
         self.columns.clear();
+        self.trend.clear();
         self.menu.clear();
         self.toggle.clear();
         self.loading_mode.clear();
@@ -990,7 +995,8 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(trip::distance(s, cx, scheme, width).map_err(demo_error)?)
         .child(trip::time(s, cx, scheme, width).map_err(demo_error)?)
         .child(trip::refresh(s, cx, scheme, width)?)
-        .child(extended::column_charts(s, cx, scheme)?))
+        .child(extended::column_charts(s, cx, scheme)?)
+        .child(extended::trend_chart(s, cx, scheme)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {

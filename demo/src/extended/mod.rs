@@ -1,4 +1,5 @@
 mod column_chart;
+mod trend_chart;
 
 use rune::{Cx, El, col};
 use rune_expressive::layout::MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP;
@@ -10,6 +11,7 @@ use rune_expressive::{
 use crate::{State, demo_error, panel_header};
 
 pub(super) use column_chart::{ColumnControls, ColumnSelection, view as column_charts};
+pub(super) use trend_chart::{TrendControls, view as trend_chart};
 
 const DAYS: [&str; 7] = [
     "Monday",
