@@ -164,6 +164,7 @@ impl TimeInput {
             .colors
             .unwrap_or_else(|| TimeInputDefaults::vibrant_colors(&theme.color_scheme));
         state.leave_dial();
+        state.wheels.clear();
         let fields = Fields::new(
             cx,
             state,

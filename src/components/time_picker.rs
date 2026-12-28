@@ -32,6 +32,7 @@ use crate::typography::TypographyStyle;
 
 mod dial;
 mod input;
+mod scroll;
 mod state;
 
 pub use state::TimePickerState;
@@ -68,6 +69,7 @@ pub enum TimePickerDisplayMode {
     #[default]
     Picker,
     Input,
+    Scroll,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -183,6 +185,14 @@ pub struct TimeInput {
     disable_auto_advance: bool,
 }
 
+/// A wrapping wheel for each unit. Retains the same time as the other modes.
+#[derive(Default)]
+pub struct TimeScroll {
+    shapes: Option<TimePickerShapes>,
+    colors: Option<TimePickerColors>,
+    toggle: Option<El>,
+}
+
 macro_rules! picker_options {
     ($name:ident, $colors:ty) => {
         impl $name {
@@ -205,6 +215,7 @@ macro_rules! picker_options {
 
 picker_options!(TimePicker, TimePickerColors);
 picker_options!(TimeInput, TimeInputColors);
+picker_options!(TimeScroll, TimePickerColors);
 
 impl TimePickerDisplayMode {
     /// Render the current mode with vibrant defaults. Use the individual
@@ -218,6 +229,7 @@ impl TimePickerDisplayMode {
         match self {
             Self::Picker => TimePicker::new().view(cx, state, access),
             Self::Input => TimeInput::new().view(cx, state, access),
+            Self::Scroll => TimeScroll::new().view(cx, state, access),
         }
     }
 }

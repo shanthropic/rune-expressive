@@ -341,6 +341,7 @@ impl TimePicker {
         let layout = self
             .layout
             .unwrap_or_else(|| TimePickerDefaults::layout_type(cx));
+        state.wheels.clear();
         let theme = ThemeValues::current(cx);
         let colors = self
             .colors

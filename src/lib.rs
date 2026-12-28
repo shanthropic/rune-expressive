@@ -405,6 +405,7 @@ pub use components::time_picker::TimePickerLayoutType;
 pub use components::time_picker::TimePickerSelectionMode;
 pub use components::time_picker::TimePickerShapes;
 pub use components::time_picker::TimePickerState;
+pub use components::time_picker::TimeScroll;
 pub use components::toggle_button::ToggleButton;
 pub use components::toggle_button::ToggleButtonColors;
 pub use components::toggle_button::ToggleButtonDefaults;

@@ -8,6 +8,7 @@ use rune::Tx;
 
 use super::dial::Dial;
 use super::input::Editor;
+use super::scroll::Wheels;
 use super::{Hour, Minute, TimePickerSelectionMode};
 use crate::components::button::ButtonInteractions;
 use crate::interaction::RippleError;
@@ -23,6 +24,7 @@ pub struct TimePickerState {
     pub(super) focus_generation: u64,
     pub(super) editors: [Editor; 2],
     pub(super) dial: Cell<Option<Dial>>,
+    pub(super) wheels: Wheels,
     pub(super) buttons: [ButtonInteractions; 4],
 }
 
@@ -52,6 +54,7 @@ impl TimePickerState {
                 Editor::new(minute, minute),
             ],
             dial: Cell::new(None),
+            wheels: Wheels::new(hour, minute, is_24_hour),
             buttons: std::array::from_fn(|_| ButtonInteractions::new()),
         }
     }
@@ -121,6 +124,7 @@ impl TimePickerState {
         }
         self.dial.set(None);
         self.commit(Hour, hour);
+        self.wheels.sync_hour(hour, self.is_24_hour);
         true
     }
 
@@ -130,6 +134,7 @@ impl TimePickerState {
         }
         self.dial.set(None);
         self.commit(Minute, minute);
+        self.wheels.sync_minute(minute);
         true
     }
 
@@ -138,6 +143,7 @@ impl TimePickerState {
         if self.is_24_hour != enabled {
             self.clear();
             self.is_24_hour = enabled;
+            self.wheels = Wheels::new(self.hour, self.minute, enabled);
             self.set_hour(self.hour);
         }
     }
@@ -166,6 +172,7 @@ impl TimePickerState {
     /// clock for selector motion, crossfade and the delayed switch to minutes.
     pub fn poll(&mut self, tx: &mut Tx) -> Result<bool, RippleError> {
         let mut changed = self.poll_dial(tx)?;
+        changed |= self.poll_scroll(tx)?;
         changed |= ButtonInteractions::poll_all(&self.buttons, tx)?;
         Ok(changed)
     }
@@ -174,6 +181,7 @@ impl TimePickerState {
     /// edits, format and selected unit for a later opening.
     pub fn clear(&mut self) {
         self.dial.set(None);
+        self.wheels.clear();
         for button in &self.buttons {
             button.clear_with_source();
         }
