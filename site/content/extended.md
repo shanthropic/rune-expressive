@@ -10,4 +10,4 @@ The `extended` feature exposes `rune_expressive::extended` and leaves Material d
 rune-expressive = { git = "https://github.com/shanthropic/rune-expressive", features = ["extended"] }
 ```
 
-See [Stacked bars](/extended/stacked-bars/) for a chart with interactive column details. [Extended FABs](/components/extended-fabs/) are part of Material and work with the default build.
+[Extended FABs](/components/extended-fabs/) are part of Material and work with the default build.

@@ -8,7 +8,7 @@ function defaultConfig(path: string) {
 }
 
 function defaultNumber(source: string, field: string) {
-  return Number(sourceMatch(source, new RegExp(`\\b${field}:\\s*(?:f32\\s*=\\s*)?([0-9]+(?:\\.[0-9]+)?)(?=\\s*[,;])`), field)[1])
+  return Number(sourceMatch(source, new RegExp(`\\b${field}:\\s*(?:f32\\s*=\\s*)?([0-9]+(?:\\.[0-9]*)?)(?=\\s*[,;])`), field)[1])
 }
 
 function defaultSize(source: string) {
@@ -105,7 +105,7 @@ function spaceDp(token: string) {
 }
 
 function dimension(source: string, field: string) {
-  const token = source.match(new RegExp(`\\b${field}:\\s*f32\\s*=\\s*MeasurementToken::(Space\\d+)\\.dp\\(\\)`))
+  const token = source.match(new RegExp(`\\b${field}:\\s*f32\\s*=\\s*(?:MeasurementToken|Space)::(Space\\d+)\\.dp\\(\\)`))
   return token ? spaceDp(token[1]) : defaultNumber(source, field)
 }
 
@@ -445,28 +445,36 @@ function wavyPreview() {
   return `<div class="indicator-stack"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="none" stroke-width="${stroke}" stroke-linecap="round"><circle class="indicator-track" cx="${size / 2}" cy="${size / 2}" r="${radius}" stroke-dasharray="${trackLength} ${Math.PI * 2 * radius}" transform="rotate(${trackStart} ${size / 2} ${size / 2})"/><path class="indicator-active" d="${ring}"/></svg><svg class="indicator-linear" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" fill="none" stroke-width="${stroke}" stroke-linecap="round"><path class="indicator-track" d="M${end + gap + stroke} ${height / 2}H${width - stroke / 2}"/><path class="indicator-active" d="${line}"/><circle class="indicator-stop" cx="${width - stop / 2}" cy="${height / 2}" r="${stop / 2}" stroke="none"/></svg></div>`
 }
 
+// Static illustrations share the Rune roles and dimensions. Live drawing and
+// inspection require the Rune canvas, mounted only in the playground.
+function plotStyles() {
+  const { corner, space, em } = geometry('', bodyLarge.size)
+  const frame = librarySource('extended/visualization/frame')
+  const columns = librarySource('extended/column_chart/defaults')
+  return `\n.preview .plot {
+  ${previewColors('plot', ['primary_container', 'secondary', 'tertiary', 'outline', 'outline_variant', 'surface_container_highest'])};
+  --plot-radius: ${corner('LARGE_INCREASED')};
+  --plot-inset: ${em(dimension(frame, 'INSET'))};
+  --plot-spacing: ${space('Space100')};
+  --column-height: ${em(dimension(columns, 'PLOT_HEIGHT'))};
+  --plot-gap: ${em(dimension(columns, 'GAP'))};
+  --plot-corner: ${corner('SMALL')};
+}\n`
+}
+
+function columnPreview() {
+  const tracks = [40, 68, 54, 85, 30, 100, 72].map(height => `<i style="--value:${height}%"></i>`)
+  return `<div class="plot"><div class="tracks">${tracks.join('')}</div></div>`
+}
+
 export const previewStyles = [
   controlStyles(), actionStyles(), listStyles(), menuStyles(),
-  navigationStyles(), appBarStyles(), sheetStyles(), inputStyles(),
+  navigationStyles(), appBarStyles(), sheetStyles(), inputStyles(), plotStyles(),
 ].join('')
 
 export type Preview = [key: string, symbol: string, module: string, preview: string]
-function stackedBarsPreview() {
-  const { corner, space, em } = geometry('', bodyLarge.size)
-  const style = [previewColors('plot', ['secondary', 'outline_variant']),
-    `--plot-gap:${space('Space75')}`, `--segment-gap:${space('Space25')}`,
-    `--segment-radius:${corner('EXTRA_SMALL')}`, `--plot-below:${space('Space300')}`,
-    `--plot-radius:${corner('LARGE_INCREASED')}`, `--plot-inset:${space('Space200')}`].join(';')
-  // Decorative heights in dp. The Rune view handles scaling and inspection.
-  const columns = [[32, 16, 8], [48, 20, 12], [40, 12, 6], [56, 24, 16],
-    [44, 24, 8], [64, 32, 20], [48, 28, 12], [60, 16, 8], [72, 24, 24], [56, 12, 16]]
-  return `<div style="${style}">${columns.map(([base, top, below]) =>
-    `<div><i style="height:${em(top)}"></i><i style="height:${em(base)}"></i><i style="height:${em(below)}"></i></div>`
-  ).join('')}</div>`
-}
-
 export const extendedPreviews: Preview[] = [
-  ['stacked-bars', 'StackedBars', 'stacked_bars', stackedBarsPreview()],
+  ['column-charts', 'ColumnChart', 'column_chart', columnPreview()],
 ]
 export const materialPreviews: Preview[] = [
   ['buttons', 'Button', 'button', `<span>${icon('check')}Save</span><span>Cancel</span>`],

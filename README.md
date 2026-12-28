@@ -53,7 +53,7 @@ The default build includes the shared foundations and all implemented Material c
 
 ### Extended components
 
-The optional `extended` Cargo feature exposes `rune_expressive::extended` for original Rune Expressive designs, including [Stacked Bars](site/content/extended/stacked-bars.md). Enabling it preserves the existing theme and Material defaults.
+The optional `extended` Cargo feature exposes `rune_expressive::extended` for original Rune Expressive designs. Enabling it preserves the existing theme and Material defaults.
 
 ```toml
 rune-expressive = { git = "https://github.com/shanthropic/rune-expressive", features = ["extended"] }
