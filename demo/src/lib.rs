@@ -8,6 +8,7 @@ mod map;
 mod menus;
 mod navigation;
 mod trails;
+mod trip;
 
 use rune::{AppSpec, Color, Cx, El, LiveRegion, Provided, TextStyle, Tx, col, el, icon, row, text};
 use rune_expressive::{
@@ -133,6 +134,7 @@ struct State {
     navigation: navigation::Controls,
     trails: trails::Controls,
     inputs: inputs::Controls,
+    trip: trip::Controls,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -191,6 +193,7 @@ impl State {
             navigation: Default::default(),
             trails: trails::Controls::new(),
             inputs: inputs::Controls::new(),
+            trip: trip::Controls::new(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -223,6 +226,7 @@ impl State {
             changed |= expansion.poll(tx).map_err(demo_error)?;
         }
         changed |= self.inputs.poll(tx)?;
+        changed |= self.trip.poll(tx)?;
         changed |= ButtonInteractions::poll_all(&self.extended, tx).map_err(demo_error)?;
         for group in [&self.sizes, &self.periods, &self.period_steps] {
             changed |= group.poll(tx).map_err(demo_error)?;
@@ -259,6 +263,7 @@ impl State {
             expansion.clear();
         }
         self.inputs.cancel();
+        self.trip.cancel();
         self.menu.clear();
         self.toggle.clear();
         self.loading_mode.clear();
@@ -911,6 +916,7 @@ fn status_controls(s: &State, cx: &Cx<State>) -> Result<[El; 2], RippleError> {
         state.enable_examples.clear();
         state.cancel_selection_input();
         state.inputs = inputs::Controls::new();
+        state.trip = trip::Controls::new();
         state.navigation.reset();
         state.trails.reset_inline_sheet();
         state.clear_feedback();
@@ -969,7 +975,8 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(trails::app_bars(s, cx, scheme, width)?)
         .child(trails::sheets(s, cx, scheme, width)?)
         .child(inputs::fields(s, cx, scheme, width)?)
-        .child(inputs::search(s, cx, scheme, width)))
+        .child(inputs::search(s, cx, scheme, width))
+        .child(trip::toggles(s, cx, scheme, width).map_err(demo_error)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
