@@ -131,8 +131,9 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .preview > span .icon { height: 1.25em; width: 1.25em; }
 .buttons { background: light-dark(#ded7ff, #382d5f); }
 .buttons span { background: var(--accent); color: var(--on-accent); }
-.icon-buttons { background: light-dark(#ffdde9, #50263f); color: light-dark(#fff, #430526); }
-.icon-buttons span { background: light-dark(#9e295a, #ffadd3); padding: .78em; }
+.icon-buttons { background: var(--tone); color: var(--sample-on-primary); }
+.icon-buttons span { font: var(--sample-label); width: var(--icon-button-size); height: var(--icon-button-size); border-radius: var(--icon-button-corner); background: var(--sample-primary); padding: 0; }
+.icon-buttons span .icon { width: var(--icon-button-glyph); height: var(--icon-button-glyph); }
 .split-buttons { background: light-dark(#ffdfc5, #4a3027); color: light-dark(#fff, #4a2511); }
 .split-buttons span { background: light-dark(#94400c, #ffb083); font: var(--split-font); min-height: var(--split-height); padding-block: 0; gap: var(--split-gap); border-radius: calc(var(--split-height) / 2); }
 .split-buttons span:first-child { padding-inline: var(--split-leading); border-start-end-radius: var(--split-inner); border-end-end-radius: var(--split-inner); }

@@ -7,15 +7,14 @@ Use a familiar icon for a compact action with an accessible name.
 Supply your own `BOOKMARK` icon. Store `bookmark: ButtonInteractions` and `saved: bool` in app state. Return the element from a view helper that handles `RippleError`.
 
 ```rust
-IconButton::filled("Bookmark")
+IconToggleButton::filled("Bookmark", state.saved)
     .width(IconButtonWidthOption::Wide)
     .view_with_interactions(
         cx,
         &state.bookmark,
         |tint, size| rune::icon(&BOOKMARK, size).color(tint),
-        |s| s.saved = !s.saved,
+        |s, checked| s.saved = checked,
     )?
-    .checked(state.saved)
 ```
 
 ## Styles and widths
@@ -24,7 +23,7 @@ IconButton::filled("Bookmark")
 
 ## Interaction
 
-Call `state.bookmark.poll_button(tx)` in the [app poll hook](/get-started/#src-main-rs). Choose the icon artwork from the same `saved` value that drives `.checked()`.
+Call `state.bookmark.poll_button(tx)` in the [app poll hook](/get-started/#src-main-rs). Choose the icon artwork from the same `saved` value you pass to `IconToggleButton`. All four styles support toggling. The checked shape, icon tint and container follow that value. Use `IconButtonDefaults::toggleable_shapes` and `IconButtonDefaults::toggle_colors` to customize them.
 
 ## Accessibility
 

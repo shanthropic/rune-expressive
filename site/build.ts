@@ -158,6 +158,7 @@ function geometry(defaults: string, size: number) {
 
 function actionStyles() {
   const button = librarySource('components/button')
+  const iconButton = librarySource('components/icon_button')
   const split = librarySource('components/split_button')
   const menu = librarySource('components/fab/menu')
   const trigger = librarySource('components/fab/toggle')
@@ -170,7 +171,12 @@ function actionStyles() {
   const gap = sourceMatch(small(button, 'icon_spacing_dp'), /MeasurementToken::(Space\d+)/, 'icon gap')[1]
   const inner = corner(sourceMatch(small(split, 'inner_corners'), /\[CornerSize::(\w+),/, 'split corner')[1])
   const item = geometry(menu, bodyLarge.size)
-  return `\n.split-buttons {
+  return `\n.icon-buttons {
+  --icon-button-size: ${number(button, 'height_dp')};
+  --icon-button-glyph: ${number(iconButton, 'icon_size_dp')};
+  --icon-button-corner: ${corner('MEDIUM')};
+}
+.split-buttons {
   gap: ${dimension(split, 'SPACING_DP')}px;
   --split-inner: ${inner};
   --split-leading: ${space(start)} ${space(end)};
@@ -387,6 +393,18 @@ function loadingPreview() {
   return `<div class="indicator-pair" style="${previewColors()}"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${glyph}</svg><svg class="indicator-contained" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="${Math.min(width, height) / 2}"/>${glyph}</svg></div>`
 }
 
+function inputStyles() {
+  const field = librarySource('components/text_field/defaults')
+  const { corner, space } = geometry(field, bodyLarge.size)
+  return `\n.preview {
+  ${previewColors('sample', ['primary', 'on_primary', 'secondary_container', 'on_secondary_container', 'on_surface', 'on_surface_variant', 'surface_container', 'outline_variant'])};
+  --sample-label: ${font('label_large')};
+  --sample-inset: ${space('Space200').replace('em', 'rem')};
+  --sample-corner: ${corner('MEDIUM').replace('em', 'rem')};
+}
+\n`
+}
+
 function wavyPreview() {
   const linear = defaultConfig('components/wavy_progress/linear')
   const circular = defaultConfig('components/wavy_progress/circular')
@@ -570,7 +588,7 @@ function article(g: Guide | Component) {
 }
 
 if (!existsSync('demo/web/app_bg.wasm')) throw Error('Run bash demo/build-web.sh first.')
-const styles = controlStyles() + actionStyles() + listStyles() + menuStyles() + navigationStyles() + appBarStyles() + sheetStyles()
+const styles = controlStyles() + actionStyles() + listStyles() + menuStyles() + navigationStyles() + appBarStyles() + sheetStyles() + inputStyles()
 rmSync(out, { recursive: true, force: true })
 cpSync('site/assets', `${out}/assets`, { recursive: true })
 appendFileSync(`${out}/assets/site.css`, styles)
