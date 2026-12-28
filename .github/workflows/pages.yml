@@ -39,6 +39,10 @@ jobs:
           sed -i '/^rune-expressive = /s|git = "[^"]*"|path = ".."|' demo/Cargo.toml
           grep -Fq 'rune-expressive = { path = ".."' demo/Cargo.toml
           bash demo/build-web.sh
+      - name: Install site dependencies
+        run: bun install --cwd site --frozen-lockfile --ignore-scripts
+      - name: Check site types
+        run: bun run --cwd site check
       - name: Build site
         env:
           SITE_ORIGIN: https://${{ github.repository_owner }}.github.io
