@@ -451,6 +451,8 @@ function plotStyles() {
   const { corner, space, em } = geometry('', bodyLarge.size)
   const frame = librarySource('extended/visualization/frame')
   const columns = librarySource('extended/column_chart/defaults')
+  const trend = librarySource('extended/trend_chart/mod')
+  const capacity = librarySource('extended/capacity_indicator/mod')
   return `\n.preview .plot {
   ${previewColors('plot', ['primary_container', 'secondary', 'tertiary', 'outline', 'outline_variant', 'surface_container_highest'])};
   --plot-radius: ${corner('LARGE_INCREASED')};
@@ -459,12 +461,29 @@ function plotStyles() {
   --column-height: ${em(dimension(columns, 'PLOT_HEIGHT'))};
   --plot-gap: ${em(dimension(columns, 'GAP'))};
   --plot-corner: ${corner('SMALL')};
+  --trend-height: ${em(dimension(trend, 'PLOT_HEIGHT'))};
+  --trend-line: ${dimension(trend, 'LINE_WIDTH')}px;
+  --trend-guide: ${dimension(trend, 'GUIDE_WIDTH')}px;
+  --plot-marker: ${em(dimension(trend, 'MARKER_SIZE'))};
+  --segment-gap: ${em(dimension(capacity, 'GAP_DP'))};
 }\n`
 }
 
 function columnPreview() {
   const tracks = [40, 68, 54, 85, 30, 100, 72].map(height => `<i style="--value:${height}%"></i>`)
   return `<div class="plot"><div class="tracks">${tracks.join('')}</div></div>`
+}
+
+function trendPreview() {
+  const line = 'M0 90C18 90 22 52 40 52S62 73 80 73S105 24 120 24S146 49 160 49S185 68 200 68S226 16 240 16'
+  return `<div class="plot"><div class="trend">
+    <svg viewBox="0 0 240 120" preserveAspectRatio="none">
+      <linearGradient id="trend-fill" x2="0" y2="1"><stop stop-color="var(--plot-primary-container)"/><stop offset="1" stop-color="var(--plot-primary-container)" stop-opacity="0"/></linearGradient>
+      <path d="${line}V120H0Z" fill="url(#trend-fill)"/>
+      <path d="M120 0V120" stroke="var(--plot-outline-variant)" stroke-width="var(--trend-guide)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>
+      <path d="${line}" fill="none" stroke="var(--sample-primary)" stroke-width="var(--trend-line)" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+    </svg>
+  </div></div>`
 }
 
 export const previewStyles = [
@@ -475,6 +494,7 @@ export const previewStyles = [
 export type Preview = [key: string, symbol: string, module: string, preview: string]
 export const extendedPreviews: Preview[] = [
   ['column-charts', 'ColumnChart', 'column_chart', columnPreview()],
+  ['trend-charts', 'TrendChart', 'trend_chart', trendPreview()],
 ]
 export const materialPreviews: Preview[] = [
   ['buttons', 'Button', 'button', `<span>${icon('check')}Save</span><span>Cancel</span>`],
