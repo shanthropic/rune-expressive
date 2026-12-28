@@ -1,6 +1,6 @@
 # Selected Material 3 Expressive components
 
-**27 selected** · [18 added](#added) · [1 deferred](#deferred) · [8 planned](#planned)
+**27 selected** · [26 added](#added) · [1 deferred](#deferred)
 
 Only the [selected components](#selected-components) are in scope. **Wait for an explicit implementation request.** Apply the documented defaults to the requested components and stop when the request is complete. Change the selection or its defaults only at the user's request.
 
@@ -9,9 +9,9 @@ Only the [selected components](#selected-components) are in scope. **Wait for an
 | Component | Public API | Guide |
 | --- | --- | --- |
 | Buttons | [`Button`](src/components/button.rs) | [Styles and sizes](site/content/components/buttons.md) |
-| Icon buttons | [`IconButton`](src/components/icon_button.rs) | [Styles and widths](site/content/components/icon-buttons.md) |
+| Icon buttons | [`IconButton`, `IconToggleButton`](src/components/icon_button.rs) | [Styles, widths and toggles](site/content/components/icon-buttons.md) |
 | Split buttons | [`SplitButtonLayout`](src/components/split_button.rs) | [Independent actions](site/content/components/split-buttons.md) |
-| Button groups | [`ButtonGroup`](src/components/button_group.rs) | [Layout and selection](site/content/components/button-groups.md) |
+| Button groups | [`ButtonGroup`, `VerticalButtonGroup`](src/components/button_group.rs) | [Layout and selection](site/content/components/button-groups.md) |
 | Floating action buttons (FABs) | [`MediumFloatingActionButton`](src/components/fab.rs) | [Sizes and defaults](site/content/components/floating-action-buttons.md) |
 | Extended FABs | [`SmallExtendedFloatingActionButton`](src/components/fab.rs), [`MediumExtendedFloatingActionButton`](src/components/fab.rs), [`LargeExtendedFloatingActionButton`](src/components/fab.rs) | [Sizes and content](site/content/components/extended-fabs.md) |
 | FAB menu | [`FloatingActionButtonMenu`](src/components/fab/menu.rs), [`FloatingActionButtonMenuItem`](src/components/fab/menu.rs), [`ToggleFloatingActionButton`](src/components/fab/toggle.rs) | [Items and motion](site/content/components/fab-menu.md) |
@@ -21,30 +21,23 @@ Only the [selected components](#selected-components) are in scope. **Wait for an
 | Radio button | [`RadioButton`](src/components/radio_button.rs) | [Single selection](site/content/components/radio-buttons.md) |
 | Divider | [`HorizontalDivider`](src/components/divider.rs), [`VerticalDivider`](src/components/divider.rs) | [Dividers](site/content/components/dividers.md) |
 | Switches | [`Switch`](src/components/switch.rs) | [Independent settings](site/content/components/switches.md) |
-| Menus | [`DropdownMenuPopup`](src/components/menu/mod.rs), [`DropdownMenuGroup`](src/components/menu/group.rs), [action, checkable and selectable items](src/components/menu/item.rs) | [Vertical menus](site/content/components/menus.md) |
+| Menus | [`DropdownMenuPopup`](src/components/menu/mod.rs), [`DropdownMenuGroup`](src/components/menu/group.rs), [action, checkable and selectable items](src/components/menu/item.rs), [`ExposedDropdownMenuBox`](src/components/menu/exposed.rs) | [Vertical menus and exposed dropdowns](site/content/components/menus.md) |
 | Navigation bar | [`ShortNavigationBar`](src/components/navigation/bar.rs), [`ShortNavigationBarItem`](src/components/navigation/mod.rs) | [Bar arrangements](site/content/components/navigation-bar.md) |
 | Navigation rail | [`WideNavigationRail`](src/components/navigation/rail.rs), [`ModalWideNavigationRail`](src/components/navigation/rail.rs), [`WideNavigationRailItem`](src/components/navigation/mod.rs) | [Expansion and modal presentation](site/content/components/navigation-rail.md) |
-| App bars | [`TopAppBar`, `MediumFlexibleTopAppBar`, `LargeFlexibleTopAppBar`, `TwoRowsTopAppBar`](src/components/app_bar/top.rs), [`FlexibleBottomAppBar`](src/components/app_bar/bottom.rs) | [App bars and scrolling](site/content/components/app-bars.md) |
+| App bars | [`TopAppBar`, `MediumFlexibleTopAppBar`, `LargeFlexibleTopAppBar`, `TwoRowsTopAppBar`](src/components/app_bar/top.rs), [`FlexibleBottomAppBar`](src/components/app_bar/bottom.rs), [`AppBarRow`](src/components/app_bar/row.rs) | [App bars and scrolling](site/content/components/app-bars.md) |
 | Bottom sheets | [`BottomSheet`, `ModalBottomSheet`](src/components/bottom_sheet/mod.rs), [`SheetState`](src/components/bottom_sheet/state.rs) | [Sheet states and dismissal](site/content/components/bottom-sheets.md) |
+| Text fields | [`TextField`, `OutlinedTextField`, `SecureTextField`, `OutlinedSecureTextField`, `ConnectedTextFields`](src/components/text_field.rs) | [Editing and connected fields](site/content/components/text-fields.md) |
+| Search | [`SearchBar`](src/components/search.rs), [`ExpandedFullScreenContainedSearchBar`, `ExpandedDockedSearchBarWithGap`](src/components/search/expanded.rs) | [Search presentations](site/content/components/search.md) |
+| Toggle buttons | [`ToggleButton`](src/components/toggle_button.rs) | [Styles and checked state](site/content/components/toggle-buttons.md) |
+| Chips | [`FilterChip`, `ElevatedFilterChip`, `InputChip`](src/components/chip.rs) | [Selection and content](site/content/components/chips.md) |
+| Floating toolbars | [`HorizontalFloatingToolbar`, `VerticalFloatingToolbar`](src/components/floating_toolbar.rs) | [Expansion and overflow](site/content/components/floating-toolbars.md) |
+| Scroll field | [`ScrollField`, `ScrollFieldState`](src/components/scroll_field.rs) | [Wrapping and snapping](site/content/components/scroll-field.md) |
+| Time pickers | [`TimePicker`, `TimeInput`, `TimeScroll`](src/components/time_picker.rs), [`VibrantTimePickerDialog`](src/components/time_picker/dialog.rs) | [Time entry and dialogs](site/content/components/time-pickers.md) |
+| Pull-to-refresh | [`PullToRefreshBox`, `PullToRefreshState`](src/components/pull_to_refresh.rs) | [Pull gestures and refresh](site/content/components/pull-to-refresh.md) |
 
 ## Deferred
 
 **Side sheets** remain in scope. The pinned Compose Material3 module has no `SideSheet` API. See the [side sheet specification][side-spec] for presentation and logical edges.
-
-## Planned
-
-| Order | Component | AndroidX design |
-| ---: | --- | --- |
-| 1 | [Text fields][fields] | Expressive |
-| 2 | [Search][search] | Expressive |
-| 3 | [Toggle buttons][toggles] | Expressive |
-| 4 | [Chips][chips] | Expressive |
-| 5 | [Floating toolbars][toolbars] | Expressive |
-| 6 | [Scroll field][scroll-field] | Expressive |
-| 7 | [Time pickers][time] | Expressive |
-| 8 | [Pull-to-refresh][refresh] | Expressive |
-
-The [selection table](#selected-components) also marks six planned improvements to existing families. These count under their current entries.
 
 ## How to read the sources
 
@@ -63,12 +56,12 @@ Component names link to the implementation references. The Kotlin names identify
 
 | Component | Default and source guidance |
 | --- | --- |
-| [Button groups][groups] | Use `ButtonGroup` with `animateWidth` for press expansion and neighbor compression. The default expansion ratio is 15%. For connected rows use the leading, middle, and trailing [connected shapes][connected] and `ConnectedSpaceBetween`. Exclude the old segmented button control. **Planned:** [vertical connected groups][vertical-group] composed from toggle buttons with rounded outer ends and single-selection semantics. |
+| [Button groups][groups] | Use `ButtonGroup` with `animateWidth` for press expansion and neighbor compression. The default expansion ratio is 15%. For connected rows use the leading, middle, and trailing [connected shapes][connected] and `ConnectedSpaceBetween`. Exclude the old segmented button control. Compose [vertical connected groups][vertical-group] from toggle buttons with rounded outer ends and single-selection semantics. |
 | [Buttons][buttons] | Use the `ButtonShapes` overloads for filled, elevated, filled tonal, outlined, and text buttons. Resolve resting and pressed shapes by size with [ButtonDefaults][button-defaults]. Press motion uses `DefaultEffects`. Exclude single-shape overloads. |
-| [Extended FABs][extended] | Use `SmallExtendedFloatingActionButton`, `MediumExtendedFloatingActionButton`, or `LargeExtendedFloatingActionButton`. The [text and icon overloads][extended-icon] default to expanded. The [small implementation][extended-type] uses `TitleMedium` even though its [token table][extended-token] says `LabelLarge`. **Planned:** [animate expansion and collapse][extended-motion] with `FastSpatial` for width and `FastEffects` for label opacity. |
+| [Extended FABs][extended] | Use `SmallExtendedFloatingActionButton`, `MediumExtendedFloatingActionButton`, or `LargeExtendedFloatingActionButton`. The [text and icon overloads][extended-icon] default to expanded. The [small implementation][extended-type] uses `TitleMedium` even though its [token table][extended-token] says `LabelLarge`. [Animate expansion and collapse][extended-motion] with `FastSpatial` for width and `FastEffects` for label opacity. |
 | [FAB menu][fab-menu] | Use `FloatingActionButtonMenu` with `ToggleFloatingActionButton` and staggered `FloatingActionButtonMenuItem` actions. Align to the logical end by default. Keep the Expressive action list at all widths. |
-| [Floating action buttons (FABs)][fab] | `MediumFloatingActionButton` is the explicitly Expressive entry at this pin. Follow its [80 dp minimum size and 28 dp icon][fab-size], shape, and elevation defaults. **Planned:** [animated visibility][fab-visibility] with alignment, scale and opacity. |
-| [Icon buttons][icons] | Use `IconButtonShapes` overloads for standard, filled, filled tonal, and outlined actions. The [size helpers][icon-sizes] default to uniform width and also define narrow and wide widths. Accept icon content from the caller. **Planned:** standalone [icon toggles][icon-toggles] in all four styles using `IconToggleButtonShapes`, checked colors and caller-owned state. |
+| [Floating action buttons (FABs)][fab] | `MediumFloatingActionButton` is the explicitly Expressive entry at this pin. Follow its [80 dp minimum size and 28 dp icon][fab-size], shape, and elevation defaults. Support [animated visibility][fab-visibility] with alignment, scale and opacity. |
+| [Icon buttons][icons] | Use `IconButtonShapes` overloads for standard, filled, filled tonal, and outlined actions. The [size helpers][icon-sizes] default to uniform width and also define narrow and wide widths. Accept icon content from the caller. Support standalone [icon toggles][icon-toggles] in all four styles using `IconToggleButtonShapes`, checked colors and caller-owned state. |
 | [Split buttons][split] | Use `SplitButtonLayout` with independently actionable leading and trailing buttons. Follow `SplitButtonDefaults` for size-dependent inner corners, spacing, and optical centering. Reserve minimum size on the parent. |
 | [Toggle buttons][toggles] | Use `ToggleButton`, `ElevatedToggleButton`, `FilledTonalToggleButton` and `OutlinedToggleButton`. Default to small and support all five sizes. Use size-specific `ToggleButtonShapes` and `FastSpatial` for pressed and checked transitions. The caller owns the checked state. |
 | [Floating toolbars][toolbars] | Use `HorizontalFloatingToolbar` or `VerticalFloatingToolbar`, with or without a FAB. Support expansion, scrolling and overflow through vertical menus. Default the FAB to the logical end horizontally or bottom vertically. |
@@ -79,10 +72,10 @@ Component names link to the implementation references. The Kotlin names identify
 | [Navigation rail][rail] | Use `WideNavigationRail` with `contentPadding` and [WideNavigationRailItem][rail-item] with `indicatorPadding`. [State starts collapsed][rail-state]. Icons move from top to start on expansion. Use [ModalWideNavigationRail][modal-rail] for modal presentation. Exclude the older `NavigationRail` family. |
 | [Bottom sheets][bottom] | `BottomSheet` renders in the layout without an automatic scrim. [ModalBottomSheet][modal] owns the scrim and focus. Use [rememberBottomSheetState][sheet-state] with `initialValue` and `enabledValues` for both. Skip the deprecated modal and standard state factories. |
 | [Side sheets][side-spec] | Selected, with a source gap. The pinned Compose Material3 module has no `SideSheet` API. Use the official side sheet specification to verify the requested presentation and logical start/end behavior. Use [the web port][side-web] in `sources/material/src/components/side-sheet/` for comparison only. Do not substitute a navigation rail or drawer. |
-| [App bars][app-bars] | Use the `TopAppBar` overload with subtitle and title alignment, [MediumFlexibleTopAppBar][medium-bar], [LargeFlexibleTopAppBar][large-bar], or [TwoRowsTopAppBar][two-rows]. For bottom placement use [FlexibleBottomAppBar][bottom-bar]. Skip the older fixed layouts. **Planned:** [AppBarRow][app-bar-row] for adaptive action overflow into a vertical menu. |
+| [App bars][app-bars] | Use the `TopAppBar` overload with subtitle and title alignment, [MediumFlexibleTopAppBar][medium-bar], [LargeFlexibleTopAppBar][large-bar], or [TwoRowsTopAppBar][two-rows]. For bottom placement use [FlexibleBottomAppBar][bottom-bar]. Skip the older fixed layouts. Use [AppBarRow][app-bar-row] for adaptive action overflow into a vertical menu. |
 | [Lists][lists] | **Segmented lists by default.** Use `SegmentedListItem`, `segmentedColors()`, [`segmentedShapes(index, count)`][list-shapes], and `ListItemDefaults.SegmentedGap`. Apply the correct outer corners for a single item and for the first and last items. Exclude the old `headlineContent` API. |
 | [Divider][divider] | Use `HorizontalDivider` or `VerticalDivider` with `DividerDefaults` (1 dp, `outlineVariant`). Skip the deprecated `Divider` alias. |
-| [Menus][menus] | **Vertical menus by default.** Use `DropdownMenuPopup` with `DropdownMenuGroup` and [position-dependent group and item shapes][menu-shapes]. Use the `shape` overload of `DropdownMenuItem` for actions, `CheckableDropdownMenuItem` for checks, and `SelectableDropdownMenuItem` for selection. Exclude baseline `DropdownMenu` and legacy items, including in overflow. **Planned:** [exposed dropdowns][exposed] anchored to Expressive text fields using typed `menuAnchor`, matching anchor width by default. |
+| [Menus][menus] | **Vertical menus by default.** Use `DropdownMenuPopup` with `DropdownMenuGroup` and [position-dependent group and item shapes][menu-shapes]. Use the `shape` overload of `DropdownMenuItem` for actions, `CheckableDropdownMenuItem` for checks, and `SelectableDropdownMenuItem` for selection. Exclude baseline `DropdownMenu` and legacy items, including in overflow. Anchor [exposed dropdowns][exposed] to Expressive text fields using typed `menuAnchor`, matching anchor width by default. |
 | [Text fields][fields] | Default to filled `TextField`. For filled and [outlined][outlined-field] fields, explicitly set [`roundedShape`, `tonalColors()` and `TextFieldLabelPosition.Inside()`][field-style] using the matching defaults object. Apply the same styles to [SecureTextField and OutlinedSecureTextField][secure-fields]. Use a 56 dp minimum height. Exclude underlines and cutout labels. For [connected fields][connected-fields] use 12 dp outer corners, 4 dp inner corners and 2 dp gaps. |
 | [Search][search] | Share `SearchBarState` and the input field between the collapsed `SearchBar` and expanded results. Pair `ExpandedFullScreenContainedSearchBar` with `rememberContainedSearchBarState`, or [ExpandedDockedSearchBarWithGap][docked] with `rememberSearchBarWithGapState`. Exclude divided and deprecated search APIs. |
 | [Chips][chips] | Use the `ChipShapes` overloads of `FilterChip`, [ElevatedFilterChip][elevated-chip] and [InputChip][input-chip] with tonal colors. Animate between resting, pressed and selected shapes. Exclude single-shape overloads, assist and suggestion chips. |

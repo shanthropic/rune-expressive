@@ -2,7 +2,7 @@
 
 Expressive UI components and theming for [Rune](https://github.com/anomalyco/rune) apps in Rust.
 
-Rune Expressive follows the Material 3 Expressive design system. Alongside standard Material components, we plan to add custom variants and original controls that share the same colors, typography, shapes, and motion.
+Rune Expressive follows the Material 3 Expressive design system. Components share the active theme’s colors, typography, shapes and motion. Where Material provides an Expressive variant, the library uses it exclusively.
 
 <p align="center">
   <img src="demo/trail.png" width="100%" alt="Pine Loop route planner with a mountain illustration, route and icon buttons, map layer switches in a segmented list, and a connected map style selector.">
@@ -41,9 +41,11 @@ The [desktop example](site/content/get-started.md#srcmainrs) shows how to wrap y
 
 - [Buttons](site/content/components/buttons.md), [icon buttons](site/content/components/icon-buttons.md), [split buttons](site/content/components/split-buttons.md), and [button groups](site/content/components/button-groups.md)
 - [Floating action buttons](site/content/components/floating-action-buttons.md), [extended FABs](site/content/components/extended-fabs.md), and [FAB menus](site/content/components/fab-menu.md)
-- [Vertical menus](site/content/components/menus.md) with actions, independent checks, and single selection
+- [Toggle buttons](site/content/components/toggle-buttons.md), [chips](site/content/components/chips.md) and [floating toolbars](site/content/components/floating-toolbars.md)
+- [Text fields](site/content/components/text-fields.md), [search](site/content/components/search.md) and [vertical menus](site/content/components/menus.md) with exposed dropdowns
+- [Scroll fields](site/content/components/scroll-field.md) and [time pickers](site/content/components/time-pickers.md)
 - [Segmented lists](site/content/components/lists.md), [radio buttons](site/content/components/radio-buttons.md), [switches](site/content/components/switches.md), and [dividers](site/content/components/dividers.md)
-- [Loading indicators](site/content/components/loading-indicators.md) and [wavy progress indicators](site/content/components/wavy-progress.md)
+- [Loading indicators](site/content/components/loading-indicators.md), [wavy progress indicators](site/content/components/wavy-progress.md) and [pull-to-refresh](site/content/components/pull-to-refresh.md)
 - [Short navigation bars](site/content/components/navigation-bar.md) and [wide navigation rails](site/content/components/navigation-rail.md)
 - [App bars](site/content/components/app-bars.md) and [bottom sheets](site/content/components/bottom-sheets.md)
 
