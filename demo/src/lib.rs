@@ -79,7 +79,7 @@ struct Examples {
     route: menus::Route,
     destination: usize,
     trails: trails::Selection,
-    visits: extended::Selection,
+    columns: extended::ColumnSelection,
     count: u32,
     last: String,
 }
@@ -140,7 +140,7 @@ struct State {
     trails: trails::Controls,
     inputs: inputs::Controls,
     trip: trip::Controls,
-    visits: extended::Controls,
+    columns: extended::ColumnControls,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -195,7 +195,7 @@ impl State {
             trails: trails::Controls::new(),
             inputs: inputs::Controls::new(),
             trip: trip::Controls::new(),
-            visits: extended::Controls::new(),
+            columns: extended::ColumnControls::new(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -229,7 +229,7 @@ impl State {
         }
         changed |= self.inputs.poll(tx)?;
         changed |= self.trip.poll(&mut self.demo.last, tx)?;
-        changed |= self.visits.poll(tx)?;
+        changed |= self.columns.poll(tx)?;
         changed |= ButtonInteractions::poll_all(&self.extended, tx).map_err(demo_error)?;
         for group in [&self.sizes, &self.periods, &self.period_steps] {
             changed |= group.poll(tx).map_err(demo_error)?;
@@ -267,7 +267,7 @@ impl State {
         }
         self.inputs.cancel();
         self.trip.cancel(&mut self.demo.last);
-        self.visits.clear();
+        self.columns.clear();
         self.menu.clear();
         self.toggle.clear();
         self.loading_mode.clear();
@@ -336,7 +336,7 @@ fn modal_trigger(button: El, key: &'static str, expanded: bool) -> El {
         .expanded(expanded)
 }
 
-fn panel(scheme: &ColorScheme, number: &str, title: &str, width: f32, header: Option<El>) -> El {
+fn panel_header(scheme: &ColorScheme, number: &str, title: &str, header: Option<El>) -> El {
     let heading = row()
         .items_center()
         .gap(10.0)
@@ -352,6 +352,10 @@ fn panel(scheme: &ColorScheme, number: &str, title: &str, width: f32, header: Op
     if let Some(extra) = header {
         top = top.child(extra);
     }
+    top
+}
+
+fn panel(scheme: &ColorScheme, number: &str, title: &str, width: f32, header: Option<El>) -> El {
     col()
         .w(width)
         .h_fit()
@@ -360,7 +364,7 @@ fn panel(scheme: &ColorScheme, number: &str, title: &str, width: f32, header: Op
         .radius(24.0)
         .gap(12.0)
         .fill(scheme.surface_container_low)
-        .child(top)
+        .child(panel_header(scheme, number, title, header))
 }
 
 fn buttons(
@@ -986,7 +990,7 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(trip::distance(s, cx, scheme, width).map_err(demo_error)?)
         .child(trip::time(s, cx, scheme, width).map_err(demo_error)?)
         .child(trip::refresh(s, cx, scheme, width)?)
-        .child(extended::stacked_bars(s, cx, scheme, width)?))
+        .child(extended::column_charts(s, cx, scheme)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
