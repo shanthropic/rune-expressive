@@ -2,10 +2,10 @@ use rune::{Cx, El, Tx, icon, row};
 use rune_expressive::{
     AppBarMenuState, AppBarRow, ButtonInteractions, ChipState, ColorScheme, ElevatedFilterChip,
     FilterChip, FloatingToolbarState, HorizontalFloatingToolbar, InputChip, RippleError,
-    ToggleButton, VerticalButtonGroup,
+    ScrollField, ScrollFieldDefaults, ScrollFieldState, ToggleButton, VerticalButtonGroup,
 };
 
-use super::{PANEL_INSET, State, demo_error, glyphs, panel};
+use super::{PANEL_INSET, State, control_label, demo_error, glyphs, panel};
 
 pub(super) struct Controls {
     choices: VerticalButtonGroup,
@@ -17,6 +17,7 @@ pub(super) struct Controls {
     toolbar: FloatingToolbarState,
     actions: AppBarMenuState,
     compact: bool,
+    distance: ScrollFieldState,
 }
 
 impl Controls {
@@ -31,6 +32,7 @@ impl Controls {
             toolbar: FloatingToolbarState::new(),
             actions: AppBarMenuState::new(),
             compact: false,
+            distance: ScrollFieldState::new(50, 14),
         }
     }
 
@@ -40,6 +42,7 @@ impl Controls {
         changed |= ChipState::poll_all(&self.chips, tx).map_err(demo_error)?;
         changed |= self.toolbar.poll(tx).map_err(demo_error)?;
         changed |= self.actions.poll(tx).map_err(demo_error)?;
+        changed |= self.distance.poll(tx).map_err(demo_error)?;
         Ok(changed)
     }
 
@@ -51,6 +54,7 @@ impl Controls {
         }
         self.toolbar.clear();
         self.actions.clear();
+        self.distance.clear();
     }
 }
 
@@ -207,4 +211,24 @@ pub(super) fn toolbar(
         bar.disabled(true).inert().opacity(0.38)
     };
     Ok(panel(colors, "22", "Floating toolbar", width, None).child(bar))
+}
+pub(super) fn distance(
+    s: &State,
+    cx: &Cx<State>,
+    colors: &ColorScheme,
+    width: f32,
+) -> Result<El, RippleError> {
+    let wheel = ScrollField::new("Distance, 1 to 50 kilometers")
+        .enabled(s.enabled)
+        .size(108.0, ScrollFieldDefaults::SCROLL_FIELD_HEIGHT_DP)
+        .format(|i| (i + 1).to_string())
+        .field_accessibility_description(|i| format!("{} km", i + 1))
+        .view(cx, &s.trip.distance)?;
+    Ok(panel(colors, "23", "Scroll field", width, None).child(
+        row()
+            .items_center()
+            .gap(12.0)
+            .child(wheel)
+            .child(control_label(cx, "km")),
+    ))
 }
