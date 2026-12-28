@@ -47,6 +47,10 @@ const MONTHS: [&str; 12] = [
 ];
 const PERIODS: [&str; 2] = ["Week", "Month"];
 
+fn june_day(week: usize, weekday: usize) -> usize {
+    15 + weekday - week * 7
+}
+
 // Each visualization supplies its own themed surface and insets.
 fn section(scheme: &ColorScheme, number: &str, title: &str, extra: Option<El>) -> El {
     col()

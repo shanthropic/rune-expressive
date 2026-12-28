@@ -111,7 +111,9 @@ Use **Tab** to focus the plot, the arrow keys to move between columns, and **Hom
 
 ## Change the period
 
-Keep one `ColumnChartState` per chart and window. Call `state.chart.poll(tx)?` from the app’s poll hook and rebuild when it returns `true`. Reuse the state as values change so the chart can animate between datasets. Keep a column key only when it still identifies the same observation. Call `state.chart.clear()` when removing the chart.
+Keep one `ColumnChartState` per chart and window. Call `state.chart.poll(tx)?` from the app’s poll hook and rebuild when it returns `true`. Reuse the state to animate updates to the same observations. Call `state.chart.clear()` when removing the chart.
+
+When paging between weeks or years, key each point by its date (`2026-06-15`) or year and month (`2026-06`). This clears a held selection when its observation leaves the chart, even if the new period uses the same labels.
 
 For a date pager, combine a date label with two [icon buttons](/components/icon-buttons/). For a period selector, retain a [connected button group](/components/button-groups/#example). Pass the resulting element to `header_action` and supply the columns for the selected period. Poll and clear the controls independently. The segmented playground example starts on **Week** with 20 columns.
 

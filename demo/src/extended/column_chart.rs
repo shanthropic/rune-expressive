@@ -9,7 +9,7 @@ use rune_expressive::{
     LayoutDirection, ThemeValues, text_with_style,
 };
 
-use super::{DAYS, MONTHS, PERIODS, WEEKS, dollars, periods, section};
+use super::{DAYS, MONTHS, PERIODS, WEEKS, dollars, june_day, periods, section};
 use crate::{State, demo_error, glyphs};
 
 const YEARS: [&str; 2] = ["2025", "2026"];
@@ -57,9 +57,13 @@ impl ColumnControls {
                     .zip(minutes[week])
                     .enumerate()
                     .map(|(i, (day, value))| {
-                        let date = 15 + i - week * 7;
-                        ChartPoint::new(day, format!("{day}, Jun {date}"), f64::from(value))
-                            .short_label(&day[..3])
+                        let date = june_day(week, i);
+                        ChartPoint::new(
+                            format!("2026-06-{date:02}"),
+                            format!("{day}, Jun {date}"),
+                            f64::from(value),
+                        )
+                        .short_label(&day[..3])
                     })
                     .collect()
             }),
@@ -69,9 +73,14 @@ impl ColumnControls {
                 MONTHS
                     .into_iter()
                     .zip(sales[year])
-                    .map(|(month, value)| {
-                        ChartPoint::new(month, format!("{month} {}", YEARS[year]), f64::from(value))
-                            .short_label(&month[..3])
+                    .enumerate()
+                    .map(|(i, (month, value))| {
+                        ChartPoint::new(
+                            format!("{}-{:02}", YEARS[year], i + 1),
+                            format!("{month} {}", YEARS[year]),
+                            f64::from(value),
+                        )
+                        .short_label(&month[..3])
                     })
                     .collect()
             }),

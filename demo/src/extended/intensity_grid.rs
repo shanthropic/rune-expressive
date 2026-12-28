@@ -8,7 +8,7 @@ use rune_expressive::{
     text,
 };
 
-use super::{DAYS, MONTHS, WEEKS, dollars, grouped, section};
+use super::{DAYS, MONTHS, WEEKS, dollars, grouped, june_day, section};
 use crate::{State, demo_error, glyphs};
 
 const RANGE_ANCHOR: &str = "intensity-report-period";
@@ -57,7 +57,7 @@ pub(crate) struct IntensityControls {
     trigger: ButtonInteractions,
     date_style: TextStyleScope,
     menu: DropdownMenuPopup,
-    days: [ChartLabel; DAYS.len()],
+    days: [[ChartLabel; DAYS.len()]; WEEKS.len()],
     hours: [ChartLabel; 12],
     visitors: [Vec<Option<f64>>; WEEKS.len()],
     regions: [ChartLabel; 4],
@@ -73,7 +73,13 @@ impl IntensityControls {
             trigger: ButtonInteractions::new(),
             date_style: TextStyleScope::new(),
             menu: DropdownMenuPopup::new(),
-            days: DAYS.map(|day| ChartLabel::new(day, day).short_label(&day[..3])),
+            days: std::array::from_fn(|week| {
+                std::array::from_fn(|i| {
+                    let day = DAYS[i];
+                    ChartLabel::new(format!("2026-06-{:02}", june_day(week, i)), day)
+                        .short_label(&day[..3])
+                })
+            }),
             hours: std::array::from_fn(|i| {
                 let hour = i * 2;
                 let label = format!("{hour:02}:00–{:02}:00", hour + 2);
@@ -192,11 +198,15 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> Resul
         Report::Visitors(week) => {
             // Weekly reports count a visitor once even when they appear in multiple time bands.
             let (unique, change) = [(1248, "+4%"), (1200, "−4%"), (1250, "+5%")][week];
-            IntensityGrid::new(&controls.days, &controls.hours, &controls.visitors[week])
-                .summary(grouped(unique))
-                .unit("visitors")
-                .supporting_text(change)
-                .maximum(96.0)
+            IntensityGrid::new(
+                &controls.days[week],
+                &controls.hours,
+                &controls.visitors[week],
+            )
+            .summary(grouped(unique))
+            .unit("visitors")
+            .supporting_text(change)
+            .maximum(96.0)
         }
         Report::Revenue => {
             let total: f64 = controls.revenue.iter().flatten().sum();
