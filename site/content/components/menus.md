@@ -64,6 +64,39 @@ The popup calls `MenuDefaults::group_shape(cx, index, count)` across groups and 
 
 For an overflow menu, give the [icon button](/components/icon-buttons/) a descriptive name and a unique key. Pass that same key to `view`. The popup prefers the space below the trigger and can open above it. Attach the returned element to the window root outside any [scroll viewport](/foundations/#scrolling). Tall menus scroll as one column within the visible area, clear of device insets and the software keyboard. Rune tracks the trigger’s layout position, so avoid paint transforms such as zoom on its ancestors.
 
+## Exposed dropdowns
+
+Retain an `ExposedDropdownMenuBox` per [text field](/components/text-fields/). Give it the editor's key and mark the surrounding field with `bounds`. By default, the menu matches the field width, including its icons, up to the full usable width of the window. Call `match_anchor_width(false)` to size it from the rows instead.
+
+For a fixed list, connect the editor or trigger with `menu_anchor`. For filtering, keep the user's open request in `state.open_requested`. Build the filtered `groups` first, then pass the same request and groups to `filtered_menu_anchor` on each anchor and to `view`.
+
+```rust
+let requested = state.open_requested;
+let field = TextField::new(&state.route)
+    .single_line()
+    .label("Meeting point")
+    .configure_container(|field| state.routes.bounds(field))
+    .configure_input(|editor| {
+        state.routes.filtered_menu_anchor(
+            editor, ExposedDropdownMenuAnchorType::PrimaryEditable,
+            requested, &groups, true, |s: &mut State, open| s.open_requested = open,
+        )
+    })
+    .view(cx, |s: &mut State| &mut s.route)?;
+root = root.child(field);
+if let Some(menu) = state.routes.view(cx, requested, groups, |s| s.open_requested = false)? {
+    root = root.child(menu);
+}
+```
+
+When no rows match, the anchors report collapsed and `view` immediately returns `None`. The request stays open so the menu can reappear when matches return. Press **Escape** on a focused, enabled anchor to cancel that request. For a trailing arrow, use `state.routes.effective_expanded(requested, &groups)` before moving the groups into `view`. Disabled rows still count as visible choices; headings and dividers alone do not.
+
+Use `PrimaryNotEditable` on a read-only trigger to move focus into the menu. With `PrimaryEditable`, pressing a row keeps focus in the editor so you can keep typing. **Enter** toggles the menu and **Space** inserts a space. **Up**, **Down** or **Tab** moves into the open menu when it has an enabled choice.
+
+Use `SecondaryEditable` on a trailing button with its own accessible label. While the popup is open, **Escape** requests dismissal even when only the trailing button can open the menu.
+
+Mount the popup outside the scroll area and call `poll` through the closing animation. Clear the controller before replacing the choices at existing positions.
+
 ## Submenus
 
 Open **Route options → Map style** in the playground. Choosing **Satellite map** updates the radio buttons in the map panel and leaves both menus open.
@@ -74,7 +107,7 @@ Set `.focusable(false)` on the child to keep the parent interactive. Presses on 
 
 ## Focus and dismissal
 
-`trigger` exposes the expansion state and links the button to the open popup. Use **Up** and **Down** to move focus without changing the selection. Press **Enter** or release **Space** to activate the focused item. Clicking a row also moves focus there, so you can continue with the keyboard.
+`trigger` exposes the expansion state and links the button to the open popup. Use **Up** and **Down** to move focus without changing the selection. Press **Enter** or release **Space** to activate the focused item. In a button-triggered menu, clicking a row also moves focus there, so you can continue with the keyboard.
 
 **Escape**, Android **Back** or a press outside the menu requests dismissal. Set `expanded` to `false` in the dismissal callback so focus can return to the trigger. A canceled Back swipe leaves the menu open. A second Back gesture during exit stays with the popup. Closing during the opening animation removes the popup immediately.
 
