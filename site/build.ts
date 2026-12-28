@@ -172,6 +172,10 @@ function actionStyles() {
   const gap = sourceMatch(small(button, 'icon_spacing_dp'), /MeasurementToken::(Space\d+)/, 'icon gap')[1]
   const inner = corner(sourceMatch(small(split, 'inner_corners'), /\[CornerSize::(\w+),/, 'split corner')[1])
   const item = geometry(menu, bodyLarge.size)
+  const fab = librarySource('components/fab')
+  const fabToken = (method: string, size: string) => sourceMatch(fab,
+    new RegExp(`fn ${method}\\([^}]*?Self::${size}(?: \\| Self::MediumExtended)? => (?:crate::layout::MeasurementToken::)?([\\w.]+)`), method)[1]
+  const fabSize = (method: string, size: string) => `${parseFloat(fabToken(method, size))}px`
   return `\n.icon-buttons {
   --icon-button-size: ${number(button, 'height_dp')};
   --icon-button-glyph: ${number(iconButton, 'icon_size_dp')};
@@ -193,6 +197,20 @@ function actionStyles() {
   --group-inner: ${corner('SMALL')};
   --group-height: ${number(button, 'height_dp')};
   --group-font: ${font('label_large')};
+}
+.floating-action-buttons, .extended-fabs {
+  ${previewColors('fab', ['container', 'content'], fab)};
+  --fab-height: ${fabSize('height_dp', 'Medium')};
+  --fab-icon: ${fabSize('icon_size_dp', 'Medium')};
+  --fab-radius: ${item.corner('LARGE_INCREASED').replace('em', 'rem')};
+}
+.extended-fabs {
+  --fab-height: ${fabSize('height_dp', 'SmallExtended')};
+  --fab-icon: ${fabSize('icon_size_dp', 'SmallExtended')};
+  --fab-radius: ${item.corner('LARGE').replace('em', 'rem')};
+  --fab-inset: ${item.space(fabToken('horizontal_padding_dp', 'SmallExtended').split('.')[0])};
+  --fab-gap: ${item.space(fabToken('icon_label_space_dp', 'SmallExtended').split('.')[0])};
+  --fab-font: ${font('title_medium')};
 }
 .fab-menu {
   ${previewColors('fab', ['primary_container', 'on_primary_container', 'primary', 'on_primary'])};
