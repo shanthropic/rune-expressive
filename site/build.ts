@@ -425,6 +425,7 @@ function inputStyles() {
   const field = librarySource('components/text_field/defaults')
   const chip = librarySource('components/chip/defaults')
   const wheel = librarySource('components/scroll_field')
+  const time = librarySource('components/time_picker')
   const { corner, space } = geometry(field, bodyLarge.size)
   const size = (src: string, key: string) => `${dimension(src, key) / bodyLarge.size}rem`
   return `\n:root {
@@ -470,7 +471,14 @@ function inputStyles() {
   --wheel-selected: ${font('display_large_emphasized')};
   --wheel-corner: ${corner('LARGE').replace('em', 'rem')};
 }
-\n`
+.time-pickers {
+  ${previewColors('time', ['field_container', 'selected_content', 'field_content', 'focused_border'], time)};
+  --time-height: ${size(time, 'FIELD_HEIGHT_DP')};
+  --time-width: ${size(time, 'FIELD_WIDTH_DP')};
+  --time-separator: ${size(time, 'SEPARATOR_WIDTH_DP')};
+  --time-corner: ${corner('LARGE').replace('em', 'rem')};
+  --time-font: ${font('display_large')};
+}\n`
 }
 
 function wavyPreview() {
@@ -524,6 +532,7 @@ const previews: [string, string, string, string][] = [
   ['text-fields', 'TextField', 'text_field', '<div><small>From</small>Pine loop</div><div><small>To</small>Fox ridge</div>'],
   ['search', 'SearchBar', 'search', `<div>${icon('search')}Search trails</div>`],
   ['scroll-field', 'ScrollField', 'scroll_field', '<div>14<strong>15</strong>16</div>'],
+  ['time-pickers', 'TimePicker', 'time_picker', '<div>09</div><b>:</b><div>30</div>'],
   ['radio-buttons', 'RadioButton', 'radio_button', `<div class="control-sample"><div>${radioGlyph(true)}Terrain</div><div>${radioGlyph(false)}Street</div></div>`],
   ['dividers', 'HorizontalDivider', 'divider', '<div class="control-sample"><div>Map summary</div><div>Map style<br>Terrain</div><div>Layers visible<br>2 of 4</div></div>'],
   ['switches', 'Switch', 'switch', `<div class="control-sample"><div>Trails${switchOn}</div><div>Bike routes${switchOff}</div></div>`],
