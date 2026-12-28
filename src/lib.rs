@@ -13,6 +13,9 @@
 //! split buttons, button groups, floating action buttons, menus, segmented lists,
 //! radio buttons, switches, dividers, short navigation bars, wide navigation rails,
 //! app bars, bottom sheets, loading indicators and wavy progress indicators.
+//! Text fields, search, scroll fields and time pickers share the same theme.
+//! Toggle buttons, chips, floating toolbars and pull-to-refresh use retained
+//! interaction and motion state.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
