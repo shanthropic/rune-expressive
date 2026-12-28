@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(deprecated)]
 
+mod extended;
 mod glyphs;
 mod inputs;
 mod lists;
@@ -77,6 +78,7 @@ struct Examples {
     route: menus::Route,
     destination: usize,
     trails: trails::Selection,
+    visits: extended::Selection,
     count: u32,
     last: String,
 }
@@ -135,6 +137,7 @@ struct State {
     trails: trails::Controls,
     inputs: inputs::Controls,
     trip: trip::Controls,
+    visits: extended::Controls,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -194,6 +197,7 @@ impl State {
             trails: trails::Controls::new(),
             inputs: inputs::Controls::new(),
             trip: trip::Controls::new(),
+            visits: extended::Controls::new(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -227,6 +231,7 @@ impl State {
         }
         changed |= self.inputs.poll(tx)?;
         changed |= self.trip.poll(&mut self.demo.last, tx)?;
+        changed |= self.visits.poll(tx)?;
         changed |= ButtonInteractions::poll_all(&self.extended, tx).map_err(demo_error)?;
         for group in [&self.sizes, &self.periods, &self.period_steps] {
             changed |= group.poll(tx).map_err(demo_error)?;
@@ -264,6 +269,7 @@ impl State {
         }
         self.inputs.cancel();
         self.trip.cancel(&mut self.demo.last);
+        self.visits.clear();
         self.menu.clear();
         self.toggle.clear();
         self.loading_mode.clear();
@@ -981,7 +987,8 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(trip::toolbar(s, cx, scheme, width).map_err(demo_error)?)
         .child(trip::distance(s, cx, scheme, width).map_err(demo_error)?)
         .child(trip::time(s, cx, scheme, width).map_err(demo_error)?)
-        .child(trip::refresh(s, cx, scheme, width)?))
+        .child(trip::refresh(s, cx, scheme, width)?)
+        .child(extended::stacked_bars(s, cx, scheme, width)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
