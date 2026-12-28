@@ -35,7 +35,7 @@ const home: Page = {
     <img src="/assets/expressive.svg" alt="" width="740" height="500" fetchpriority="high">
   </section>
   <section class="collection">
-    <div class="section-title"><h2>Components</h2><div class="actions">${action(extended.url, 'Extended', 'extended', 'text')}${action('/components/', `View all ${catalog.length}`, 'next', 'tonal')}</div></div>
+    <div class="section-title"><h2>Components</h2><div class="actions">${action(extended.url, 'Extended', 'extended', 'text')}${action('/components/', `Material (${catalog.length})`, 'next', 'tonal')}</div></div>
     ${tiles(groups.map(group => group.items[0]))}
   </section>
   <section class="collection">

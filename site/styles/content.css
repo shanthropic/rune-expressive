@@ -80,6 +80,11 @@ h2:focus-visible { border-radius: 6px; outline: 2px solid var(--accent); outline
 .extension-hero img { width: 100%; max-height: 20rem; height: auto; }
 @media (prefers-contrast: more) { .extension-hero { background: var(--panel); } }
 .extension-setup { margin: clamp(32px, 4cqi, 52px) auto; max-width: 60rem; }
+@container page (width >= 40rem) {
+  .extension-hero + .collection m-card:only-child { grid-column: 1 / -1; }
+  .extension-hero + .collection m-card:only-child a { display: grid; grid-template-columns: 42% 1fr; align-items: center; }
+  .extension-hero + .collection m-card:only-child .caption { padding: clamp(24px, 4cqi, 52px); }
+}
 @container page (width < 40rem) {
   .catalog-header nav { width: 100%; }
   .catalog-header a { flex: 1; padding-inline: 4px; gap: 6px; }

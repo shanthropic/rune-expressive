@@ -451,7 +451,23 @@ export const previewStyles = [
 ].join('')
 
 export type Preview = [key: string, symbol: string, module: string, preview: string]
-export const extendedPreviews: Preview[] = []
+function stackedBarsPreview() {
+  const { corner, space, em } = geometry('', bodyLarge.size)
+  const style = [previewColors('plot', ['secondary', 'outline_variant']),
+    `--plot-gap:${space('Space75')}`, `--segment-gap:${space('Space25')}`,
+    `--segment-radius:${corner('EXTRA_SMALL')}`, `--plot-below:${space('Space300')}`,
+    `--plot-radius:${corner('LARGE_INCREASED')}`, `--plot-inset:${space('Space200')}`].join(';')
+  // Decorative heights in dp. The Rune view handles scaling and inspection.
+  const columns = [[32, 16, 8], [48, 20, 12], [40, 12, 6], [56, 24, 16],
+    [44, 24, 8], [64, 32, 20], [48, 28, 12], [60, 16, 8], [72, 24, 24], [56, 12, 16]]
+  return `<div style="${style}">${columns.map(([base, top, below]) =>
+    `<div><i style="height:${em(top)}"></i><i style="height:${em(base)}"></i><i style="height:${em(below)}"></i></div>`
+  ).join('')}</div>`
+}
+
+export const extendedPreviews: Preview[] = [
+  ['stacked-bars', 'StackedBars', 'stacked_bars', stackedBarsPreview()],
+]
 export const materialPreviews: Preview[] = [
   ['buttons', 'Button', 'button', `<span>${icon('check')}Save</span><span>Cancel</span>`],
   ['icon-buttons', 'IconButton', 'icon_button', `<span>${icon('heart')}</span><span>${icon('bookmark')}</span><span>${icon('star')}</span>`],

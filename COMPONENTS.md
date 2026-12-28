@@ -90,9 +90,17 @@ Component names link to the implementation references. The Kotlin names identify
 
 ## Extended components
 
-**No components selected or implemented.** The opt-in `extended` feature exposes [`rune_expressive::extended`](src/extended/mod.rs) for original, reusable Rune Expressive designs. Keep application-specific content in the demo or consuming app.
+The opt-in `extended` feature exposes [`rune_expressive::extended`](src/extended/mod.rs) for original, reusable Rune Expressive designs. Keep application-specific content in the demo or consuming app.
 
-For each selection, document the behavior, defaults, theme roles, motion, accessibility, and required capabilities here. Reuse Material components and the shared foundations.
+Follow the [Extended component rules](AGENTS.md#component-scope-and-authorization). Resolve default colors from the active `ColorScheme`, typography, shapes and motion from the theme, and spacing from `MeasurementToken`. Developers may explicitly override supported properties. New design tokens, palettes and visual modes each require explicit approval.
+
+### [Stacked Bars](src/extended/stacked_bars/mod.rs)
+
+Show ordered series from the baseline upward. Sum only the upper values in the headline. Scale the optional lower metric independently. Start enabled, with 120 dp above a 1 dp baseline, 24 dp below when configured, 6 dp preferred column gaps and 2 dp segment spacing. Use a low surface container with `LargeIncreased` corners, 16 dp padding, `ExtraSmall` segments and a `Medium` high surface for inspection. Use `TitleMedium`, `HeadlineMediumEmphasized` and supporting body and label styles.
+
+Cycle through `primary`, `secondary` and `tertiary` in series order. Use `on_surface_variant` for the lower metric and `outline_variant` for the baseline. `StackedSeries::color` and `StackedBars::below_color` override their respective marks and inspection swatches without shifting other series. Use `outline` for inspection and `primary` for keyboard focus.
+
+Use Rune live drawing, intersection observation and horizontal drag arbitration. Use slow spatial entrance, default spatial travel and data transitions, fast spatial headline changes and fast effects for emphasis and visibility. Respect reduced motion. Provide one keyboard target with adjustable range semantics for multiple columns and expose every series on inspection. The app owns formatting and optional header controls. The [playground](demo/src/extended/) starts with Week and 20 columns.
 
 [m3]: https://github.com/androidx/androidx/tree/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3
 [tokens]: https://github.com/androidx/androidx/tree/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens
