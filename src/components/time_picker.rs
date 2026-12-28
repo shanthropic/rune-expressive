@@ -31,10 +31,13 @@ use crate::theme::{TextStyleScope, ThemeValues};
 use crate::typography::TypographyStyle;
 
 mod dial;
+mod dialog;
 mod input;
 mod scroll;
 mod state;
 
+pub use dialog::TimePickerDialogDefaults;
+pub use dialog::VibrantTimePickerDialog;
 pub use state::TimePickerState;
 
 use TimePickerSelectionMode::{Hour, Minute};

@@ -12,6 +12,7 @@ use super::scroll::Wheels;
 use super::{Hour, Minute, TimePickerSelectionMode};
 use crate::components::button::ButtonInteractions;
 use crate::interaction::RippleError;
+use crate::theme::SurfaceScope;
 
 /// Shared time and per-view interaction state. Hours are always stored on a
 /// 24-hour clock. The two draft inputs can be invalid during editing.
@@ -26,6 +27,7 @@ pub struct TimePickerState {
     pub(super) dial: Cell<Option<Dial>>,
     pub(super) wheels: Wheels,
     pub(super) buttons: [ButtonInteractions; 4],
+    pub(super) surface: SurfaceScope,
 }
 
 impl Default for TimePickerState {
@@ -56,6 +58,7 @@ impl TimePickerState {
             dial: Cell::new(None),
             wheels: Wheels::new(hour, minute, is_24_hour),
             buttons: std::array::from_fn(|_| ButtonInteractions::new()),
+            surface: SurfaceScope::new(),
         }
     }
 
