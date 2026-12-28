@@ -423,12 +423,24 @@ function inputStyles() {
   const chip = librarySource('components/chip/defaults')
   const { corner, space } = geometry(field, bodyLarge.size)
   const size = (src: string, key: string) => `${dimension(src, key) / bodyLarge.size}rem`
-  return `\n.preview {
+  return `\n:root {
+  --input-font: ${font('body_large')};
+}
+.preview {
   ${previewColors('sample', ['primary', 'on_primary', 'secondary_container', 'on_secondary_container', 'on_surface', 'on_surface_variant', 'surface_container', 'outline_variant'])};
   --sample-label: ${font('label_large')};
   --sample-inset: ${space('Space200').replace('em', 'rem')};
   --sample-corner: ${corner('MEDIUM').replace('em', 'rem')};
   --toolbar-height: ${size(librarySource('components/floating_toolbar'), 'CONTAINER_SIZE_DP')};
+}
+.text-fields {
+  ${previewColors('field', ['input', 'container'], field)};
+  --field-gap: ${size(field, 'CONNECTED_GAP_DP')};
+  --field-height: ${size(field, 'MIN_HEIGHT_DP')};
+  --field-inner: ${size(field, 'CONNECTED_INNER_CORNER_DP')};
+  --field-outer: ${size(field, 'CONNECTED_OUTER_CORNER_DP')};
+  --field-label: ${font('body_small')};
+  --field-padding: ${size(field, 'PADDING_DP')};
 }
 .chips {
   --chip-height: ${size(chip, 'HEIGHT_DP')};
@@ -487,6 +499,7 @@ const previews: [string, string, string, string][] = [
   ['bottom-sheets', 'BottomSheet', 'bottom_sheet', sheetPreview()],
   ['lists', 'SegmentedListItem', 'list_item', listPreview()],
   ['menus', 'DropdownMenuPopup', 'menu', menuPreview()],
+  ['text-fields', 'TextField', 'text_field', '<div><small>From</small>Pine loop</div><div><small>To</small>Fox ridge</div>'],
   ['radio-buttons', 'RadioButton', 'radio_button', `<div class="control-sample"><div>${radioGlyph(true)}Terrain</div><div>${radioGlyph(false)}Street</div></div>`],
   ['dividers', 'HorizontalDivider', 'divider', '<div class="control-sample"><div>Map summary</div><div>Map style<br>Terrain</div><div>Layers visible<br>2 of 4</div></div>'],
   ['switches', 'Switch', 'switch', `<div class="control-sample"><div>Trails${switchOn}</div><div>Bike routes${switchOff}</div></div>`],
