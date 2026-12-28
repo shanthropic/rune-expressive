@@ -46,6 +46,6 @@ For an implemented component, register `[slug, symbol, module, preview]` in `bui
 | Material | `content/components/<slug>.md` | `materialPreviews` | `components::<module>` |
 | Extended | `content/extended/<slug>.md` | `extendedPreviews` | `extended::<module>` |
 
-Extended guides should show `features = ["extended"]` and import from `rune_expressive::extended`. Both catalogs share the Components page. The site only shows separate groups once an extension has a guide and preview.
+Extended guides should show `features = ["extended"]` and import from `rune_expressive::extended`. The home and Components pages group guides by catalog.
 
 Check the [selection](../COMPONENTS.md), public API and playground together. Keep examples usable without WebGPU. The live [playground](../demo/) runs separately at `/playground/`.

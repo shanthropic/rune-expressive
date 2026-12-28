@@ -124,6 +124,7 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .topics .icon { color: var(--accent); }
 .catalog { max-width: 67rem; margin-inline: auto; }
 .catalog .tiles { grid-template-columns: 1fr 1fr; }
+.collection > section h3, .catalog > section h2 { margin: 1.5rem 0 1rem 12px; }
 
 /* Non-interactive illustrations inside links and article headings. */
 .preview { border-radius: inherit; min-height: 10.75rem; display: flex; align-items: center; justify-content: center; gap: 3px; font-weight: 500; container-type: inline-size; overflow: clip; }
@@ -190,6 +191,17 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .indicator-active { stroke: var(--indicator-primary); }
 .indicator-track { stroke: var(--indicator-secondary-container); }
 .indicator-stop { fill: var(--indicator-primary); }
+.stacked-bars { background: var(--tone); }
+.stacked-bars > div {
+  display: flex; align-items: end; gap: var(--plot-gap); width: min(90%, 20rem);
+  padding: var(--sample-inset); background: var(--plot-surface-container-low);
+  border-radius: var(--plot-radius); font-size: min(1rem, 5cqi); position: relative;
+}
+.stacked-bars > div::after { content: ''; position: absolute; inset-inline: var(--sample-inset); bottom: calc(var(--sample-inset) + var(--plot-below) + var(--segment-gap) / 2); border-bottom: 1px solid var(--sample-outline-variant); }
+.stacked-bars > div > div { flex: 1; display: grid; gap: var(--segment-gap); grid-template-rows: auto auto var(--plot-below); }
+.stacked-bars i { background: var(--sample-primary); border-radius: var(--segment-radius); }
+.stacked-bars i:first-child { background: var(--plot-secondary); }
+.stacked-bars i:last-child { background: var(--sample-on-surface-variant); }
 .lists, .menus { background: light-dark(#cdc8ef, #383058); padding-block: .875rem; }
 .menus .vertical-menu { max-width: 88%; }
 .menu-group {
@@ -251,7 +263,7 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .intro .actions .pill { display: none; }
 .launch { position: relative; }
 .launch .preview { height: 100%; }
-.intro:has(.navigation-bar, .navigation-rail, .lists, .menus, .radio-buttons, .dividers, .switches, .app-bars, .bottom-sheets) {
+.intro:has(.navigation-bar, .navigation-rail, .lists, .menus, .radio-buttons, .dividers, .switches, .app-bars, .bottom-sheets, .stacked-bars) {
   .launch .preview { padding-block: 1.5rem 5rem; align-items: center; }
   @media (max-width: 47rem) {
     .launch { display: block; }

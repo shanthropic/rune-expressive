@@ -511,6 +511,20 @@ function wavyPreview() {
   return `<div class="indicator-stack" style="${previewColors()}"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="none" stroke-width="${stroke}" stroke-linecap="round"><circle class="indicator-track" cx="${size / 2}" cy="${size / 2}" r="${radius}" stroke-dasharray="${trackLength} ${Math.PI * 2 * radius}" transform="rotate(${trackStart} ${size / 2} ${size / 2})"/><path class="indicator-active" d="${ring}"/></svg><svg class="indicator-linear" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" fill="none" stroke-width="${stroke}" stroke-linecap="round"><path class="indicator-track" d="M${end + gap + stroke} ${height / 2}H${width - stroke / 2}"/><path class="indicator-active" d="${line}"/><circle class="indicator-stop" cx="${width - stop / 2}" cy="${height / 2}" r="${stop / 2}" stroke="none"/></svg></div>`
 }
 
+function stackedBarsPreview() {
+  const { corner, space, em } = geometry('', bodyLarge.size)
+  const style = [previewColors('plot', ['surface_container_low', 'secondary']),
+    `--plot-gap:${space('Space75')}`, `--segment-gap:${space('Space25')}`,
+    `--segment-radius:${corner('EXTRA_SMALL')}`, `--plot-below:${space('Space300')}`,
+    `--plot-radius:${corner('LARGE_INCREASED')}`].join(';')
+  // Decorative segment heights in dp. Inspection and scaling belong to the Rune view.
+  const columns = [[32, 16, 8], [48, 20, 12], [40, 12, 6], [56, 24, 16],
+    [44, 24, 8], [64, 32, 20], [48, 28, 12], [60, 16, 8], [72, 24, 24], [56, 12, 16]]
+  return `<div style="${style}">${columns.map(([base, top, below]) =>
+    `<div><i style="height:${em(top)}"></i><i style="height:${em(base)}"></i><i style="height:${em(below)}"></i></div>`
+  ).join('')}</div>`
+}
+
 type Preview = [key: string, symbol: string, module: string, preview: string]
 const materialPreviews: Preview[] = [
   ['buttons', 'Button', 'button', '<span>Save</span>'],
@@ -540,7 +554,9 @@ const materialPreviews: Preview[] = [
   ['dividers', 'HorizontalDivider', 'divider', '<div class="control-sample"><div>Map summary</div><div>Map style<br>Terrain</div><div>Layers visible<br>2 of 4</div></div>'],
   ['switches', 'Switch', 'switch', `<div class="control-sample"><div>Trails${switchOn}</div><div>Bike routes${switchOff}</div></div>`],
 ]
-const extendedPreviews: Preview[] = []
+const extendedPreviews: Preview[] = [
+  ['stacked-bars', 'StackedBars', 'stacked_bars', stackedBarsPreview()],
+]
 const sections = [
   ['/', 'Home', 'home'], ['/get-started/', 'Get started', 'start'],
   ['/components/', 'Components', 'components'], ['/foundations/', 'Foundations', 'foundations'],
@@ -651,7 +667,6 @@ function tiles(components: Component[], descriptions = false) {
 }
 
 function catalog(descriptions = false) {
-  if (!extended.length) return tiles(material, descriptions)
   const heading = descriptions ? 'h2' : 'h3'
   return `<section><${heading}>Material components</${heading}>${tiles(material, descriptions)}</section>
     <section><${heading}>Extended components</${heading}>${tiles(extended, descriptions)}</section>`
