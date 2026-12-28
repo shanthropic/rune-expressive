@@ -140,10 +140,10 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .split-buttons span:last-child { padding-inline: var(--split-trailing); border-start-start-radius: var(--split-inner); border-end-start-radius: var(--split-inner); }
 .split-buttons span .icon { width: var(--split-icon); height: var(--split-icon); }
 .split-buttons span:last-child .icon { width: var(--split-secondary-icon); height: var(--split-secondary-icon); }
-.button-groups { background: light-dark(#c3efdf, #183f3c); color: #133d34; gap: 2px; }
-.button-groups span { background: #f3fffa; font-size: clamp(.75rem, 4.7cqi, 1.05rem); border-radius: 50px 8px 8px 50px; padding-inline: .92em; }
-.button-groups span:nth-child(2) { background: #196052; color: white; border-radius: 50px; }
-.button-groups span:last-child { border-radius: 8px 50px 50px 8px; }
+.button-groups { background: var(--tone); color: var(--sample-on-surface-variant); gap: var(--group-gap); }
+.button-groups span { background: var(--sample-surface-container); font: var(--group-font); min-height: var(--group-height); border-radius: 100vmax var(--group-inner) var(--group-inner) 100vmax; padding: 0 min(.92em, 3cqi); }
+.button-groups span:nth-child(2) { background: var(--sample-primary); color: var(--sample-on-primary); border-radius: 100vmax; }
+.button-groups span:last-child { border-radius: var(--group-inner) 100vmax 100vmax var(--group-inner); }
 .floating-action-buttons { background: light-dark(#e8ddff, #34275a); }
 .floating-action-buttons span { background: light-dark(#6750a4, #d0bcff); color: light-dark(#fff, #36265d); border-radius: 28px; padding: .95em; }
 .floating-action-buttons span .icon { height: 1.7em; width: 1.7em; }

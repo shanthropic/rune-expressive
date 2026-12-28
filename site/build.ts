@@ -159,6 +159,7 @@ function geometry(defaults: string, size: number) {
 function actionStyles() {
   const button = librarySource('components/button')
   const iconButton = librarySource('components/icon_button')
+  const group = librarySource('components/button_group')
   const split = librarySource('components/split_button')
   const menu = librarySource('components/fab/menu')
   const trigger = librarySource('components/fab/toggle')
@@ -186,6 +187,12 @@ function actionStyles() {
   --split-height: ${number(button, 'height_dp')};
   --split-gap: ${space(gap)};
   --split-font: ${font('label_large')};
+}
+.button-groups {
+  --group-gap: ${dimension(group, 'CONNECTED_SPACE_BETWEEN_DP')}px;
+  --group-inner: ${corner('SMALL')};
+  --group-height: ${number(button, 'height_dp')};
+  --group-font: ${font('label_large')};
 }
 .fab-menu {
   ${previewColors('fab', ['primary_container', 'on_primary_container', 'primary', 'on_primary'])};
