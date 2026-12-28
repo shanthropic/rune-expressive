@@ -94,13 +94,33 @@ The opt-in `extended` feature exposes [`rune_expressive::extended`](src/extended
 
 Follow the [Extended component rules](AGENTS.md#component-scope-and-authorization). Resolve default colors from the active `ColorScheme`, typography, shapes and motion from the theme, and spacing from `MeasurementToken`. Developers may explicitly override supported properties. New design tokens, palettes and visual modes each require explicit approval.
 
-### [Stacked Bars](src/extended/stacked_bars/mod.rs)
+### Data visualization
+
+Use four builders and retain one corresponding state per mounted view. Share the low container, `LargeIncreased` shape, 16 dp padding, 8 dp section gap, `TitleMedium`, `HeadlineMediumEmphasized`, body and label roles, application-owned header action and live drawing. Use theme motion, synchronize reduced motion, respect RTL and stop idle wakes. See [architecture](EXTENDED_COMPONENTS_PLAN.md).
+
+#### [Column charts](src/extended/column_chart/mod.rs)
+
+`ColumnChart::new` uses ordered points, a 120 dp plot, 6 dp preferred gaps, `Small` primary fills and `surface_container_highest` tracks. Show the current interval and value, defaulting to the last measurement. Use slow spatial entrance, optional fixed maximum and labeled ticks, and one adjustable inspection target. `ColumnChart::segmented` shares `ColumnChartState`, `ColumnChartDefaults` and `ColumnChartError`.
 
 Show ordered series from the baseline upward. Sum only the upper values in the headline. Scale the optional lower metric independently. Start enabled, with 120 dp above a 1 dp baseline, 24 dp below when configured, 6 dp preferred column gaps and 2 dp segment spacing. Use a low surface container with `LargeIncreased` corners, 16 dp padding, `ExtraSmall` segments and a `Medium` high surface for inspection. Use `TitleMedium`, `HeadlineMediumEmphasized` and supporting body and label styles.
 
-Cycle through `primary`, `secondary` and `tertiary` in series order. Use `on_surface_variant` for the lower metric and `outline_variant` for the baseline. `StackedSeries::color` and `StackedBars::below_color` override their respective marks and inspection swatches without shifting other series. Use `outline` for inspection and `primary` for keyboard focus.
+Cycle through `primary`, `secondary` and `tertiary` in series order. Use `on_surface_variant` for the lower metric and `outline_variant` for the baseline. `ColumnSeries::color` and `ColumnChart::below_color` override their respective marks and inspection swatches without shifting other series. Use `outline` for inspection and `primary` for keyboard focus.
 
 Use Rune live drawing, intersection observation and horizontal drag arbitration. Use slow spatial entrance, default spatial travel and data transitions, fast spatial headline changes and fast effects for emphasis and visibility. Respect reduced motion. Provide one keyboard target with adjustable range semantics for multiple columns and expose every series on inspection. The app owns formatting and optional header controls. The [playground](demo/src/extended/) starts with Week and 20 columns.
+
+#### [Trend charts](src/extended/trend_chart/mod.rs)
+
+`TrendChart` shares points, axes and inspection with single-value columns. Use a 120 dp plot, smooth monotone runs, a 2 dp primary line, fading primary container area, dashed 1 dp outline variant guide and 10 dp full marker. Preserve gaps. Show first paint at rest, then use default spatial changes.
+
+#### [Intensity grids](src/extended/intensity_grid/mod.rs)
+
+`IntensityGrid` accepts keyed axes and row-major optional measurements. Use extra-small cells, 4 dp preferred gaps, 24 dp preferred row height, five intensity levels from highest surface container to primary, a matching legend, caller summary and change, and two-dimensional inspection. Animate intensity changes with default effects. Use `row_height` to give a shorter matrix taller cells, as in the four-region, six-month example.
+
+Default to `IntensityGridCellLayout::Fill` with both axes and the legend visible. `Square` fits equal sides down to 12 dp by default and scrolls horizontally with the column axis when necessary. Support grouped column labels, independently hidden axes and legend, and a row-major mask that excludes padding from inspection. The contribution calendar supplies dates and period controls in the playground.
+
+#### [Capacity indicators](src/extended/capacity_indicator/mod.rs)
+
+`CapacityIndicator` shows exact ordered counts against a fixed capacity. Default to `CapacityIndicatorLayout::Linear` with 40 dp visual height, 2 dp gaps, small exterior and extra-small interior corners. `Grid` fills 16 × 8 full-shaped cells down columns. Use the ordered accent cycle, outline variant remainder, tonal filter chips and one shared selection. Use default spatial data changes and fast effects emphasis.
 
 [m3]: https://github.com/androidx/androidx/tree/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3
 [tokens]: https://github.com/androidx/androidx/tree/eb1a68925b0b9759246783c594a7533e600dbc8c/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens
