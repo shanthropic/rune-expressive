@@ -7,6 +7,7 @@ mod lists;
 mod map;
 mod menus;
 mod navigation;
+mod theme;
 mod trails;
 mod trip;
 
@@ -97,7 +98,9 @@ impl Examples {
 }
 
 struct State {
-    theme: Provided<MaterialExpressiveTheme>,
+    light: Provided<MaterialExpressiveTheme>,
+    dark: Provided<MaterialExpressiveTheme>,
+    host_dark: Option<bool>,
     scope: ThemeScope,
     viewport: ScrollViewport,
     sizes: ButtonGroup,
@@ -142,15 +145,10 @@ struct State {
 
 impl State {
     fn new() -> Self {
-        let scheme = ColorScheme {
-            primary: rune::color::hex("#5840bf").unwrap(),
-            secondary_container: rune::color::hex("#e9e3ff").unwrap(),
-            on_secondary_container: rune::color::hex("#392779").unwrap(),
-            background: rune::color::hex("#f5f3fa").unwrap(),
-            ..ColorScheme::expressive_light()
-        };
         Self {
-            theme: Provided::new(MaterialExpressiveTheme::default().with_color_scheme(scheme)),
+            light: theme::for_mode(false),
+            dark: theme::for_mode(true),
+            host_dark: None,
             scope: ThemeScope::new(),
             viewport: ScrollViewport::new(),
             sizes: ButtonGroup::connected(),
@@ -355,7 +353,7 @@ fn panel(scheme: &ColorScheme, number: &str, title: &str, width: f32, header: Op
         .py(16.0)
         .radius(24.0)
         .gap(12.0)
-        .fill(scheme.surface_container_lowest)
+        .fill(scheme.surface_container_low)
         .child(top)
 }
 
@@ -985,7 +983,9 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    MaterialExpressiveTheme::provide(&s.theme, &s.scope, cx, |cx| {
+    let dark = s.host_dark.unwrap_or_else(|| cx.system_dark());
+    let theme = if dark { &s.dark } else { &s.light };
+    MaterialExpressiveTheme::provide(theme, &s.scope, cx, |cx| {
         let content = gallery(s, cx).expect("valid component gallery geometry");
         let scheme = &ThemeValues::current(cx).color_scheme;
         let viewport = s
@@ -1035,13 +1035,34 @@ fn spec() -> AppSpec<State> {
 }
 
 #[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen(start)]
-pub fn start() -> Result<(), wasm_bindgen::JsValue> {
-    const CANVAS: &str = "rune-expressive-demo";
-    rune::App::new(spec())
-        .canvas_id(CANVAS)
-        .try_run()
-        .map_err(wasm_bindgen::JsValue::from)
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub struct Playground(rune::AppHandle<State>);
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+impl Playground {
+    // Rune's system appearance follows the OS. The documentation can also
+    // override it, including before the canvas presents its first frame.
+    #[wasm_bindgen(constructor)]
+    pub fn new(host_dark: Option<bool>) -> Result<Self, wasm_bindgen::JsValue> {
+        let app = spec()
+            .with_init(move || State {
+                host_dark,
+                ..State::new()
+            })
+            .canvas_id("rune-expressive-demo");
+        let handle = app.handle();
+        app.try_run().map_err(wasm_bindgen::JsValue::from)?;
+        Ok(Self(handle))
+    }
+
+    pub fn set_dark(&self, dark: bool) {
+        self.0.update(move |state, tx| {
+            // Swap foregrounds and backgrounds together, even during a gesture.
+            tx.instant();
+            state.host_dark = Some(dark);
+        });
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

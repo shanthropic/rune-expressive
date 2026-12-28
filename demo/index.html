@@ -5,20 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Component playground · Rune Expressive</title>
   <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./theme.css?v=BUILD_ID">
   <style>
     @font-face { font-family: Inter; src: url(./Inter-SemiBold.ttf); font-weight: 600; font-display: swap; }
-    :root { color-scheme: light; font-family: Inter, system-ui, sans-serif; background: #f5f3fa; color: #211d30; }
+    :root {
+      color-scheme: light dark;
+      font-family: Inter, system-ui, sans-serif;
+      background: var(--rune-background);
+      color: var(--rune-on-background);
+    }
     body { box-sizing: border-box; height: 100vh; height: 100dvh; margin: 0; padding: clamp(12px, 3vw, 32px); }
     main { display: grid; grid-template-rows: auto minmax(0, 1fr); width: min(864px, 100%); height: 100%; margin: auto; }
     header { display: flex; align-items: center; justify-content: space-between; margin: 0 6px 18px; }
     h1 { margin: 5px 0 0; font-size: clamp(26px, 5vw, 42px); font-weight: 600; letter-spacing: -.055em; }
-    p { margin: 0; color: #5840bf; font-size: 12px; font-weight: 600; letter-spacing: .025em; }
+    p { margin: 0; color: var(--rune-primary); font-size: 12px; font-weight: 600; letter-spacing: .025em; }
     svg { width: min(25%, 166px); }
-    header small { display: block; margin-top: 4px; color: #59536b; font-size: 13px; }
+    header small { display: block; margin-top: 4px; color: var(--rune-on-surface-variant); font-size: 13px; }
     #frame { position: relative; min-width: 0; max-height: 600px; }
     canvas { display: block; width: 100%; height: 100%; }
-    #frame:has(canvas:focus-visible) { outline: 2px solid #5840bf; outline-offset: 4px; border-radius: 8px; }
-    #status { position: absolute; z-index: 1; padding: 20px; color: #5840bf; background: #f5f3fa; }
+    #frame:has(canvas:focus-visible) { outline: 2px solid var(--rune-primary); outline-offset: 4px; border-radius: 8px; }
+    #status { position: absolute; z-index: 1; padding: 20px; color: var(--rune-primary); background: var(--rune-background); }
     @media (max-width: 430px) { svg { width: 17%; } }
     @media (max-height: 420px) {
       body { padding-block: 8px; }
@@ -38,12 +44,12 @@
         <small>Scroll to try text fields, search, toolbars, time pickers and pull to refresh. Use Tab, arrow keys and Space to explore. Escape closes a popup.</small>
       </div>
       <svg viewBox="0 0 174 76" aria-hidden="true">
-        <g fill="#5840bf" transform="translate(38 39) rotate(-12)">
+        <g fill="var(--rune-primary)" transform="translate(38 39) rotate(-12)">
           <rect x="-11" y="-37" width="22" height="74" rx="11"/>
           <rect x="-11" y="-37" width="22" height="74" rx="11" transform="rotate(45)"/>
           <rect x="-11" y="-37" width="22" height="74" rx="11" transform="rotate(90)"/>
           <rect x="-11" y="-37" width="22" height="74" rx="11" transform="rotate(135)"/>
-          <circle r="9" fill="#ffd6ea"/>
+          <circle r="9" fill="var(--rune-on-primary)"/>
         </g>
         <rect x="75" y="3" width="40" height="71" rx="20" fill="#ff98ba" transform="rotate(28 95 39)"/>
         <path d="M143 4Q148 32 174 36Q148 42 143 70Q138 42 112 36Q138 32 143 4" fill="#fc802f"/>
@@ -52,20 +58,6 @@
     <!-- The host status precedes Rune startup, so it cannot use a canvas component. -->
     <section id="frame"><div id="status" role="status">Loading Rune…</div><canvas id="rune-expressive-demo"></canvas></section>
   </main>
-  <script type="module">
-    const canvas = document.querySelector('#rune-expressive-demo');
-    const status = document.querySelector('#status');
-    canvas.addEventListener('runepresent', () => { status.hidden = true; }, { once: true });
-    canvas.addEventListener('runegpufallback', event => {
-      event.preventDefault();
-      status.textContent = `Rune needs WebGPU to display this playground. ${event.detail.reason}`;
-      status.hidden = false;
-    });
-    try {
-      const { default: init } = await import('./app.js?v=BUILD_ID');
-      await init({ module_or_path: './app_bg.wasm?v=BUILD_ID' });
-    }
-    catch (error) { status.textContent = String(error); status.hidden = false; console.error(error); }
-  </script>
+  <script type="module" src="./playground.js?v=BUILD_ID"></script>
 </body>
 </html>

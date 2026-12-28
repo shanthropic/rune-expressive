@@ -16,6 +16,19 @@ print((pathlib.Path(rune["manifest_path"]).parent / "assets/web").as_posix(), en
 cp "$assets"/Inter-{Regular,Medium,SemiBold}.ttf web/
 cp "$assets/../Inter-LICENSE.txt" web/
 cp ../LICENSE ../NOTICE web/
-# Keep the loader and WebAssembly on the same version across browser reloads.
-build=$(python -c 'import uuid; print(uuid.uuid4().hex, end="")')
-sed "s/BUILD_ID/$build/g" index.html > web/index.html
+cp playground.js web/
+# Both hosts need the palette before WebAssembly starts. Publish it with the
+# same build ID as the loader so a reload can't mix different versions.
+python - <<'PY'
+from pathlib import Path
+import re, uuid
+
+source = Path('src/theme.rs').read_text(encoding='utf-8')
+pairs = re.findall(r'\b(\w+):\s*pair\("(#[\da-f]{6})",\s*"(#[\da-f]{6})"\)', source, re.I)
+if not pairs or len(pairs) != source.count('pair('):
+    raise ValueError('Invalid playground theme pair in src/theme.rs')
+roles = [f'  --rune-{role.replace("_", "-")}: light-dark({day}, {night});' for role, day, night in pairs]
+Path('web/theme.css').write_text(':root {\n' + '\n'.join(roles) + '\n}\n', encoding='utf-8')
+html = Path('index.html').read_text(encoding='utf-8')
+Path('web/index.html').write_text(html.replace('BUILD_ID', uuid.uuid4().hex), encoding='utf-8')
+PY
