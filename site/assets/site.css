@@ -144,7 +144,7 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .button-groups span { background: var(--sample-surface-container); font: var(--group-font); min-height: var(--group-height); border-radius: 100vmax var(--group-inner) var(--group-inner) 100vmax; padding: 0 min(.92em, 3cqi); }
 .button-groups span:nth-child(2) { background: var(--sample-primary); color: var(--sample-on-primary); border-radius: 100vmax; }
 .button-groups span:last-child { border-radius: var(--group-inner) 100vmax 100vmax var(--group-inner); }
-.toggle-buttons, .chips { background: var(--tone); }
+.toggle-buttons, .chips, .floating-toolbars { background: var(--tone); }
 .toggle-buttons span, .chips span { font: var(--sample-label); border-radius: var(--sample-corner); padding: 0 var(--sample-inset); }
 .toggle-buttons span { min-height: var(--split-height); gap: var(--split-gap); background: var(--sample-primary); color: var(--sample-on-primary); }
 .toggle-buttons span .icon { width: var(--split-icon); height: var(--split-icon); }
@@ -152,6 +152,8 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .chips span { min-height: var(--chip-height); gap: var(--chip-gap); color: var(--sample-on-surface-variant); border: 1px solid var(--sample-outline-variant); }
 .chips span:first-child { padding-inline-start: var(--chip-inset); border-radius: 100vmax; background: var(--sample-secondary-container); color: var(--sample-on-secondary-container); border-color: transparent; }
 .chips span .icon { width: var(--chip-icon); height: var(--chip-icon); }
+.floating-toolbars > div { display: flex; align-items: center; border-radius: 100vmax; color: var(--sample-on-surface); background: var(--sample-surface-container); min-height: var(--toolbar-height); padding-inline: calc((var(--toolbar-height) - var(--app-bar-icon)) / 2); gap: calc(var(--control-target) - var(--app-bar-icon)); }
+.floating-toolbars .icon { width: var(--app-bar-icon); height: var(--app-bar-icon); }
 .floating-action-buttons, .extended-fabs { background: var(--tone); }
 .floating-action-buttons span, .extended-fabs span { background: var(--fab-container); color: var(--fab-content); border-radius: var(--fab-radius); min-width: var(--fab-height); min-height: var(--fab-height); padding: 0 var(--fab-inset, 0px); gap: var(--fab-gap, 0px); font: var(--fab-font, inherit); }
 .floating-action-buttons span .icon, .extended-fabs span .icon { height: var(--fab-icon); width: var(--fab-icon); }

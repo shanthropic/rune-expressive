@@ -428,6 +428,7 @@ function inputStyles() {
   --sample-label: ${font('label_large')};
   --sample-inset: ${space('Space200').replace('em', 'rem')};
   --sample-corner: ${corner('MEDIUM').replace('em', 'rem')};
+  --toolbar-height: ${size(librarySource('components/floating_toolbar'), 'CONTAINER_SIZE_DP')};
 }
 .chips {
   --chip-height: ${size(chip, 'HEIGHT_DP')};
@@ -477,6 +478,7 @@ const previews: [string, string, string, string][] = [
   ['floating-action-buttons', 'MediumFloatingActionButton', 'fab', `<span>${icon('heart')}</span>`],
   ['extended-fabs', 'SmallExtendedFloatingActionButton', 'fab', `<span>${icon('play')}Play mix</span>`],
   ['fab-menu', 'FloatingActionButtonMenu', 'fab', `<span>${icon('heart')}</span><span>${icon('shuffle')}</span><span>${icon('close')}</span>`],
+  ['floating-toolbars', 'HorizontalFloatingToolbar', 'floating_toolbar', `<div>${icon('trails')}${icon('camp')}${icon('heart')}</div>`],
   ['loading-indicators', 'LoadingIndicator', 'loading_indicator', loadingPreview()],
   ['wavy-progress', 'LinearWavyProgressIndicator', 'wavy_progress', wavyPreview()],
   ['navigation-bar', 'ShortNavigationBar', 'navigation', navigationPreview('bar')],
