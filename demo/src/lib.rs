@@ -20,7 +20,7 @@ use rune_expressive::{
     MediumExtendedFloatingActionButton, MediumFloatingActionButton, MenuAnchorPosition,
     RippleError, ScrollViewport, SmallExtendedFloatingActionButton, SplitButtonAction,
     SplitButtonDefaults, SplitButtonLayout, SurfaceScope, Switch, SwitchState, TextStyleScope,
-    ThemeScope, ThemeValues, ToggleFloatingActionButton, text_with_style,
+    ThemeScope, ThemeValues, ToggleButton, ToggleFloatingActionButton, text_with_style,
 };
 
 const SIZES: [&str; 5] = ["XS", "S", "M", "L", "XL"];
@@ -355,14 +355,19 @@ fn buttons(
     scheme: &ColorScheme,
     width: f32,
 ) -> Result<El, RippleError> {
-    let sizes = std::array::from_fn::<_, 5, _>(|i| ButtonGroupItem::new(50.0).checked(i == s.size));
-    let picker = s.sizes.view(cx, &sizes, |cx, slot| {
-        let i = slot.index;
-        let button = Button::filled(SIZES[i])
-            .size(ButtonSize::ExtraSmall)
-            .enabled(s.enabled);
-        slot.button(cx, button, move |state| state.size = i)
-    })?;
+    let sizes = [ButtonGroupItem::new(50.0); 5];
+    let picker = s.sizes.view_single_select(
+        cx,
+        "Button size",
+        s.size,
+        &sizes,
+        |i, checked| {
+            ToggleButton::filled(SIZES[i], checked)
+                .size(ButtonSize::ExtraSmall)
+                .enabled(s.enabled)
+        },
+        |state, i| state.size = i,
+    )?;
     let mut examples = row().w_full().flex_wrap().gap(10.0).items_center();
     for (i, (name, style)) in [
         ("Filled", ButtonStyle::Filled),
@@ -505,18 +510,19 @@ fn groups(
     width: f32,
 ) -> Result<El, RippleError> {
     let member = ((width - 44.0) / 3.0).min(92.0);
-    let periods = std::array::from_fn::<_, 3, _>(|i| {
-        ButtonGroupItem::new(member).checked(s.demo.period == i)
-    });
-    let connected = s.periods.view(cx, &periods, |cx, slot| {
-        let i = slot.index;
-        let button = Button::filled(PERIODS[i]);
-        slot.button(cx, button.enabled(s.enabled), move |state| {
+    let periods = [ButtonGroupItem::new(member); 3];
+    let connected = s.periods.view_single_select(
+        cx,
+        "Period",
+        s.demo.period,
+        &periods,
+        |i, checked| ToggleButton::filled(PERIODS[i], checked).enabled(s.enabled),
+        |state, i| {
             state.demo.period = i;
             state.demo.offset = 0;
             state.demo.record(format!("{} selected", PERIODS[i]));
-        })
-    })?;
+        },
+    )?;
     let standard = s
         .period_steps
         .view(cx, &[ButtonGroupItem::new(104.0); 2], |cx, slot| {
