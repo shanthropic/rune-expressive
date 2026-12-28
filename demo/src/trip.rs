@@ -1,10 +1,12 @@
-use rune::{Cx, El, Tx, icon, row};
+use std::time::Duration;
+
+use rune::{Cx, El, ScrollSpec, Tx, col, icon, row};
 use rune_expressive::{
     AppBarMenuState, AppBarRow, Button, ButtonInteractions, ChipState, ColorScheme,
     ElevatedFilterChip, FilterChip, FloatingToolbarState, HorizontalFloatingToolbar, InputChip,
-    RippleError, ScrollField, ScrollFieldDefaults, ScrollFieldState, TimeInput, TimePicker,
-    TimePickerDisplayMode, TimePickerLayoutType, TimePickerState, TimeScroll, ToggleButton,
-    VerticalButtonGroup,
+    PullToRefreshBox, PullToRefreshState, RippleError, ScrollField, ScrollFieldDefaults,
+    ScrollFieldState, TimeInput, TimePicker, TimePickerDisplayMode, TimePickerLayoutType,
+    TimePickerState, TimeScroll, ToggleButton, VerticalButtonGroup,
 };
 
 use super::{PANEL_INSET, State, control_label, demo_error, glyphs, panel};
@@ -23,6 +25,10 @@ pub(super) struct Controls {
     clock: TimePickerState,
     mode: TimePickerDisplayMode,
     mode_button: ButtonInteractions,
+    pull: PullToRefreshState,
+    refresh_button: ButtonInteractions,
+    refresh_started: Option<f64>,
+    updates: usize,
 }
 
 impl Controls {
@@ -41,22 +47,39 @@ impl Controls {
             clock: TimePickerState::new(9, 30, true),
             mode: TimePickerDisplayMode::Scroll,
             mode_button: Default::default(),
+            pull: PullToRefreshState::new(),
+            refresh_button: Default::default(),
+            refresh_started: None,
+            updates: 0,
         }
     }
 
-    pub fn poll(&mut self, tx: &mut Tx) -> Result<bool, String> {
+    pub fn poll(&mut self, feedback: &mut String, tx: &mut Tx) -> Result<bool, String> {
         let mut changed = self.choices.poll(tx).map_err(demo_error)?;
-        changed |= self.save.poll_button(tx).map_err(demo_error)?;
         changed |= ChipState::poll_all(&self.chips, tx).map_err(demo_error)?;
         changed |= self.toolbar.poll(tx).map_err(demo_error)?;
         changed |= self.actions.poll(tx).map_err(demo_error)?;
         changed |= self.distance.poll(tx).map_err(demo_error)?;
         changed |= self.clock.poll(tx).map_err(demo_error)?;
-        changed |= self.mode_button.poll_button(tx).map_err(demo_error)?;
+        changed |= self.pull.poll(tx).map_err(demo_error)?;
+        for action in [&self.save, &self.mode_button, &self.refresh_button] {
+            changed |= action.poll_button(tx).map_err(demo_error)?;
+        }
+        if let Some(start) = self.refresh_started {
+            // Simulate a short fetch without storing or sending any user input.
+            if tx.clock() - start >= 1.0 {
+                self.refresh_started = None;
+                self.updates += 1;
+                *feedback = format!("Trail conditions updated · {}", self.updates);
+                changed = true;
+            } else {
+                tx.wake_after(Duration::from_millis(100));
+            }
+        }
         Ok(changed)
     }
 
-    pub fn cancel(&mut self) {
+    pub fn cancel(&mut self, feedback: &mut String) {
         self.choices.clear();
         self.save.clear();
         for chip in &self.chips {
@@ -67,6 +90,11 @@ impl Controls {
         self.distance.clear();
         self.clock.clear();
         self.mode_button.clear();
+        self.pull.clear();
+        self.refresh_button.clear();
+        if self.refresh_started.take().is_some() && feedback == "Refreshing trail conditions" {
+            *feedback = "Refresh canceled".into();
+        }
     }
 }
 
@@ -111,6 +139,7 @@ pub(super) fn toggles(
             .child(save),
     ))
 }
+
 pub(super) fn chips(
     s: &State,
     cx: &Cx<State>,
@@ -150,6 +179,7 @@ pub(super) fn chips(
         );
     Ok(panel(colors, "21", "Chips", width, None).child(strip))
 }
+
 pub(super) fn toolbar(
     s: &State,
     cx: &mut Cx<State>,
@@ -224,6 +254,7 @@ pub(super) fn toolbar(
     };
     Ok(panel(colors, "22", "Floating toolbar", width, None).child(bar))
 }
+
 pub(super) fn distance(
     s: &State,
     cx: &Cx<State>,
@@ -244,6 +275,7 @@ pub(super) fn distance(
             .child(control_label(cx, "km")),
     ))
 }
+
 pub(super) fn time(
     s: &State,
     cx: &Cx<State>,
@@ -279,4 +311,59 @@ pub(super) fn time(
     Ok(panel(colors, "24", "Time picker", width, Some(switch))
         .fill(colors.surface_container)
         .child(clock))
+}
+
+fn start_refresh(s: &mut State, tx: &mut Tx) {
+    s.trip.refresh_started = Some(tx.clock());
+    s.demo.record("Refreshing trail conditions");
+    tx.request_poll();
+}
+
+pub(super) fn refresh(
+    s: &State,
+    cx: &Cx<State>,
+    colors: &ColorScheme,
+    width: f32,
+) -> Result<El, String> {
+    let trip = &s.trip;
+    let active = trip.refresh_started.is_some();
+    let action = Button::text("Refresh")
+        .enabled(s.enabled && !active)
+        .view_with_interactions(cx, &trip.refresh_button, |_| {})
+        .map_err(demo_error)?;
+    let action = if s.enabled && !active {
+        action.chain_on_press(start_refresh)
+    } else {
+        action
+    };
+    let report = format!("Trail conditions · Update {}", trip.updates);
+    let content = col()
+        .scroll(ScrollSpec::default())
+        .key("conditions")
+        .w_full()
+        .h(216.0)
+        .fill(colors.surface_container)
+        .child(
+            col()
+                .w_full()
+                .h_fit()
+                .px(16.0)
+                .py(16.0)
+                .gap(12.0)
+                .child(
+                    rune_expressive::text(cx, "Pull down to refresh")
+                        .expect("theme")
+                        .map_err(demo_error)?,
+                )
+                .child(
+                    rune_expressive::text(cx, report)
+                        .expect("theme")
+                        .map_err(demo_error)?,
+                ),
+        );
+    let feed = PullToRefreshBox::new(active)
+        .enabled(s.enabled)
+        .view(cx, &trip.pull, content, start_refresh)
+        .map_err(demo_error)?;
+    Ok(panel(colors, "25", "Pull to refresh", width, Some(action)).child(feed))
 }
