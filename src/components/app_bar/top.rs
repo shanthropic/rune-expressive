@@ -113,6 +113,7 @@ pub struct TopAppBarScope {
     text: [[TextStyleScope; 2]; 2],
     baseline: RefCell<Option<layout::BaselineMeasurement>>,
     icons: [RefCell<Option<Provided<ContentColor>>>; 2],
+    action_space: RefCell<Option<Provided<super::ActionSpace>>>,
     fill: RefCell<Option<ContainerMotion>>,
 }
 
@@ -124,6 +125,7 @@ impl Default for TopAppBarScope {
             text: Default::default(),
             baseline: RefCell::new(None),
             icons: Default::default(),
+            action_space: Default::default(),
             fill: RefCell::new(None),
         }
     }
@@ -295,8 +297,9 @@ macro_rules! top_bar {
                 self
             }
 
-            /// Build the end-aligned row in logical order. The caller owns
-            /// activation, accessible names, and which actions fit the width.
+            /// Build the end-aligned row in logical order. Return one
+            /// [`super::AppBarRow`] for adaptive overflow, or supply individual
+            /// controls that fit the width.
             pub fn actions<I: IntoIterator<Item = El>>(
                 mut self,
                 build: impl FnOnce(&mut Cx<S>) -> I + 'a,

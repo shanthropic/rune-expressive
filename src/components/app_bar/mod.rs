@@ -15,6 +15,7 @@ use rune::{Cx, El};
 pub use bottom::BottomAppBarArrangement;
 pub use bottom::BottomAppBarDefaults;
 pub use bottom::FlexibleBottomAppBar;
+pub(crate) use row::ActionSpace;
 pub use row::AppBarMenuState;
 pub use row::AppBarRow;
 pub use scroll::BottomAppBarState;

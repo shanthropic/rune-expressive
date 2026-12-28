@@ -5,7 +5,7 @@
 
 use rune::{Color, Cx, Direction, Easing, El, Spring, TextStyle, TxHandler, col, row, text};
 
-use super::super::{BarClip, layout_scale, pixels, rounded};
+use super::super::{ActionSpace, BarClip, layout_scale, pixels, rounded};
 use super::{
     Bar, Kind, Label, TopAppBarAlignment, TopAppBarColors, TopAppBarDefaults, TopAppBarScope,
 };
@@ -341,7 +341,25 @@ impl<S: 'static> Bar<'_, S> {
             }
             if let Some(build) = self.actions.take() {
                 let color = retained_value(&scope.icons[1], ContentColor(colors.action_icon));
-                actions = actions.child(cx.provide(&color, |cx| build(cx, &clip)));
+                // Measure the stable slot budget, independently of the previous
+                // action count. A growing window can then restore hidden items.
+                let width = clip.origin_width.map_or(cx.window_width(), |r| r[2]);
+                let nav = cx
+                    .layout_in_with(&scope.key, NAVIGATION, |r| r[2])
+                    .unwrap_or(dp(12.0));
+                let available =
+                    (width - layout.padding[0] - layout.padding[2] - nav - side).max(0.0);
+                let space = retained_value(
+                    &scope.action_space,
+                    ActionSpace {
+                        vertical: false,
+                        extent: available,
+                        interactive: layout.height_px > 0.0,
+                        focusable: true,
+                    },
+                );
+                actions = actions
+                    .child(cx.provide(&color, |cx| cx.provide(&space, |cx| build(cx, &clip))));
             }
         }
         // A narrow bar can leave the title area empty even when the row
