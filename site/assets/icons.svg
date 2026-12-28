@@ -1,4 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-7H9v7H3Z"/></symbol>
+  <symbol id="menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></symbol>
   <symbol id="start" viewBox="0 0 24 24"><path d="M4 4h5l3 2 3-2h5v15h-5l-3 2-3-2H4ZM12 6v15"/></symbol>
   <symbol id="components" viewBox="0 0 24 24"><path d="m12 2 5 8H7Zm-9 12h7v7H3z"/><circle cx="17.7" cy="17.5" r="3.8"/></symbol>
@@ -6,6 +9,10 @@
   <symbol id="api" viewBox="0 0 24 24"><path d="m7.5 6-6 6 6 6m9-12 6 6-6 6M14 3l-4 18"/></symbol>
   <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4.8c0-1.25 1.4-2 2.48-1.37l12 7.2c1.04.62 1.04 2.13 0 2.75l-12 7.2A1.63 1.63 0 0 1 6 19.2Z"/></symbol>
   <symbol id="next" viewBox="0 0 24 24"><path d="M3.5 12h16m-7-7.5L20 12l-7.5 7.5"/></symbol>
+  <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="wrap" viewBox="0 0 24 24"><path d="M3 5h18M3 11h15a3.5 3.5 0 1 1 0 7h-5l3-3m0 6-3-3M3 18h5"/></symbol>
   <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14.2A9.2 9.2 0 0 1 9.8 3 9.25 9.25 0 1 0 21 14.2Z"/></symbol>
   <symbol id="trails" viewBox="0 0 24 24"><path d="m2 19 8-15 5 9 3-5 4 11Zm5-9 3 2 3-2"/></symbol>
   <symbol id="camp" viewBox="0 0 24 24"><path d="m3 20 11-17m-4 0 11 17M2 20h20M8 20l4-7 4 7"/></symbol>
@@ -13,6 +20,8 @@
   <symbol id="copy" viewBox="0 0 24 24"><path d="M7 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v3"/><rect x="8" y="8" width="13" height="13" rx="2"/></symbol>
   <symbol id="file" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5ZM13 2v6h6m-10 5h6m-6 4h4"/></symbol>
   <symbol id="heart" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 21 3.8 13C-3 5.8 6.5-1 12 5.7 17.5-1 27 5.8 20.2 13Z"/></symbol>
+  <symbol id="bookmark" viewBox="0 0 24 24"><path d="M5 4q0-1 1-1h12q1 0 1 1v17l-7-4-7 4Z"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="m12 2 3 6.5 7 1-5 5 1 7-6-3.4-6 3.4 1-7-5-5 7-1Z"/></symbol>
   <symbol id="shuffle" viewBox="0 0 24 24"><path d="M3 6h1c7 0 8 12 14 12h3m-3-3 3 3-3 3M3 18h1c2 0 4-1.6 5-3m6-7c1-1.5 2-2 4-2h2m-3-3 3 3-3 3"/></symbol>
   <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5.5 5.5L20 7"/></symbol>
   <symbol id="reverse" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></symbol>
