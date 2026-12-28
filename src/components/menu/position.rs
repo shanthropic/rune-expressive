@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Dropdown popup placement from AndroidX Material3 1.6.0-alpha03 `Menu.kt`,
-//! `MenuDefaults.kt` and `internal/MenuPosition.kt`.
+//! `MenuDefaults.kt`, `ExposedDropdownMenu.kt` and `internal/MenuPosition.kt`.
 
 use std::rc::Rc;
 
@@ -41,6 +41,16 @@ impl MenuViewport {
 
     pub(super) fn size(self) -> [f32; 2] {
         [self.end[0] - self.start[0], self.end[1] - self.start[1]]
+    }
+
+    // ExposedDropdownMenu.calculateMaxHeight reserves the anchor as well as the
+    // keyboard. Limit to the larger side so a scrollable menu never covers the editor.
+    pub(super) fn exposed_height(self, [_, top, _, height]: [f32; 4]) -> f32 {
+        let start = self.start[1] + VERTICAL_MARGIN_DP;
+        let end = self.end[1] - VERTICAL_MARGIN_DP;
+        let above = top - start;
+        let below = end - (top + height);
+        above.max(below).min(end - start).max(0.0)
     }
 }
 
@@ -158,7 +168,7 @@ impl DropdownMenuPopupPositionProvider {
             start: [0.0; 2],
             end: window,
         };
-        self.resolve_in(anchor, viewport, menu, direction, scale)
+        self.resolve_in(anchor, viewport, menu, direction, scale, false)
     }
 
     pub(super) fn resolve_in(
@@ -168,6 +178,7 @@ impl DropdownMenuPopupPositionProvider {
         menu: [f32; 2],
         direction: LayoutDirection,
         scale: f32,
+        exposed: bool,
     ) -> MenuPlacement {
         use MenuAnchorPosition::*;
 
@@ -200,7 +211,13 @@ impl DropdownMenuPopupPositionProvider {
             start: x0,
             end: x1,
             menu: menu_w,
-            margin: px(HORIZONTAL_MARGIN_DP).into(),
+            // Exposed menus try logical start, end, then the viewport edge
+            // against the full usable width, even for an edge-to-edge field.
+            margin: if exposed {
+                0
+            } else {
+                px(HORIZONTAL_MARGIN_DP).into()
+            },
             offset: if rtl { -dx } else { dx },
         };
         let vertical = Axis {

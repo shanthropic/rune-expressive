@@ -30,6 +30,7 @@
 //! when building the popup and apply Rune's RTL direction at the root.
 
 mod defaults;
+mod exposed;
 mod group;
 mod item;
 mod position;
@@ -40,6 +41,8 @@ pub use defaults::MenuItemColors;
 pub use defaults::MenuItemPalette;
 pub use defaults::MenuItemShapes;
 pub use defaults::SelectableMenuItemColors;
+pub use exposed::ExposedDropdownMenuAnchorType;
+pub use exposed::ExposedDropdownMenuBox;
 pub use group::DropdownMenuGroup;
 pub use item::CheckableDropdownMenuItem;
 pub use item::DropdownMenuItem;
@@ -189,7 +192,7 @@ impl DropdownMenuPopup {
     }
 
     /// Builds a popup in window coordinates. Supply the groups through exit;
-    /// dropping all groups or removing the anchor clears the popup immediately.
+    /// removing all items or the anchor clears the popup immediately.
     /// The widest group sets the width. Tall menus scroll as a single column
     /// within the visible viewport, clear of safe areas and the keyboard.
     /// On mobile web, observing this viewport opts the mounted menu into
@@ -203,6 +206,23 @@ impl DropdownMenuPopup {
         groups: Vec<DropdownMenuGroup<S>>,
         on_dismiss: impl Fn(&mut S) + 'static,
     ) -> Result<Option<El>, RippleError> {
+        self.view_inner(cx, expanded, anchor_key, groups, on_dismiss, None)
+    }
+
+    fn view_inner<S: 'static>(
+        &self,
+        cx: &mut Cx<S>,
+        expanded: bool,
+        anchor_key: &str,
+        groups: Vec<DropdownMenuGroup<S>>,
+        on_dismiss: impl Fn(&mut S) + 'static,
+        exposed: Option<exposed::FieldAnchor<'_>>,
+    ) -> Result<Option<El>, RippleError> {
+        // A matched field width can be nonzero even when filtering removed every row.
+        if groups.iter().all(DropdownMenuGroup::is_empty) {
+            self.clear();
+            return Ok(None);
+        }
         // DropdownMenuPopup mounts while either the current or target state
         // is expanded. Interrupting an entrance releases focus immediately.
         if !expanded {
@@ -216,19 +236,25 @@ impl DropdownMenuPopup {
                 return Ok(None);
             }
         }
-        let Some(anchor) = cx.window_layout(anchor_key) else {
+        let Some(anchor) = cx.window_layout(exposed.map_or(anchor_key, |field| field.bounds))
+        else {
             self.clear();
             return Ok(None);
         };
         let viewport = MenuViewport::current(cx);
         let [w, h] = viewport.size();
-        let [max_width, max_height] = self.position.max_size([w, h]);
-        // On very short windows the preferred margins would leave less than
-        // one target. Let the position provider center the oversize viewport.
-        let minimum = crate::layout::MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP;
-        let max_height = max_height.max(h.min(minimum));
-        let max_width = max_width.max(w.min(minimum));
-        let width = {
+        let [max_width, max_height] = if exposed.is_some() {
+            [w, viewport.exposed_height(anchor)]
+        } else {
+            // On very short windows the preferred margins would leave less than
+            // one target. Let the position provider center the oversize viewport.
+            let minimum = crate::layout::MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP;
+            let [width, height] = self.position.max_size([w, h]);
+            [width.max(w.min(minimum)), height.max(h.min(minimum))]
+        };
+        let width = if exposed.is_some_and(|field| field.match_width) {
+            anchor[2].min(max_width)
+        } else {
             let retained = self.state.borrow();
             let previous = retained.as_ref().map_or(&[][..], |state| &state.groups);
             groups
@@ -263,15 +289,17 @@ impl DropdownMenuPopup {
             .h_fit()
             .shrink_by(0.0)
             .gap(MenuDefaults::GROUP_SPACING_DP);
+        let modal = exposed.map_or(self.focusable, |field| field.modal);
+        let preserve_editor_focus = exposed.is_some() && !modal;
         for (index, group) in groups.into_iter().enumerate() {
             let prefix = format!("{}-{index}", state.content_key);
             content = content.child(group.view(
                 cx,
                 &state.groups[index],
-                index,
-                count,
+                (index, count),
                 width,
                 &prefix,
+                preserve_editor_focus,
             )?);
         }
 
@@ -286,6 +314,7 @@ impl DropdownMenuPopup {
             [width, height.min(max_height)],
             button_direction(cx),
             cx.env().scale,
+            exposed.is_some(),
         );
         let mut body = if height > max_height {
             state
@@ -345,7 +374,7 @@ impl DropdownMenuPopup {
             .focus_group()
             .preserve_focus_on_press(true)
             .no_focus_follows();
-        if !self.focusable {
+        if !modal {
             // Rune needs a primary handler as well as `hit` on a menu. Keep
             // the space between rows passive, including while the body exits.
             popup = popup
@@ -357,7 +386,22 @@ impl DropdownMenuPopup {
         } else {
             body.inert().a11y_hidden()
         };
-        let popup = self.bind_dismissal(popup.child(body), state, anchor_key, on_dismiss);
+        let field = exposed.map(|_| {
+            [
+                anchor[0] - placement.x,
+                anchor[1] - placement.y,
+                anchor[2],
+                anchor[3],
+            ]
+        });
+        let popup = self.bind_dismissal(
+            popup.child(body),
+            state,
+            anchor_key,
+            on_dismiss,
+            modal,
+            field,
+        );
         Ok(Some(bounds.child(popup)))
     }
 
@@ -367,6 +411,8 @@ impl DropdownMenuPopup {
         state: &PopupState,
         anchor_key: &str,
         on_dismiss: impl Fn(&mut S) + 'static,
+        modal: bool,
+        field: Option<[f32; 4]>,
     ) -> El {
         // More than one Back commit can reach the same handler before Rune
         // rebuilds. A fresh expanded view permits another dismissal request.
@@ -376,7 +422,6 @@ impl DropdownMenuPopup {
                 on_dismiss(s);
             }
         });
-        let modal = self.focusable;
         let expanded = state.expanded;
         if modal {
             // Rune routes each phase separately, before the app and Escape.
@@ -409,6 +454,20 @@ impl DropdownMenuPopup {
             if !expanded {
                 return popup.a11y_hidden();
             }
+            if field.is_some() {
+                let back = dismiss.clone();
+                let escape = dismiss.clone();
+                popup = popup
+                    .on_back_gesture(move |s: &mut S, event, tx| {
+                        if event.is_commit() {
+                            back(s);
+                        } else {
+                            tx.live_only();
+                        }
+                        true
+                    })
+                    .on_escape(move |s: &mut S, _| escape(s));
+            }
         }
         if !self.dismiss_on_click_outside {
             return popup;
@@ -418,6 +477,8 @@ impl DropdownMenuPopup {
         popup.on_any_press(move |s: &mut S, button, p, tx| {
             if (!modal || button == PointerButton::Middle)
                 && (p.x < 0.0 || p.y < 0.0 || p.x >= p.w || p.y >= p.h)
+                && !field
+                    .is_some_and(|[x, y, w, h]| p.x >= x && p.x < x + w && p.y >= y && p.y < y + h)
             {
                 dismiss(s);
             } else {

@@ -127,6 +127,14 @@ impl<S: 'static> DropdownMenuGroup<S> {
         self
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub(super) fn has_enabled_item(&self) -> bool {
+        self.items.iter().any(MenuItem::is_enabled)
+    }
+
     pub(super) fn natural_width(&self, cx: &Cx<S>, state: Option<&MenuGroupState>) -> f32 {
         let label = self.label.as_deref().map_or(0.0, |label| {
             let style = ThemeValues::current(cx).typography.label_large;
@@ -154,10 +162,10 @@ impl<S: 'static> DropdownMenuGroup<S> {
         self,
         cx: &mut Cx<S>,
         state: &MenuGroupState,
-        index: usize,
-        count: usize,
+        (index, count): (usize, usize),
         width_dp: f32,
         prefix: &str,
+        preserve_editor_focus: bool,
     ) -> Result<El, RippleError> {
         let [start, top, end, bottom] = self.padding;
         let row_width = width_dp - start - end;
@@ -266,9 +274,12 @@ impl<S: 'static> DropdownMenuGroup<S> {
                     let Some((item, state)) = rows.next() else {
                         break;
                     };
-                    let autofocus = first_enabled && item.is_enabled();
+                    let enabled = item.is_enabled();
                     let mut row = item.view(cx, state, index, count, row_width, self.vibrant)?;
-                    if autofocus {
+                    if enabled && preserve_editor_focus {
+                        // Rune's focusable descendants handle pointer focus independently.
+                        row = row.preserve_focus_on_press(true);
+                    } else if enabled && first_enabled {
                         // Rune uses the first eligible autofocus descendant of
                         // the whole popup, including under Cx::web_focus.
                         row = row.autofocus();

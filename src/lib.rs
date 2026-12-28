@@ -136,7 +136,8 @@
 //! [`DropdownMenuGroup`]s in display order and append the returned overlay at
 //! the window root. Keep calling [`DropdownMenuPopup::view`] while collapsed
 //! so that the exit transition can finish. Poll it with [`DropdownMenuPopup::poll`].
-//! The caller controls expansion, checked values and selection. See [`components::menu`].
+//! The caller controls expansion, checked values and selection. Anchor groups
+//! to an editable or read-only field with [`ExposedDropdownMenuBox`]. See [`components::menu`].
 //!
 //! # Lists
 //!
@@ -285,6 +286,8 @@ pub use components::menu::DropdownMenuGroup;
 pub use components::menu::DropdownMenuItem;
 pub use components::menu::DropdownMenuPopup;
 pub use components::menu::DropdownMenuPopupPositionProvider;
+pub use components::menu::ExposedDropdownMenuAnchorType;
+pub use components::menu::ExposedDropdownMenuBox;
 pub use components::menu::MenuAnchorPosition;
 pub use components::menu::MenuDefaults;
 pub use components::menu::MenuGroupShapes;
