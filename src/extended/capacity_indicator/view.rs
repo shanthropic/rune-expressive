@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::geometry::{Frame, Style};
-use super::state::Inspection;
+use super::state::{Inspection, LegendChip};
 use super::{
     CapacityIndicator, CapacityIndicatorDefaults as Defaults, CapacityIndicatorError as Error,
     CapacityIndicatorLayout as Layout, CapacityIndicatorState,
@@ -159,14 +159,11 @@ impl CapacityIndicator<'_> {
                 if self.enabled && used > 0 {
                     plot = state.bind_plot(plot);
                 }
-                let mut card = view
+                let card = view
                     .card(cx, bg, &self.title, self.header_action)
                     .child(headline)
                     .child(plot)
                     .children(legend);
-                if self.enabled && !self.segments.is_empty() {
-                    card = state.bind_card::<S>(card);
-                }
                 let mounted = state.clone();
                 Ok(host.attach(card, pending || host.pending(), move || mounted.clear()))
             },
@@ -191,7 +188,7 @@ impl CapacityIndicator<'_> {
             self.segments.iter().zip(&labels.categories).enumerate()
         {
             let key = segment.key.clone();
-            let chip = chips.get(&key).cloned().unwrap_or_default();
+            let chip = chips.get(&key).map(|c| c.state.clone()).unwrap_or_default();
             let activation = state.clone();
             let selected = inspection.pin.as_ref() == Some(&key);
             let first = segment.count > 0 && start == 0;
@@ -208,19 +205,32 @@ impl CapacityIndicator<'_> {
                     |cx| view.label(cx, Role::LabelMedium, label, tint),
                     move |_| activation.toggle(&key),
                 )?;
+            let target_key = target
+                .key_ref()
+                .expect("FilterChip has a keyed target")
+                .to_owned();
             row = row.child(if self.enabled {
                 state.bind_chip(target, &segment.key)
             } else {
                 target
             });
-            next.insert(segment.key.clone(), chip);
+            next.insert(
+                segment.key.clone(),
+                LegendChip {
+                    state: chip,
+                    target: target_key,
+                },
+            );
         }
         for (key, chip) in chips.iter() {
             if !next.contains_key(key) {
-                chip.clear();
+                chip.state.clear();
             }
         }
         *chips = next;
+        if self.enabled && !self.segments.is_empty() {
+            row = state.bind_legend(row);
+        }
         Ok((!self.segments.is_empty()).then_some(row))
     }
 }

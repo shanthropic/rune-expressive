@@ -20,9 +20,14 @@ pub struct CapacityIndicatorState(pub(super) Rc<Inner>);
 #[derive(Default)]
 pub(super) struct Inner {
     pub host: Host,
-    pub chips: RefCell<HashMap<String, ChipState>>,
+    pub chips: RefCell<HashMap<String, LegendChip>>,
     inspection: RefCell<Inspection>,
     pub scene: RefCell<Option<Scene>>,
+}
+
+pub(super) struct LegendChip {
+    pub state: ChipState,
+    pub target: String,
 }
 
 #[derive(Clone, Default)]
@@ -147,7 +152,7 @@ impl CapacityIndicatorState {
         self.0.scene.take();
         self.0.inspection.take();
         for chip in self.0.chips.take().into_values() {
-            chip.clear();
+            chip.state.clear();
         }
     }
 
@@ -168,7 +173,7 @@ impl CapacityIndicatorState {
         })?;
         let mut rebuild = false;
         for chip in self.0.chips.borrow().values() {
-            rebuild |= chip.poll(tx)?;
+            rebuild |= chip.state.poll(tx)?;
         }
         host.poll(tx, &s.scheme)?;
         if frame.is_some() || dim.is_some() {
@@ -285,6 +290,9 @@ impl CapacityIndicatorState {
         let focus = self.clone();
         let hover_key = key.to_owned();
         let focus_key = key.to_owned();
+        // FilterChip normally takes keyboard focus only. A pointer activation
+        // here also needs the legend's local Escape handler.
+        let chip = chip.focus_on_press();
         chip.chain_on_hover_change_handler(BoolHandler::any(move |inside, _| {
             let mut i = hover.0.inspection.borrow_mut();
             if inside {
@@ -316,6 +324,11 @@ impl CapacityIndicatorState {
                 && let Some(key) = scene.as_ref().and_then(|s| s.pick(point))
             {
                 press.toggle(key);
+                // Route keys to the same control as a chip tap. The read-only
+                // plot stays out of the Tab order and hover never moves focus.
+                if let Some(chip) = press.0.chips.borrow().get(key) {
+                    tx.focus(&chip.target, false);
+                }
             } else {
                 tx.live_only();
             }
@@ -360,24 +373,20 @@ impl CapacityIndicatorState {
         true
     }
 
-    pub(super) fn bind_card<S: 'static>(&self, card: El) -> El {
+    pub(super) fn bind_legend(&self, legend: El) -> El {
         let focus = self.clone();
         let key = self.clone();
-        let fallback = self.clone();
-        card.on_window_focus_handler(BoolHandler::any(move |focused, tx| {
-            if focused {
-                tx.live_only();
-                return;
-            }
-            let mut i = focus.0.inspection.borrow_mut();
-            i.hover = None;
-            i.focus = None;
-            i.pointer = None;
-        }))
-        .on_key_any(move |event, _| key.escape(event))
-        // A plot tap takes no focus. Let focused controls handle Escape first.
-        .on_menu_shortcut_fallback(move |_: &mut S, event, tx| {
-            fallback.0.host.visible(tx) && fallback.escape(event)
-        })
+        legend
+            .on_window_focus_handler(BoolHandler::any(move |focused, tx| {
+                if focused {
+                    tx.live_only();
+                    return;
+                }
+                let mut i = focus.0.inspection.borrow_mut();
+                i.hover = None;
+                i.focus = None;
+                i.pointer = None;
+            }))
+            .on_key_any(move |event, _| key.escape(event))
     }
 }

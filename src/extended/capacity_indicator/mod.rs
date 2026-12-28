@@ -140,8 +140,9 @@ type Usage<'a> = Box<dyn Fn(u64, u64) -> String + 'a>;
 type Category<'a> = Box<dyn Fn(&str, u64) -> String + 'a>;
 
 /// A read-only usage meter with interactive category inspection. The unused
-/// portion has no control. Hover or focus previews a category, activation pins
-/// it, and a second activation or Escape clears it.
+/// portion has no control. Hover or keyboard focus previews a category. Tapping
+/// a segment focuses its chip. Activation pins the category; repeat to unpin.
+/// Escape clears inspection while a legend chip has focus.
 pub struct CapacityIndicator<'a> {
     capacity: u64,
     segments: &'a [CapacitySegment],

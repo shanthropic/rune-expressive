@@ -55,7 +55,9 @@ Use a positive `u64` capacity and a unique, stable key per category. `view_with_
 
 ## Inspect a category
 
-Hover over a segment or use **Tab** to focus its [filter chip](/components/chips/). The readout previews the category and its count. Tap a segment or activate its chip to pin that category across layout changes. Repeat the action or press **Escape** to clear it. Only the pinned chip is checked. Use `enabled(false)` to disable inspection.
+Hover over a segment or use **Tab** to focus its [filter chip](/components/chips/). The readout previews the category and its count. Hover leaves keyboard focus where it is.
+
+Tap a segment or activate its chip to pin that category across layout changes. Tapping a segment focuses its chip. Only the pinned chip is checked. Repeat the action to unpin it, or press **Escape** while any chip in this legend has focus to clear inspection. Use `enabled(false)` to disable inspection.
 
 The read-only meter reports committed usage even while you preview a category. Rune’s web accessibility layer exposes this range as a progress bar. `format_value`, `format_usage` and `format_segment` control visible counts and phrases. If you localize `format_accessible_usage` or `format_accessible_segment`, include the exact integer counts. The indicator adds `unit` after each phrase.
 
