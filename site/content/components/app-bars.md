@@ -17,6 +17,36 @@ TopAppBar::new("Fox ridge")
 
 The title and subtitle align to the logical start by default. Add a leading control with `.navigation_icon(...)` and return an array of trailing controls from `.actions(...)`. Give each [icon button](/components/icon-buttons/) its own accessible name and retained interactions. Call `state.top.poll(tx)` in the [app poll hook](/get-started/#src-main-rs) to animate the single row's background. Its live color updates need no rebuild.
 
+## Adaptive actions
+
+Use [`AppBarRow`](/api/rune_expressive/components/app_bar/struct.AppBarRow.html) as the only child of the actions slot. Put the most useful actions first. When space runs out, **More options** opens a [vertical menu](/components/menus/) with the remaining actions in order. `max_item_count` includes the menu button. Without a cap, only the available width limits the row.
+
+Retain `actions: AppBarMenuState` alongside `top: TopAppBarScope`. Set `.overlay_target(AppBarMenuState::OVERLAY_TARGET)` once on the window root, outside scrolling content. Here `heart`, `map` and `share` are your icon builders, each taking a tint and a size in dp.
+
+```rust
+use rune_expressive::components::app_bar::{AppBarMenuState, AppBarRow, TopAppBar};
+
+TopAppBar::new("Fox ridge")
+    .actions(|cx| {
+        let actions = AppBarRow::new()
+            .max_item_count(2)
+            .toggleable_item("Save", state.saved, heart, |s: &mut State, value| {
+                s.saved = value;
+            })
+            .clickable_item("Map", map, |s| s.map_open = true)
+            .clickable_item("Share", share, |s| s.share_route())
+            .item_enabled(state.can_share);
+        [actions.view(cx, &state.actions).expect("valid action sizes")]
+    })
+    .view(cx, &state.top)
+```
+
+Return the rebuild flag from `state.actions.poll(tx)` alongside your other poll results. Call `state.actions.clear()` before removing, reordering or replacing actions. This closes the menu and gives the next row fresh keys so releasing a held press cannot activate its replacement. Keep the same keys when changing a toggle's checked state.
+
+Built-in actions close the menu after activation. For a custom pair, pass `custom_item` the full inline width, an inline builder and a menu builder. Call `dismiss()` on the supplied menu state when the custom action should close it.
+
+Use `available_extent(dp)` to leave extra room for a title. In a [floating toolbar](/components/floating-toolbars/), use one adaptive strip as the sole child of the leading, center or trailing group. The strip receives the space left after padding, the other groups and any companion button. For vertical placement use `view_vertical` and specify custom heights instead of widths.
+
 ## Flexible titles
 
 Use [`MediumFlexibleTopAppBar`](/api/rune_expressive/components/app_bar/struct.MediumFlexibleTopAppBar.html) or [`LargeFlexibleTopAppBar`](/api/rune_expressive/components/app_bar/struct.LargeFlexibleTopAppBar.html) for a title below the actions. Both collapse to a 64 dp row. A subtitle increases the expanded height from 112 to 136 dp for medium and from 120 to 152 dp for large.
