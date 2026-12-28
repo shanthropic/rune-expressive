@@ -454,7 +454,10 @@ function plotStyles() {
   const trend = librarySource('extended/trend_chart/mod')
   const grid = librarySource('extended/intensity_grid/mod')
   const capacity = librarySource('extended/capacity_indicator/mod')
+  const label = typeStyle('label_large')
   const axis = typeStyle('label_small')
+  const unit = typeStyle('body_small')
+  const value = typeStyle('headline_medium_emphasized')
   return `\n.preview .plot {
   ${previewColors('plot', ['primary_container', 'secondary', 'tertiary', 'outline', 'outline_variant', 'surface_container_highest'])};
   --plot-radius: ${corner('LARGE_INCREASED')};
@@ -472,6 +475,11 @@ function plotStyles() {
   --cell-gap: ${em(dimension(grid, 'GAP_DP'))};
   --segment-gap: ${em(dimension(capacity, 'GAP_DP'))};
   --segment-radius: ${corner('EXTRA_SMALL')};
+  --capacity-height: ${em(dimension(capacity, 'LINEAR_HEIGHT_DP'))};
+  --category-gap: ${em(dimension(capacity, 'CHIP_GAP_DP'))};
+  --capacity-value: ${value.weight} ${em(value.size)}/${value.lineHeight} var(--font-family);
+  --capacity-unit: ${unit.weight} ${em(unit.size)}/${unit.lineHeight} var(--font-family);
+  --capacity-label: ${label.weight} ${em(label.size)}/${label.lineHeight} var(--font-family);
 }\n`
 }
 
@@ -502,6 +510,13 @@ function intensityPreview() {
   return `<div class="plot"><div class="matrix">${grid.join('')}<span>Jun</span><span>Jul</span><span>Aug</span></div></div>`
 }
 
+function capacityPreview() {
+  return `<div class="plot"><div><strong>96 of 128</strong> <small>GB</small></div>
+    <div class="usage"><i></i><i></i><i></i><i></i></div>
+    <div class="categories"><span>Photos: 64</span><span>Apps: 24</span><span>Mail: 8</span></div>
+  </div>`
+}
+
 export const previewStyles = [
   controlStyles(), actionStyles(), listStyles(), menuStyles(),
   navigationStyles(), appBarStyles(), sheetStyles(), inputStyles(), plotStyles(),
@@ -512,6 +527,7 @@ export const extendedPreviews: Preview[] = [
   ['column-charts', 'ColumnChart', 'column_chart', columnPreview()],
   ['trend-charts', 'TrendChart', 'trend_chart', trendPreview()],
   ['intensity-grids', 'IntensityGrid', 'intensity_grid', intensityPreview()],
+  ['capacity-indicators', 'CapacityIndicator', 'capacity_indicator', capacityPreview()],
 ]
 export const materialPreviews: Preview[] = [
   ['buttons', 'Button', 'button', `<span>${icon('check')}Save</span><span>Cancel</span>`],

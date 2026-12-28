@@ -31,7 +31,7 @@
   --on-paint: var(--mtrl-sys-color-on-tertiary);
   --motif: url(../assets/bloom.svg);
 }
-:is(.intro .artwork, .tiles m-card):has(.extended-fabs, .lists, .wavy-progress, .toggle-buttons) {
+:is(.intro .artwork, .tiles m-card):has(.extended-fabs, .lists, .wavy-progress, .toggle-buttons, .capacity-indicators) {
   --paper: light-dark(#d4eaff, #243b57);
   --paint: light-dark(#255b99, #98c3ed);
   --on-paint: light-dark(white, #1d2a39);
@@ -93,6 +93,18 @@
 .plot .matrix { display: grid; grid-template-columns: repeat(13, minmax(0, var(--plot-cell))); justify-content: center; gap: var(--cell-gap); }
 .plot .matrix i { aspect-ratio: 1; border-radius: var(--segment-radius); background: color-mix(in srgb, var(--sample-primary) var(--intensity), var(--plot-surface-container-highest)); }
 .plot .matrix span { grid-column: span 4; font: var(--plot-axis); color: var(--sample-on-surface-variant); }
+.capacity-indicators .plot { font-size: min(1rem, 4cqi); }
+.plot strong { font: var(--capacity-value); }
+.plot small { font: var(--capacity-unit); color: var(--sample-on-surface-variant); }
+.plot .usage { display: grid; grid-template-columns: 64fr 24fr 8fr 32fr; gap: var(--segment-gap); height: var(--capacity-height); }
+.plot .usage i, .plot .categories span::before { background: var(--sample-primary); border-radius: var(--segment-radius); }
+.plot .usage i:first-child { border-start-start-radius: var(--plot-corner); border-end-start-radius: var(--plot-corner); }
+.plot .usage i:nth-child(2), .plot .categories span:nth-child(2)::before { background: var(--plot-secondary); }
+.plot .usage i:nth-child(3), .plot .categories span:nth-child(3)::before { background: var(--plot-tertiary); }
+.plot .usage i:last-child { border-start-end-radius: var(--plot-corner); border-end-end-radius: var(--plot-corner); background: var(--plot-outline-variant); }
+.plot .categories { display: flex; gap: var(--category-gap); color: var(--sample-on-surface-variant); }
+.plot .categories span { display: flex; align-items: center; gap: var(--cell-gap); font: var(--capacity-label); padding: var(--plot-spacing); border: 1px solid var(--plot-outline-variant); border-radius: var(--sample-corner); }
+.plot .categories span::before { content: ''; width: var(--plot-marker); aspect-ratio: 1; }
 .tiles .preview { min-height: 0; }
 /* Small illustrations scale down as a unit; keep the card title at reading size. */
 @container card (width < 17rem) { .tiles .preview { zoom: .82; } }
