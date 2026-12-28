@@ -452,7 +452,9 @@ function plotStyles() {
   const frame = librarySource('extended/visualization/frame')
   const columns = librarySource('extended/column_chart/defaults')
   const trend = librarySource('extended/trend_chart/mod')
+  const grid = librarySource('extended/intensity_grid/mod')
   const capacity = librarySource('extended/capacity_indicator/mod')
+  const axis = typeStyle('label_small')
   return `\n.preview .plot {
   ${previewColors('plot', ['primary_container', 'secondary', 'tertiary', 'outline', 'outline_variant', 'surface_container_highest'])};
   --plot-radius: ${corner('LARGE_INCREASED')};
@@ -465,7 +467,11 @@ function plotStyles() {
   --trend-line: ${dimension(trend, 'LINE_WIDTH')}px;
   --trend-guide: ${dimension(trend, 'GUIDE_WIDTH')}px;
   --plot-marker: ${em(dimension(trend, 'MARKER_SIZE'))};
+  --plot-cell: ${em(dimension(grid, 'MIN_SQUARE_DP'))};
+  --plot-axis: ${axis.weight} ${em(axis.size)}/${axis.lineHeight} var(--font-family);
+  --cell-gap: ${em(dimension(grid, 'GAP_DP'))};
   --segment-gap: ${em(dimension(capacity, 'GAP_DP'))};
+  --segment-radius: ${corner('EXTRA_SMALL')};
 }\n`
 }
 
@@ -486,6 +492,16 @@ function trendPreview() {
   </div></div>`
 }
 
+function intensityPreview() {
+  // Thirteen weeks starting on Monday, June 1, 2026.
+  const grid = Array.from({ length: 13 * 7 }, (_, i) => {
+    const day = 151 + Math.floor(i / 13) + (i % 13) * 7
+    const count = Math.max(0, (day * 17 + day * day * 3 + Math.floor(day / 7) * 11) % 23 - 6)
+    return `<i style="--intensity:${Math.ceil(count / 4) * 25}%"></i>`
+  })
+  return `<div class="plot"><div class="matrix">${grid.join('')}<span>Jun</span><span>Jul</span><span>Aug</span></div></div>`
+}
+
 export const previewStyles = [
   controlStyles(), actionStyles(), listStyles(), menuStyles(),
   navigationStyles(), appBarStyles(), sheetStyles(), inputStyles(), plotStyles(),
@@ -495,6 +511,7 @@ export type Preview = [key: string, symbol: string, module: string, preview: str
 export const extendedPreviews: Preview[] = [
   ['column-charts', 'ColumnChart', 'column_chart', columnPreview()],
   ['trend-charts', 'TrendChart', 'trend_chart', trendPreview()],
+  ['intensity-grids', 'IntensityGrid', 'intensity_grid', intensityPreview()],
 ]
 export const materialPreviews: Preview[] = [
   ['buttons', 'Button', 'button', `<span>${icon('check')}Save</span><span>Cancel</span>`],

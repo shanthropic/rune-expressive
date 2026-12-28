@@ -19,7 +19,7 @@
   --on-paint: light-dark(white, #172d23);
   --motif: url(../assets/wave.svg);
 }
-:is(.intro .artwork, .tiles m-card):has(.text-fields, .split-buttons, .switches, .bottom-sheets, .floating-toolbars, .navigation-rail) {
+:is(.intro .artwork, .tiles m-card):has(.text-fields, .split-buttons, .switches, .bottom-sheets, .floating-toolbars, .navigation-rail, .intensity-grids) {
   --paper: light-dark(#ffe2cd, #503636);
   --paint: light-dark(#934720, #efb18d);
   --on-paint: light-dark(white, #392820);
@@ -90,6 +90,9 @@
   width: var(--plot-marker); aspect-ratio: 1; border-radius: 50%; background: var(--sample-primary);
   box-shadow: 0 0 0 var(--segment-gap) var(--sample-surface-container-low);
 }
+.plot .matrix { display: grid; grid-template-columns: repeat(13, minmax(0, var(--plot-cell))); justify-content: center; gap: var(--cell-gap); }
+.plot .matrix i { aspect-ratio: 1; border-radius: var(--segment-radius); background: color-mix(in srgb, var(--sample-primary) var(--intensity), var(--plot-surface-container-highest)); }
+.plot .matrix span { grid-column: span 4; font: var(--plot-axis); color: var(--sample-on-surface-variant); }
 .tiles .preview { min-height: 0; }
 /* Small illustrations scale down as a unit; keep the card title at reading size. */
 @container card (width < 17rem) { .tiles .preview { zoom: .82; } }
