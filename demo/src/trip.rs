@@ -1,8 +1,10 @@
 use rune::{Cx, El, Tx, icon, row};
 use rune_expressive::{
-    AppBarMenuState, AppBarRow, ButtonInteractions, ChipState, ColorScheme, ElevatedFilterChip,
-    FilterChip, FloatingToolbarState, HorizontalFloatingToolbar, InputChip, RippleError,
-    ScrollField, ScrollFieldDefaults, ScrollFieldState, ToggleButton, VerticalButtonGroup,
+    AppBarMenuState, AppBarRow, Button, ButtonInteractions, ChipState, ColorScheme,
+    ElevatedFilterChip, FilterChip, FloatingToolbarState, HorizontalFloatingToolbar, InputChip,
+    RippleError, ScrollField, ScrollFieldDefaults, ScrollFieldState, TimeInput, TimePicker,
+    TimePickerDisplayMode, TimePickerLayoutType, TimePickerState, TimeScroll, ToggleButton,
+    VerticalButtonGroup,
 };
 
 use super::{PANEL_INSET, State, control_label, demo_error, glyphs, panel};
@@ -18,6 +20,9 @@ pub(super) struct Controls {
     actions: AppBarMenuState,
     compact: bool,
     distance: ScrollFieldState,
+    clock: TimePickerState,
+    mode: TimePickerDisplayMode,
+    mode_button: ButtonInteractions,
 }
 
 impl Controls {
@@ -33,6 +38,9 @@ impl Controls {
             actions: AppBarMenuState::new(),
             compact: false,
             distance: ScrollFieldState::new(50, 14),
+            clock: TimePickerState::new(9, 30, true),
+            mode: TimePickerDisplayMode::Scroll,
+            mode_button: Default::default(),
         }
     }
 
@@ -43,6 +51,8 @@ impl Controls {
         changed |= self.toolbar.poll(tx).map_err(demo_error)?;
         changed |= self.actions.poll(tx).map_err(demo_error)?;
         changed |= self.distance.poll(tx).map_err(demo_error)?;
+        changed |= self.clock.poll(tx).map_err(demo_error)?;
+        changed |= self.mode_button.poll_button(tx).map_err(demo_error)?;
         Ok(changed)
     }
 
@@ -55,6 +65,8 @@ impl Controls {
         self.toolbar.clear();
         self.actions.clear();
         self.distance.clear();
+        self.clock.clear();
+        self.mode_button.clear();
     }
 }
 
@@ -231,4 +243,40 @@ pub(super) fn distance(
             .child(wheel)
             .child(control_label(cx, "km")),
     ))
+}
+pub(super) fn time(
+    s: &State,
+    cx: &Cx<State>,
+    colors: &ColorScheme,
+    width: f32,
+) -> Result<El, RippleError> {
+    use TimePickerDisplayMode::*;
+    let trip = &s.trip;
+    let (label, next) = match trip.mode {
+        Scroll => ("Type time", Input),
+        Input => ("Use dial", Picker),
+        Picker => ("Scroll time", Scroll),
+    };
+    let switch = Button::filled_tonal(label)
+        .enabled(s.enabled)
+        .view_with_interactions(cx, &trip.mode_button, move |s| {
+            s.trip.clock.clear();
+            s.trip.mode = next;
+        })?;
+    let access: fn(&mut State) -> &mut TimePickerState = |s| &mut s.trip.clock;
+    let clock = match trip.mode {
+        Scroll => TimeScroll::new().view(cx, &trip.clock, access)?,
+        Input => TimeInput::new().view(cx, &trip.clock, access)?,
+        Picker => TimePicker::new()
+            .layout_type(TimePickerLayoutType::Vertical)
+            .view(cx, &trip.clock, access)?,
+    };
+    let clock = if s.enabled {
+        clock
+    } else {
+        clock.disabled(true).inert().opacity(0.38)
+    };
+    Ok(panel(colors, "24", "Time picker", width, Some(switch))
+        .fill(colors.surface_container)
+        .child(clock))
 }

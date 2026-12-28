@@ -979,7 +979,8 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(trip::toggles(s, cx, scheme, width).map_err(demo_error)?)
         .child(trip::chips(s, cx, scheme, width).map_err(demo_error)?)
         .child(trip::toolbar(s, cx, scheme, width).map_err(demo_error)?)
-        .child(trip::distance(s, cx, scheme, width).map_err(demo_error)?))
+        .child(trip::distance(s, cx, scheme, width).map_err(demo_error)?)
+        .child(trip::time(s, cx, scheme, width).map_err(demo_error)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
