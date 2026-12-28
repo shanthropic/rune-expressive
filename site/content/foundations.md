@@ -17,6 +17,8 @@ MaterialExpressiveTheme::provide(&state.theme, &state.scope, cx, |cx| {
 
 Use pairs like `surface` and `on_surface` for a background and its content. For dark mode, provide `MaterialExpressiveTheme::default().with_color_scheme(ColorScheme::dark())`. Retain one `SurfaceScope` per surface to resolve content color and accumulated tonal elevation.
 
+To follow the system, choose between two retained themes with `cx.system_dark()` and reuse the same `ThemeScope`. In the [playground](/playground/), the theme button lets you compare both palettes without resetting your examples.
+
 ## Typography
 
 `rune_expressive::text` uses the active body style. For a partial `TextStyleOverride`, `None` inherits the value. Raw Rune text needs explicit styling.

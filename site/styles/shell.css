@@ -1,0 +1,108 @@
+@font-face { font-family: Inter; font-weight: 400; src: url(../playground/Inter-Regular.ttf); font-display: swap; }
+@font-face { font-family: Inter; font-weight: 500; src: url(../playground/Inter-Medium.ttf); font-display: swap; }
+@font-face { font-family: Inter; font-weight: 600; src: url(../playground/Inter-SemiBold.ttf); font-display: swap; }
+
+:root {
+  color-scheme: light;
+  --surface: var(--mtrl-sys-color-surface);
+  --panel: var(--mtrl-sys-color-surface-container);
+  --selected: var(--mtrl-sys-color-secondary-container);
+  --on-selected: var(--mtrl-sys-color-on-secondary-container);
+  --ink: var(--mtrl-sys-color-on-surface);
+  --muted: var(--mtrl-sys-color-on-surface-variant);
+  --accent: var(--mtrl-sys-color-primary);
+  --on-accent: var(--mtrl-sys-color-on-primary);
+  --gutter: clamp(16px, 2vw, 32px);
+  --radius: clamp(26px, 3vw, 44px);
+  --hover: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  --bar-size: calc(72px + env(safe-area-inset-top));
+  --font-family: Inter, system-ui, sans-serif;
+  --mtrl-ref-typeface-brand: var(--font-family);
+  --mtrl-ref-typeface-plain: var(--font-family);
+  background: var(--surface);
+  color: var(--ink);
+  scroll-padding-block-start: calc(var(--bar-size) + 1rem);
+}
+:root[data-theme-mode=dark] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme-mode]) { color-scheme: dark; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, h1, h2, h3, p, pre { margin: 0; }
+body { font: 100%/1.55 var(--font-family); overflow-wrap: anywhere; }
+::selection { color: var(--on-selected); background: var(--selected); }
+:where(a:not(.mtrl-button)) { text-decoration: none; color: inherit; }
+/* Change link labels and their fills in the same frame during theme switches. */
+a.mtrl-button { transition-property: border-radius; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+main:focus { outline: none; }
+.icon { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.skip { position: fixed; top: 0; left: var(--gutter); z-index: 4; padding: .5rem; background: var(--surface); transform: translateY(-125%); }
+.skip:focus { top: var(--gutter); transform: none; }
+
+/* Keep window scrolling and fragment navigation in the same flow. */
+m-app-bar { display: block; position: sticky; top: 0; z-index: 3; background: var(--surface); }
+m-app-bar::part(top-app-bar) { position: static; padding: env(safe-area-inset-top) var(--gutter) 0 24px; height: var(--bar-size); }
+m-app-bar::part(leading) { gap: 24px; margin-inline-end: 0; min-width: 0; }
+m-app-bar::part(trailing) { flex: none; }
+m-app-bar::part(headline) { display: none; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font: 600 1.2rem/1.2 var(--font-family); letter-spacing: -.035em; white-space: nowrap; }
+.brand rect { fill: var(--accent); }
+.brand path { fill: var(--on-accent); }
+.context { display: flex; align-items: center; gap: 12px; min-width: 0; margin-inline-start: -10px; font-weight: 500; line-height: 1.2; letter-spacing: -.02em; }
+.context .icon { width: 16px; height: 16px; color: var(--muted); }
+.context:hover { color: var(--accent); }
+.repository { gap: 6px; color: var(--muted); }
+.repository .icon { width: 16px; height: 16px; }
+.layout { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.page { grid-column: 2; width: min(100%, 88rem); padding: 10px var(--gutter) 0; margin-inline: auto; container: page / inline-size; }
+#primary { position: sticky; top: var(--bar-size); height: calc(100dvh - var(--bar-size)); }
+#primary::part(navigation-rail) { padding-top: 12px; }
+#primary:not([expanded])::part(items) { gap: 8px; }
+#primary:not([expanded])::part(label) { inset-inline-start: 4px; inline-size: 88px; letter-spacing: normal; }
+.fallback { display: none; }
+.fallback nav { display: grid; padding: 8px 0; }
+.fallback a, .fallback summary { padding: .6rem var(--gutter); cursor: pointer; }
+.fallback [aria-current] { background: var(--selected); color: var(--on-selected); }
+/* A browser without declarative shadow DOM leaves the template in light DOM. */
+#primary:has(> template) { display: none; }
+#primary:has(> template) + .fallback { display: block; }
+#search { width: clamp(20rem, 34vw, 31rem); margin-inline-end: -12px; }
+#open-search { display: none; }
+#theme { --mtrl-icon-button-selected-color: var(--muted); }
+@media (prefers-contrast: more) { :root { --hover: var(--mtrl-sys-color-surface-container-high); } }
+#search::part(input) { letter-spacing: normal; }
+#search:not([open])::part(container)::after {
+  content: '/' / ''; margin-inline-end: 14px;
+  width: 24px; text-align: center; font: 500 .875rem/24px var(--font-family); color: var(--muted);
+}
+#search::part(suggestions)::before { content: var(--search-message, none); display: block; padding: 1rem; white-space: normal; }
+footer { padding: 1.25rem 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 24px; font-size: .875rem; color: var(--muted); }
+footer span { margin-inline-end: auto; }
+footer a { display: inline-flex; align-items: center; min-height: 44px; gap: 6px; }
+footer .icon { width: 1.1em; height: 1.1em; }
+footer a:hover { text-decoration: underline; }
+
+@media (max-width: 67rem) {
+  .brand:has(+ .context:not([hidden])) span { display: none; }
+  .context { white-space: normal; }
+}
+@media (max-width: 47rem) {
+  :root { --bar-size: calc(64px + env(safe-area-inset-top)); }
+  .layout { display: block; }
+  #primary:not([layout=modal]) { display: none; }
+  #primary[layout=modal] { position: static; height: 0; }
+  .fallback { display: block; }
+  m-app-bar::part(top-app-bar) { padding-inline: 6px 10px; }
+  m-app-bar::part(leading), m-app-bar::part(trailing) { gap: 4px; }
+  .brand { font-size: 1.05rem; gap: 7px; }
+  .brand svg { width: 28px; height: 28px; }
+  .context { margin-inline: 6px; }
+  .context .icon { display: none; }
+  .repository { display: none; }
+  #open-search:not([hidden]) { display: inline-flex; }
+  #search:not([open]) { display: none; }
+  #search[open] { position: absolute; }
+}
+@media (max-width: 22rem) { .brand, .context { font-size: .925rem; } }
+@media (max-width: 19rem) { .brand span { display: none; } }
+@container page (width < 32rem) { footer span { flex-basis: 100%; } }

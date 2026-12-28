@@ -1,42 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 500" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 500" fill="none">
   <defs>
+    <style>
+      .night { display: none; }
+      @media (prefers-color-scheme: dark) {
+        .night { display: inline; }
+        .cloud { fill: #50418b; }
+        .ribbon { stroke: #7965c3; }
+        .orbit { stroke: #aea0e6; }
+        .dots { fill: #86d2bd; }
+        .star { fill: #f3ce78; }
+        .shadow { fill: #211e30; }
+        .letter { fill: #bbaaf0; }
+        .shine { stroke: #eee9ff; }
+        .letter-dot { fill: #efbf64; }
+        .flower { fill: #e990b3; }
+        .stars { fill: #f5e7c8; }
+        .wave { stroke: #ed9e70; }
+      }
+    </style>
     <path id="spark" d="M0-50C7-15 15-7 46 0 15 7 7 15 0 50-7 15-15 7-46 0-15-7-7-15 0-50Z"/>
     <path id="rune" fill-rule="evenodd" d="M-130 109v-216q0-55 58-55h87c82 0 127 42 127 105 0 47-24 76-61 92l52 49c57 54-20 121-69 67l-87-95v53c0 74-107 74-107 0ZM-26-59q0 32 31 32h4c46 0 46-64 0-64H5q-31 0-31 32Z"/>
     <g id="eye"><ellipse rx="11" ry="27"/></g>
     <rect id="bar" x="-24" y="-116" width="48" height="232" rx="24"/>
   </defs>
-  <path fill="#ded7ff" d="M0 0h660v500H0z"/>
-  <path d="M-36 276C165 63 302 429 706 102" stroke="#fff9f2" stroke-width="110"/>
-  <path d="M570-22C714 20 588 174 402 98 183 8-57 114 26 338c66 175 272 94 402 31 120-58 175 51 299 23" stroke="#241935" stroke-width="4.5"/>
-  <g transform="translate(66 61) rotate(29)" fill="#ff9362">
-    <rect x="-98" y="-30" width="196" height="60" rx="30"/>
-    <circle cx="-4" r="12" fill="#321438"/>
-    <circle cx="33" r="12" fill="#321438"/>
-    <circle cx="70" r="12" fill="#321438"/>
+  <path class="cloud" d="M150 350C27 313 68 192 195 176 132 74 289 4 380 90 455-1 610 79 568 183 724 184 732 341 577 343 600 447 450 493 370 410 286 502 126 466 150 350Z" fill="#c4b5ff"/>
+  <path class="ribbon" d="M88 316C77 155 379 428 631 177" stroke="#fff9f2" stroke-width="96" stroke-linecap="round"/>
+  <ellipse class="orbit" cx="358" cy="246" rx="324" ry="162" transform="rotate(-22 358 246)" stroke="#312058" stroke-width="4"/>
+  <g class="dots" transform="translate(101 114) rotate(27)" fill="#ff9362">
+    <rect x="-74" y="-28" width="148" height="56" rx="28"/>
+    <circle cx="-38" r="11" fill="#321438"/>
+    <circle r="11" fill="#321438"/>
+    <circle cx="38" r="11" fill="#321438"/>
   </g>
-  <g transform="translate(506 129) rotate(13) scale(.91)" fill="#ffdb52">
+  <g class="star" transform="translate(534 144) rotate(13) scale(.83)" fill="#ffdb52">
     <path d="M-26-120Q0-187 26-120C42-59 57-43 118-25Q191 0 118 25C57 43 42 59 26 120Q0 187-26 120C-42 59-57 43-118 25Q-191 0-118-25C-57-43-42-59-26-120Z"/>
     <g fill="#241935" transform="translate(0 -2) scale(.7)">
       <use href="#eye" x="-27"/><use href="#eye" x="27"/>
     </g>
   </g>
-  <g transform="translate(245 237) rotate(-12) scale(1.06)">
-    <use href="#rune" y="16" x="-9" fill="#241935"/>
-    <use href="#rune" fill="#5c3ad6"/>
-    <path d="M-101-105q0-28 27-28h33" stroke="#b5a9ff" stroke-width="10" stroke-linecap="round"/>
-    <circle cx="97" cy="115" r="32" fill="#ffcf4b"/>
+  <g transform="translate(310 226) rotate(-12) scale(1.04)">
+    <use class="shadow" href="#rune" y="16" x="-9" fill="#241935"/>
+    <use class="letter" href="#rune" fill="#5c3ad6"/>
+    <path class="shine" d="M-101-105q0-28 27-28h33" stroke="#b5a9ff" stroke-width="10" stroke-linecap="round"/>
+    <circle class="letter-dot" cx="97" cy="115" r="32" fill="#ffcf4b"/>
   </g>
-  <g transform="translate(525 361) rotate(14)" fill="#ff8fbe">
+  <g class="flower" transform="translate(565 350) rotate(14) scale(.90)" fill="#ff8fbe">
     <use href="#bar"/><use href="#bar" transform="rotate(45)"/>
     <use href="#bar" transform="rotate(90)"/><use href="#bar" transform="rotate(135)"/>
     <circle r="26" fill="#261734"/>
   </g>
-  <g fill="#241935">
-    <use href="#spark" transform="translate(356 43) scale(.6)"/>
-    <use href="#spark" transform="translate(384 67) scale(.26)"/>
-    <use href="#spark" transform="translate(85 420) scale(.86)"/>
-    <use href="#spark" transform="translate(124 447) scale(.37)"/>
-    <use href="#spark" transform="translate(604 235) scale(.55)"/>
+  <g class="stars" fill="#241935">
+    <use href="#spark" transform="translate(393 48) scale(.6)"/>
+    <use href="#spark" transform="translate(421 72) scale(.26)"/>
+    <use href="#spark" transform="translate(117 373) scale(.86)"/>
+    <use href="#spark" transform="translate(155 403) scale(.37)"/>
+    <use href="#spark" transform="translate(667 241) scale(.62)"/>
+    <g class="night">
+      <use href="#spark" transform="translate(50 202) scale(.27)"/>
+      <use href="#spark" transform="translate(668 83) scale(.35)"/>
+      <use href="#spark" transform="translate(87 447) scale(.2)"/>
+      <circle cx="132" cy="42" r="4"/><circle cx="16" cy="300" r="3"/>
+      <circle cx="632" cy="41" r="3"/><circle cx="686" cy="380" r="5"/>
+      <circle cx="221" cy="472" r="4"/><circle cx="491" cy="465" r="3"/>
+    </g>
   </g>
-  <path d="M176 524c32-57 51-60 85-42s57 12 81-17 44-23 79 18" stroke="#ff8553" stroke-width="28" stroke-linecap="round"/>
+  <path class="wave" d="M258 456q21-29 44-10t46-9 45-9 44-11" stroke="#ff8553" stroke-width="24" stroke-linecap="round"/>
 </svg>
