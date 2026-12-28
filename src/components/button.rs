@@ -196,6 +196,17 @@ pub(super) fn button_label<S: 'static>(
         .apply_to(cx, label, style.font, foreground)
 }
 
+// Rune's max_lines(1) also ellipsizes horizontal overflow. Limit only hard
+// breaks in a compressible row, leaving the full accessible label on the target.
+pub(super) fn group_label(mut label: String) -> El {
+    if let Some(end) = label.find([
+        '\r', '\n', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+    ]) {
+        label.truncate(end);
+    }
+    text(label).nowrap()
+}
+
 /// Resting and pressed shapes. The active theme supplies both by default.
 /// Logical corners retain their percentage sizes until the visual is measured.
 #[derive(Clone, Debug, PartialEq)]
@@ -485,15 +496,8 @@ impl Button {
     pub(super) fn in_group(mut self, shapes: Option<ButtonShapes>, checked: Option<bool>) -> Self {
         self.shapes = self.shapes.or(shapes);
         self.group_checked = checked;
-        if let ButtonContent::Label(mut label) = self.content {
+        if let ButtonContent::Label(label) = self.content {
             self.semantic_label.get_or_insert_with(|| label.clone());
-            // Rune's max_lines(1) also ellipsizes horizontal overflow. Limit only
-            // hard breaks here and leave the full accessible label on the target.
-            if let Some(end) = label.find([
-                '\r', '\n', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
-            ]) {
-                label.truncate(end);
-            }
             self.content = ButtonContent::GroupLabel(label);
         }
         self
@@ -683,7 +687,7 @@ impl Button {
         };
         let content = match self.content {
             ButtonContent::Label(value) => label(text(value).wrap_anywhere().shrink()),
-            ButtonContent::GroupLabel(value) => label(text(value).nowrap()),
+            ButtonContent::GroupLabel(value) => label(group_label(value)),
             ButtonContent::Custom(content) => content,
         };
         let button = ButtonFace {
