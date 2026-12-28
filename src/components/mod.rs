@@ -18,4 +18,5 @@ pub mod surface;
 pub mod switch;
 pub mod text;
 pub mod text_field;
+pub mod toggle_button;
 pub mod wavy_progress;

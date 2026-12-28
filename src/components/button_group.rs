@@ -19,6 +19,7 @@ use rune::{Color, Cx, Direction, El, Spring, Tx, row};
 
 use super::button::{Button, ButtonInteractions, ButtonShapes};
 use super::icon_button::IconButton;
+use super::toggle_button::{ToggleButton, ToggleButtonShapes, ToggleLayout};
 use crate::interaction::{
     PressInteraction, PressInteractionReceiver, RippleError, RippleInteraction,
 };
@@ -42,6 +43,11 @@ impl ButtonGroupDefaults {
     /// Full outer ends, small inner corners and extra-small pressed inner corners.
     /// A single visible item has two outer ends. Checked items rest fully rounded.
     pub fn connected_shapes(index: usize, count: usize, checked: bool) -> ButtonShapes {
+        Self::connected_toggle_shapes(index, count).resolve(checked)
+    }
+
+    /// All three horizontal endpoints, in logical start/end order.
+    pub fn connected_toggle_shapes(index: usize, count: usize) -> ToggleButtonShapes {
         let shape = |inner: CornerSize| {
             let start = if index == 0 {
                 CornerSize::FULL
@@ -58,13 +64,10 @@ impl ButtonGroupDefaults {
                 treatment: CornerTreatment::Rounded,
             })
         };
-        ButtonShapes {
-            shape: if checked {
-                Shape::CornerBased(CornerBasedShape::FULL)
-            } else {
-                shape(CornerSize::SMALL)
-            },
+        ToggleButtonShapes {
+            shape: shape(CornerSize::SMALL),
             pressed_shape: shape(CornerSize::EXTRA_SMALL),
+            checked_shape: Shape::CornerBased(CornerBasedShape::FULL),
         }
     }
 }
@@ -117,6 +120,30 @@ pub struct ButtonGroupSlot<'a> {
 }
 
 impl ButtonGroupSlot<'_> {
+    /// A controlled toggle with the group's width, press source and connected
+    /// corners. An explicit item selection overrides the button's checked value.
+    pub fn toggle_button<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        mut button: ToggleButton<'_>,
+        on_change: impl Fn(&mut S, bool) + 'static,
+    ) -> Result<El, RippleError> {
+        button.checked = self.checked.unwrap_or(button.checked);
+        let mut shapes = self.shapes;
+        if let Some(shapes) = &mut shapes
+            && self.checked.is_none()
+            && button.checked
+        {
+            shapes.shape = Shape::CornerBased(CornerBasedShape::FULL);
+        }
+        button.width(self.width_dp).view_inner(
+            cx,
+            Some(self.interactions),
+            ToggleLayout::Row(shapes.as_ref()),
+            on_change,
+        )
+    }
+
     /// Applies the group's width and shapes to both the button and its indication.
     /// Built-in labels show their first line without an ellipsis and can draw into
     /// the padding up to the button's clip. The accessible label stays intact.

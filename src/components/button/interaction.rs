@@ -408,7 +408,11 @@ impl ButtonInteractions {
             Some(layout) => (layout.configuration, layout.explicit.clone()),
             None => (spec.resolve_ripple(cx, &theme.color_scheme), None),
         };
-        let text_toggle = spec.checked.is_some() && spec.sizing == ButtonSizing::ExactWidth;
+        let text_toggle = spec.checked.is_some()
+            && matches!(
+                spec.sizing,
+                ButtonSizing::Intrinsic | ButtonSizing::ExactWidth
+            );
         let layout = ButtonLayout {
             size: self.visual_size(spec.size, spec.sizing.exact_width()),
             exact_width: spec.sizing.exact_width(),

@@ -16,6 +16,7 @@
 
 use rune::{Color, Cx, El, TextStyle, el, text};
 
+use super::toggle_button::{ToggleButtonDefaults, ToggleButtonStyle};
 use crate::color::material_copy_alpha;
 use crate::elevation::Elevation;
 use crate::interaction::{RippleError, RippleLayout};
@@ -247,20 +248,13 @@ impl ButtonDefaults {
 
     /// `ButtonDefaults.shapesFor` at each of the five token heights.
     pub fn shapes_for(size: ButtonSize, shapes: &Shapes) -> ButtonShapes {
-        Self::shapes_for_state(size, shapes, false)
-    }
-
-    fn shapes_for_state(size: ButtonSize, shapes: &Shapes, checked: bool) -> ButtonShapes {
-        // ToggleButtonDefaults.shapesFor uses SelectedContainerShapeSquare for
-        // small and ContainerShapeSquare for the other four checked sizes.
-        let (pressed, selected) = match size {
-            ButtonSize::ExtraSmall | ButtonSize::Small => (ShapeRole::Small, ShapeRole::Medium),
-            ButtonSize::Medium => (ShapeRole::Medium, ShapeRole::Large),
-            ButtonSize::Large | ButtonSize::ExtraLarge => (ShapeRole::Large, ShapeRole::ExtraLarge),
-        };
         ButtonShapes {
-            shape: shapes.get(if checked { selected } else { ShapeRole::Full }),
-            pressed_shape: shapes.get(pressed),
+            shape: shapes.get(ShapeRole::Full),
+            pressed_shape: shapes.get(match size {
+                ButtonSize::ExtraSmall | ButtonSize::Small => ShapeRole::Small,
+                ButtonSize::Medium => ShapeRole::Medium,
+                ButtonSize::Large | ButtonSize::ExtraLarge => ShapeRole::Large,
+            }),
         }
     }
 
@@ -586,30 +580,21 @@ impl Button {
         if let Some(colors) = self.colors {
             return colors.resolve(self.enabled);
         }
-        match (self.style, self.group_checked) {
-            // ToggleButton.kt uses DisabledOutlineColor for the outlined fill
-            // even when checked, and the same disabled colors for both states.
-            (style, Some(_)) if !self.enabled && style != ButtonStyle::Text => {
-                let container = if style == ButtonStyle::Outlined {
-                    scheme.outline_variant
-                } else {
-                    scheme.on_surface
-                };
-                (
-                    material_copy_alpha(container, 0.10),
-                    material_copy_alpha(scheme.on_surface_variant, 0.38),
-                )
-            }
-            (ButtonStyle::Filled, Some(false)) => {
-                (scheme.surface_container, scheme.on_surface_variant)
-            }
-            (ButtonStyle::FilledTonal, Some(true)) => (scheme.secondary, scheme.on_secondary),
-            (ButtonStyle::Elevated, Some(true)) => (scheme.primary, scheme.on_primary),
-            (ButtonStyle::Outlined, Some(true)) => {
-                (scheme.inverse_surface, scheme.inverse_on_surface)
-            }
-            _ => ButtonColors::for_style(self.style, scheme).resolve(self.enabled),
+        if let Some(checked) = self.group_checked {
+            let style = match self.style {
+                ButtonStyle::Filled => ToggleButtonStyle::Filled,
+                ButtonStyle::Elevated => ToggleButtonStyle::Elevated,
+                ButtonStyle::FilledTonal => ToggleButtonStyle::FilledTonal,
+                ButtonStyle::Outlined => ToggleButtonStyle::Outlined,
+                ButtonStyle::Text => {
+                    return ButtonColors::for_style(self.style, scheme).resolve(self.enabled);
+                }
+            };
+            return ToggleButtonDefaults::colors(style, scheme)
+                .resolve(checked)
+                .resolve(self.enabled);
         }
+        ButtonColors::for_style(self.style, scheme).resolve(self.enabled)
     }
 
     fn view_inner<S: 'static>(
@@ -694,7 +679,11 @@ impl Button {
             enabled: self.enabled,
             colors,
             shapes: self.shapes.unwrap_or_else(|| {
-                ButtonDefaults::shapes_for_state(self.size, &theme.shapes, checked_toggle)
+                if checked_toggle {
+                    ToggleButtonDefaults::shapes_for(self.size, &theme.shapes).resolve(true)
+                } else {
+                    ButtonDefaults::shapes_for(self.size, &theme.shapes)
+                }
             }),
             elevation: ButtonDefaults::elevation(self.style),
             // Keep a zero-width endpoint for the retained outline, including
