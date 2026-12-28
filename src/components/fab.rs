@@ -8,18 +8,16 @@
 //! pin. [`SmallExtendedFloatingActionButton`],
 //! [`MediumExtendedFloatingActionButton`] and
 //! [`LargeExtendedFloatingActionButton`] provide text or text-and-icon extended
-//! FABs. Material 3 FABs use a fixed shape and animate only their elevation;
+//! FABs. Material 3 FABs use a fixed shape and animated elevation;
 //! [`ButtonInteractions`] supplies the shared ripple, hover, focus and
 //! elevation lifecycle. Keep one interaction value per action and poll it from
-//! the app hook.
+//! the app hook. Retain [`ExtendedFloatingActionButtonExpansion`] for the
+//! text-and-icon transition.
 //!
 //! Rune's box shadow approximates the Android platform shadow. A fill alone
 //! does not clip children or supply a matching shadow caster; see
-//! [`crate::shape`] for custom outline limits. The text-and-icon overload's
-//! `expanded` flag swaps directly between expanded and collapsed content
-//! because the builder retains no transition state for the upstream width and
-//! alpha motion. The optional `enabled` builder is an adapter extension;
-//! AndroidX FABs have no disabled parameter.
+//! [`crate::shape`] for custom outline limits. The optional `enabled` builder
+//! is an adapter extension; AndroidX FABs have no disabled parameter.
 
 use rune::{Color, Cx, Direction, El, el, text};
 
@@ -31,13 +29,16 @@ use crate::color::{ColorScheme, material_copy_alpha};
 use crate::elevation::{AbsoluteTonalElevation, Elevation, apply_tonal_elevation};
 use crate::interaction::RippleError;
 use crate::layout::MinimumInteractiveComponentSize;
+use crate::motion::poll_after_build;
 use crate::shape::{LayoutDirection, Shape, ShapeRole, Shapes};
 use crate::theme::{SurfaceScope, TextStyleScope, ThemeValues};
 
 mod menu;
+mod motion;
 mod toggle;
 pub use menu::FloatingActionButtonMenu;
 pub use menu::FloatingActionButtonMenuItem;
+pub use motion::ExtendedFloatingActionButtonExpansion;
 pub use toggle::FloatingActionButtonAlignment;
 pub use toggle::ToggleFloatingActionButton;
 pub use toggle::ToggleFloatingActionButtonDefaults;
@@ -303,6 +304,8 @@ pub(super) struct FabStyle {
     pub elevation: Option<FloatingActionButtonElevation>,
     pub shape: Option<Shape>,
     pub minimum_interactive_size: bool,
+    expansion: Option<ExtendedFloatingActionButtonExpansion>,
+    available_width_dp: Option<f32>,
 }
 
 impl FabStyle {
@@ -314,6 +317,8 @@ impl FabStyle {
             elevation: None,
             shape: None,
             minimum_interactive_size: true,
+            expansion: None,
+            available_width_dp: None,
         }
     }
 
@@ -381,6 +386,14 @@ impl FabStyle {
         content: El,
         on_press: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
+        let pending = self.motion_pending();
+        let wake = |root: El| {
+            if pending {
+                root.child(poll_after_build())
+            } else {
+                root
+            }
+        };
         let theme = ThemeValues::current(cx);
         let scheme = &theme.color_scheme;
         let colors = self
@@ -400,13 +413,19 @@ impl FabStyle {
         }
         .max(FloatingActionButtonDefaults::minimum_interactive_size_dp());
         let [width, height] = FloatingActionButtonDefaults::container_size_dp(self.size);
-        let mut target = el()
-            .label(label)
-            .w_fit()
-            .h_fit()
-            .shrink()
-            .min_w(minimum.max(width))
-            .min_h(minimum.max(height));
+        let min_width = if self.expansion.is_some() {
+            minimum
+        } else {
+            minimum.max(width)
+        };
+        let bounds = || {
+            el().w_fit()
+                .h_fit()
+                .shrink()
+                .min_w(min_width)
+                .min_h(minimum.max(height))
+        };
+        let mut target = bounds().label(label);
         if self.enabled {
             target = target.on_press(on_press);
         }
@@ -418,7 +437,7 @@ impl FabStyle {
             colors.0,
             AbsoluteTonalElevation::current(cx) + elevation.resting,
         );
-        ButtonFace {
+        let face = ButtonFace {
             enabled: self.enabled,
             colors: (container, colors.1),
             shapes: ButtonShapes {
@@ -432,8 +451,10 @@ impl FabStyle {
             optical: None,
             checked: None,
             sizing: ButtonSizing::Intrinsic,
-        }
-        .view(cx, interactions, target, visual, content)
+        };
+        let content = content.a11y_hidden();
+        let button = face.view(cx, interactions, target, visual, content)?;
+        Ok(wake(with_direction(cx, button)))
     }
 }
 
@@ -638,6 +659,7 @@ impl ExtendedFab {
     /// Controls the text-and-icon overload's expansion. Defaults to `true`.
     pub(super) fn expanded(mut self, expanded: bool) -> Self {
         self.content.expanded = expanded;
+        self.style.expansion = None;
         self
     }
 
@@ -650,12 +672,17 @@ impl ExtendedFab {
     }
 
     pub(super) fn view_inner<S: 'static, F: FnOnce(Color, f32) -> El>(
-        self,
+        mut self,
         cx: &Cx<S>,
         interactions: Option<&ButtonInteractions>,
         icon: Option<F>,
         on_press: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
+        if (self.content.content.is_some() || icon.is_none())
+            && let Some(state) = self.style.expansion.take()
+        {
+            state.clear();
+        }
         let theme = ThemeValues::current(cx);
         let (_, foreground) = self.resolved_colors(cx);
         let [width, height] = FloatingActionButtonDefaults::container_size_dp(self.style.size);
@@ -685,22 +712,38 @@ impl ExtendedFab {
                 foreground,
             );
             let row = el()
-                .shrink()
                 .items_center()
                 .justify_start()
                 .min_h(height)
                 .pl(padding)
                 .pr(padding);
-            if self.content.expanded {
-                content = row.child(icon).child(
-                    el().shrink()
-                        .pl(self.style.size.icon_label_space_dp())
-                        .child(text),
+            let label_row = el()
+                .shrink()
+                .pl(self.style.size.icon_label_space_dp())
+                .child(text);
+            if let Some(state) = &self.style.expansion {
+                content = state.row(
+                    cx,
+                    &self.style,
+                    self.content.expanded,
+                    row.child(state.icon(icon)),
+                    &label,
+                    label_row,
                 );
+            } else if self.content.expanded {
+                content = row.shrink().child(icon).child(label_row);
             } else {
-                content = row.child(icon);
+                content = row.shrink().min_w(width).child(icon);
             }
-            visual = el().min_w(width).min_h(height);
+            // FastSpatial can briefly undershoot the collapsed width. The
+            // outer input target still reserves the minimum interactive size.
+            visual = el()
+                .min_w(if self.style.expansion.is_some() {
+                    0.0
+                } else {
+                    width
+                })
+                .min_h(height);
         } else {
             let child = button_label(
                 cx,
@@ -774,9 +817,32 @@ macro_rules! extended_fab {
                 self
             }
 
-            /// Controls the text-and-icon overload's expansion. Defaults to `true`.
+            /// Set expansion immediately (default `true`). Use [`Self::animate_expansion`]
+            /// instead for a retained width and label opacity transition.
             pub fn expanded(mut self, expanded: bool) -> Self {
                 self.inner = self.inner.expanded(expanded);
+                self
+            }
+
+            /// Animate the icon overload's width and label opacity. The label
+            /// remains the accessible name when collapsed. Custom content and
+            /// text-only overloads ignore expansion. Poll `state` from the app hook.
+            pub fn animate_expansion(mut self, state: &ExtendedFloatingActionButtonExpansion, expanded: bool) -> Self {
+                self.inner.style.expansion = Some(state.clone());
+                self.inner.content.expanded = expanded;
+                self
+            }
+
+            /// Maximum width in dp available to the animated icon-and-label row,
+            /// including padding. Pass the parent allocation on each build when
+            /// the label needs to wrap. Rune does not expose incoming constraints
+            /// during view construction, so the default is the intrinsic width.
+            /// The outer hit target still reserves at least 48 dp. Negative or non-finite
+            /// values are ignored.
+            pub fn available_width_dp(mut self, width: f32) -> Self {
+                if width.is_finite() && width >= 0.0 {
+                    self.inner.style.available_width_dp = Some(width);
+                }
                 self
             }
 

@@ -264,6 +264,7 @@ pub use components::chip::SelectableChipElevation;
 pub use components::divider::DividerDefaults;
 pub use components::divider::HorizontalDivider;
 pub use components::divider::VerticalDivider;
+pub use components::fab::ExtendedFloatingActionButtonExpansion;
 pub use components::fab::FloatingActionButtonAlignment;
 pub use components::fab::FloatingActionButtonColors;
 pub use components::fab::FloatingActionButtonDefaults;
