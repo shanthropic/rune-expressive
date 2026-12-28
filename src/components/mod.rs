@@ -4,6 +4,7 @@ pub mod app_bar;
 pub mod bottom_sheet;
 pub mod button;
 pub mod button_group;
+pub mod chip;
 pub mod divider;
 pub mod fab;
 pub mod icon_button;
