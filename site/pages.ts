@@ -1,5 +1,5 @@
 import { renderElement } from 'material/ssr'
-import { catalog, extended, extensions, foundations, groups, guides, tagline, type Component, type Guide } from './catalog'
+import { catalog, extended, extendedGroups, foundations, groups, guides, tagline, type Component, type Guide } from './catalog'
 import { icon } from './icons'
 import type { Page } from './shell'
 import { snippet } from './snippets'
@@ -52,12 +52,23 @@ function catalogHeader(current: string) {
   </header>`
 }
 
+function sections(collection: typeof groups) {
+  return collection.map(group => `<section class="collection"><h2 id="${group.id}" tabindex="-1">${group.title}</h2>${tiles(group.items, true)}</section>`).join('')
+}
+
+function breadcrumb(g: Component) {
+  const isExtended = g.url.startsWith(extended.url)
+  const group = (isExtended ? extendedGroups : groups).find(group => group.items.includes(g))!
+  const catalog = isExtended ? `<a href="${extended.url}">Extended</a>${icon('chevron')}` : ''
+  return `<nav class="trail" aria-label="Breadcrumb"><a href="/components/">Components</a>${icon('chevron')}${catalog}<a href="${group.url}">${group.title}</a></nav>`
+}
+
 const collection: Page = {
   url: '/components/', title: 'Material components', description: 'Browse Rune Expressive components by purpose, with Rust examples and API references.',
   content: `<div class="catalog">
     ${catalogHeader('/components/')}
     <nav class="groups" data-sections aria-label="Component groups">${groups.map(group => `<a class="mtrl-button mtrl-button--text" href="#${group.id}">${group.shortTitle}</a>`).join('')}</nav>
-    ${groups.map(group => `<section class="collection"><h2 id="${group.id}" tabindex="-1">${group.title}</h2>${tiles(group.items, true)}</section>`).join('')}
+    ${sections(groups)}
   </div>`,
 }
 
@@ -75,8 +86,6 @@ function article(g: Guide | Component): Page {
       return `<h2 id="${id}" tabindex="-1"><a href="#${id}">${label}</a></h2>`
     })
     .replace(/<pre><code class="language-(\w+)">([\s\S]*?)<\/code><\/pre>/g, (_, lang, code) => snippet(lang, code))
-  const group = 'preview' in g && groups.find(group => group.items.includes(g))
-  const trail = 'preview' in g ? `<nav class="trail" aria-label="Breadcrumb"><a href="/components/">Components</a>${icon('chevron')}<a href="${group ? `/components/#${group.id}` : extended.url}">${group ? group.title : 'Extended'}</a></nav>` : ''
   if (g === extended) return {
     url: g.url, raw: g.raw, title: g.title, description: g.summary,
     content: `${catalogHeader(g.url)}
@@ -86,7 +95,7 @@ function article(g: Guide | Component): Page {
         </div>
         <img src="/assets/extended.svg" width="440" height="260" alt="">
       </section>
-      ${extensions.length ? `<section class="catalog collection"><h2>Guides</h2>${tiles(extensions, true)}</section>` : ''}
+      <div class="catalog">${sections(extendedGroups)}</div>
       <article class="extension-setup">${body}</article>`,
   }
   const index = guides.indexOf(g)
@@ -96,7 +105,7 @@ function article(g: Guide | Component): Page {
     url: g.url, raw: g.raw, title: g.title, description: g.summary,
     content: `<div class="guide">
       <header class="intro">
-        <div>${trail}
+        <div>${'preview' in g ? breadcrumb(g) : ''}
           <h1>${g.title}</h1>
           ${Bun.markdown.html(g.intro)}
           <div class="actions">${action('/playground/', 'Playground', 'play', 'filled')}${action(g.reference, 'Rust API', 'api', 'tonal')}${action(g.raw, 'Markdown', 'file', 'text')}</div>

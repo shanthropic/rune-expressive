@@ -43,40 +43,47 @@ export const extended = guide('extended', 'rune_expressive::extended', 'extended
 export type Guide = ReturnType<typeof guide>
 export type Component = Guide & { key: string, preview: string }
 
-function componentGuides(namespace: 'components' | 'extended', entries: Preview[]): Component[] {
-  return entries.map(([key, symbol, module, preview]) => {
+type Section = [id: string, title: string, keys: string[], shortTitle?: string]
+
+function componentGroups(namespace: 'components' | 'extended', entries: Preview[], sections: Section[]) {
+  const components = new Map<string, Component>()
+  for (const [key, symbol, module, preview] of entries) {
+    if (components.has(key)) throw Error(`Repeated component: ${key}`)
     const path = `${namespace}/${module}`
     const kind = existsSync(`target/doc/rune_expressive/${path}/type.${symbol}.html`) ? 'type' : 'struct'
-    return { ...guide(`${namespace}/${key}`, symbol, `${path}/${kind}.${symbol}.html`), key, preview }
+    components.set(key, { ...guide(`${namespace}/${key}`, symbol, `${path}/${kind}.${symbol}.html`), key, preview })
+  }
+  const groups = sections.map(([id, title, keys, shortTitle = title]) => {
+    const items = keys.map(key => {
+      const item = components.get(key)
+      if (!item) throw Error(`Unknown or repeated component: ${key}`)
+      components.delete(key)
+      return item
+    })
+    return { id, title, shortTitle, items, url: `/${namespace}/#${id}` }
   })
-}
-const components = new Map(componentGuides('components', materialPreviews).map(item => [item.key, item]))
-export const extensions = componentGuides('extended', extendedPreviews)
-
-function group(id: string, title: string, keys: string[], shortTitle = title) {
-  const items = keys.map(key => {
-    const item = components.get(key)
-    if (!item) throw Error(`Unknown or repeated component: ${key}`)
-    components.delete(key)
-    return item
-  })
-  return { id, title, shortTitle, items }
+  if (components.size) throw Error(`Uncategorized components: ${[...components.keys()].join(', ')}`)
+  return groups
 }
 
-export const groups = [
-  group('actions', 'Actions', ['buttons', 'icon-buttons', 'split-buttons', 'button-groups', 'floating-action-buttons', 'extended-fabs', 'fab-menu', 'floating-toolbars']),
-  group('selection', 'Selection', ['chips', 'radio-buttons', 'switches', 'toggle-buttons']),
-  group('input', 'Text and input', ['text-fields', 'search', 'scroll-field', 'time-pickers'], 'Input'),
-  group('navigation', 'Navigation', ['app-bars', 'navigation-rail', 'navigation-bar']),
-  group('containment', 'Content and overlays', ['lists', 'menus', 'bottom-sheets', 'dividers'], 'Content'),
-  group('feedback', 'Feedback', ['loading-indicators', 'wavy-progress', 'pull-to-refresh']),
-]
-if (components.size) throw Error(`Uncategorized components: ${[...components.keys()].join(', ')}`)
+export const groups = componentGroups('components', materialPreviews, [
+  ['actions', 'Actions', ['buttons', 'icon-buttons', 'split-buttons', 'button-groups', 'floating-action-buttons', 'extended-fabs', 'fab-menu', 'floating-toolbars']],
+  ['selection', 'Selection', ['chips', 'radio-buttons', 'switches', 'toggle-buttons']],
+  ['input', 'Text and input', ['text-fields', 'search', 'scroll-field', 'time-pickers'], 'Input'],
+  ['navigation', 'Navigation', ['app-bars', 'navigation-rail', 'navigation-bar']],
+  ['containment', 'Content and overlays', ['lists', 'menus', 'bottom-sheets', 'dividers'], 'Content'],
+  ['feedback', 'Feedback', ['loading-indicators', 'wavy-progress', 'pull-to-refresh']],
+])
+export const extendedGroups = componentGroups('extended', extendedPreviews, [
+  ['data-visualization', 'Data visualization', ['column-charts', 'trend-charts', 'intensity-grids', 'capacity-indicators']],
+])
 export const catalog = groups.flatMap(group => group.items)
+const extensions = extendedGroups.flatMap(group => group.items)
 export const guides = [start, ...catalog, foundations, extended, ...extensions]
 
 export const search = [
   ...guides.map(g => ({ label: g.title, url: g.url, terms: `${g.symbol} ${g.summary}` })),
+  ...extendedGroups.map(group => ({ label: `Extended components / ${group.title}`, url: group.url, terms: group.items.map(item => item.title).join(' ') })),
   { label: 'Material components', url: '/components/', terms: 'catalog default' },
   { label: 'Playground', url: '/playground/', terms: 'demo' },
   { label: 'Rust API', url: api, terms: 'rustdoc' },

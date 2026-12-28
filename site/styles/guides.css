@@ -5,7 +5,7 @@
 .intro .artwork { align-self: stretch; min-height: 14rem; }
 .intro p { margin-block-start: 14px; max-width: 52ch; font-size: clamp(1.125rem, 1.7cqi, 1.375rem); line-height: 1.5; letter-spacing: -.015em; color: var(--muted); text-wrap: pretty; }
 .intro .actions { margin-top: 24px; }
-.trail { display: flex; align-items: center; gap: 6px; font-size: .9rem; font-weight: 500; color: var(--accent); margin-bottom: 12px; }
+.trail { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: .9rem; font-weight: 500; color: var(--accent); margin-bottom: 12px; }
 .trail a { padding-block: 5px; }
 .trail a:hover { text-decoration: underline; }
 .trail .icon { color: var(--muted); width: 1em; height: 1em; }

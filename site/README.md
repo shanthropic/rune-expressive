@@ -65,6 +65,6 @@ Register each implemented component as `[slug, symbol, module, preview]` in [pre
 | Material | `content/components/<slug>.md` | `materialPreviews` | `components::<module>` |
 | Extended | `content/extended/<slug>.md` | `extendedPreviews` | `extended::<module>` |
 
-Assign Material keys to one group in [catalog.ts](catalog.ts). Extended guides appear automatically under `/extended/`. Follow [Column charts](content/extended/column-charts.md): show `features = ["extended"]` and import from `rune_expressive::extended`. Extended FABs stay in Material.
+Assign each key to one group in the matching catalog in [catalog.ts](catalog.ts). Extended guides appear under `/extended/`. Follow [Column charts](content/extended/column-charts.md): show `features = ["extended"]` and import from `rune_expressive::extended`. Extended FABs stay in Material.
 
 Check the [selection](../COMPONENTS.md), public API and playground together. Keep examples usable without WebGPU.

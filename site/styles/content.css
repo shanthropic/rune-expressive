@@ -80,11 +80,6 @@ h2:focus-visible { border-radius: 6px; outline: 2px solid var(--accent); outline
 .extension-hero img { width: 100%; max-height: 20rem; height: auto; }
 @media (prefers-contrast: more) { .extension-hero { background: var(--panel); } }
 .extension-setup { margin: clamp(32px, 4cqi, 52px) auto; max-width: 60rem; }
-@container page (width >= 40rem) {
-  .extension-hero + .collection m-card:only-child { grid-column: 1 / -1; }
-  .extension-hero + .collection m-card:only-child a { display: grid; grid-template-columns: 42% 1fr; align-items: center; }
-  .extension-hero + .collection m-card:only-child .caption { padding: clamp(24px, 4cqi, 52px); }
-}
 @container page (width < 40rem) {
   .catalog-header nav { width: 100%; }
   .catalog-header a { flex: 1; padding-inline: 4px; gap: 6px; }
@@ -95,7 +90,7 @@ h2:focus-visible { border-radius: 6px; outline: 2px solid var(--accent); outline
   .extension-hero .mtrl-button { padding-inline: 10px; }
 }
 .catalog { --group-height: 64px; }
-.catalog :is(h2, .tiles a) { scroll-margin-block-start: var(--group-height); }
+.catalog:has(.groups) :is(h2, .tiles a) { scroll-margin-block-start: var(--group-height); }
 .groups {
   position: sticky; top: var(--bar-size); z-index: 1; display: flex; align-items: center; gap: 6px;
   height: var(--group-height); padding-block: 7px;
@@ -123,7 +118,7 @@ h2:focus-visible { border-radius: 6px; outline: 2px solid var(--accent); outline
   .groups a { padding: 0; }
 }
 @media (max-height: 27rem) {
-  .catalog :is(h2, .tiles a) { scroll-margin-block-start: 0; }
+  .catalog:has(.groups) :is(h2, .tiles a) { scroll-margin-block-start: 0; }
   .groups { position: static; }
 }
 @container page (width < 34rem) {
