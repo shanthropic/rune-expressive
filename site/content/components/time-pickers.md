@@ -1,12 +1,12 @@
 # Time pickers
 
-Let someone choose a time on a dial, type it or scroll through hours and minutes. Keep one [`TimePickerState`](/api/rune_expressive/components/time_picker/struct.TimePickerState.html) as they switch modes.
+Let someone choose a time on a dial, type it or scroll through hours and minutes.
 
 In the [playground](/playground/), find **Time picker**. Scroll to a departure time, choose **Type time** to edit the minutes, then choose **Use dial** to see the same time on the clock. **Scroll time** returns to the wheels.
 
 ## Shared time
 
-Initialize `state.time` with `TimePickerState::new(14, 30, false)` for 2:30 PM. The third argument selects 24-hour display when true. Storage always uses hours `0..=23` and minutes `0..=59`. Supply the user's preferred format; the built-in labels use English and the fields accept ASCII digits.
+Keep one [`TimePickerState`](/api/rune_expressive/components/time_picker/struct.TimePickerState.html) across modes. Initialize `state.time` with `TimePickerState::new(14, 30, false)` for 2:30 PM. The third argument selects 24-hour display when true. Storage always uses hours `0..=23` and minutes `0..=59`. Supply the user's preferred format; the built-in labels use English and the fields accept ASCII digits.
 
 Pass each view the retained state and a function that returns the same field for events. Mount one view at a time. Poll the state while the picker is visible and return the rebuild flag alongside any other changes:
 

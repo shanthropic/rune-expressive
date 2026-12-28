@@ -1,8 +1,10 @@
 # Text fields
 
-Use `TextField` for a filled editor or `OutlinedTextField` for a transparent editor with a continuous border. Both keep the label inside the rounded container. In the [playground](/playground/), edit **From** and **To**, choose a **Meeting point**, and try a made-up **Practice code**.
+Let people enter and edit text in a filled or outlined field.
 
 ## Editing
+
+Use `TextField` for a filled editor or `OutlinedTextField` for a transparent editor with a continuous border. Both keep the label inside the rounded container. In the [playground](/playground/), edit **From** and **To**, choose a **Meeting point**, and try a made-up **Practice code**.
 
 Keep a `rune::TextEdit` in app state for each value. Pass the same model to `new` and the mutable accessor in `view`. Rune keeps the selection, undo history and composition across builds. These examples use a view helper returning `Result<rune::El, TextFieldError>`.
 

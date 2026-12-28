@@ -1,8 +1,10 @@
 # Floating toolbars
 
-Keep a small set of editing or navigation actions close to the content. Choose a horizontal strip near the bottom edge or a vertical strip beside the work area.
+Keep a small set of editing or navigation actions close to the content.
 
 ## Expandable actions
+
+Choose a horizontal strip near the bottom edge or a vertical strip beside the work area.
 
 Retain one [`FloatingToolbarState`](/api/rune_expressive/components/floating_toolbar/struct.FloatingToolbarState.html) per toolbar. Keep `expanded` in your app state. The center stays visible while `leading_content` and `trailing_content` slide into view. Build each group inside its closure to inherit the toolbar's content color.
 

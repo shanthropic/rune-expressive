@@ -1,8 +1,8 @@
 # Pull-to-refresh
 
-Drag down at the start of a list and release to request fresh content. Keep the current items visible while the update runs.
+Drag down at the start of a list and release to request fresh content.
 
-In the [playground](/playground/), drag from near the top of the trail conditions panel to its lower edge, or activate **Refresh**. The update number changes when the request finishes.
+Keep the current items visible while the update runs. In the [playground](/playground/), drag from near the top of the trail conditions panel to its lower edge, or activate **Refresh**. The update number changes when the request finishes.
 
 ## Example
 
