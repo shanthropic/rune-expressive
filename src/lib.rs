@@ -218,6 +218,8 @@ pub use color::ColorRole;
 pub use color::ColorScheme;
 pub use color::ContentColor;
 pub use color::PaletteToken;
+pub use components::app_bar::AppBarMenuState;
+pub use components::app_bar::AppBarRow;
 pub use components::app_bar::BottomAppBarArrangement;
 pub use components::app_bar::BottomAppBarDefaults;
 pub use components::app_bar::BottomAppBarState;

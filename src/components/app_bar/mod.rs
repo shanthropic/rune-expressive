@@ -1,10 +1,12 @@
-//! Expressive app bars from AndroidX Material3 1.6.0-alpha03, `AppBar.kt`.
+//! Expressive app bars from AndroidX Material3 1.6.0-alpha03, `AppBar.kt`
+//! and adaptive action overflow from `AppBarRow.kt` and `AppBarDsl.kt`.
 //!
 //! Build the bar at the corresponding edge of a bounded column. Keep the
 //! navigation and action buttons' interaction state in the caller. Scrolling
 //! is opt-in: retain one controller per bar and poll it alongside the actions.
 
 mod bottom;
+mod row;
 mod scroll;
 mod top;
 
@@ -13,6 +15,8 @@ use rune::{Cx, El};
 pub use bottom::BottomAppBarArrangement;
 pub use bottom::BottomAppBarDefaults;
 pub use bottom::FlexibleBottomAppBar;
+pub use row::AppBarMenuState;
+pub use row::AppBarRow;
 pub use scroll::BottomAppBarState;
 pub use scroll::TopAppBarState;
 pub use top::LargeFlexibleTopAppBar;
