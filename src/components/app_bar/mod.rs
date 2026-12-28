@@ -29,7 +29,7 @@ pub use top::TopAppBarDefaults;
 pub use top::TopAppBarScope;
 pub use top::TwoRowsTopAppBar;
 
-fn layout_scale<S: 'static>(cx: &Cx<S>) -> f32 {
+pub(super) fn layout_scale<S: 'static>(cx: &Cx<S>) -> f32 {
     let scale = cx.env().scale;
     if scale.is_finite() && scale > 0.0 && scale.recip().is_finite() {
         scale
@@ -49,7 +49,7 @@ fn pixels(dp: f32, scale: f32) -> f32 {
     }
 }
 
-fn rounded(dp: f32, scale: f32) -> f32 {
+pub(super) fn rounded(dp: f32, scale: f32) -> f32 {
     pixels(dp, scale) / scale
 }
 

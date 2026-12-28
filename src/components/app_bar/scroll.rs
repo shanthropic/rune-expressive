@@ -71,6 +71,39 @@ impl BottomAppBarState {
     pub fn exit_always() -> Self {
         Self(State::new(Behavior::ExitAlways))
     }
+
+    // FloatingToolbar.kt uses the same consumed-Y behavior and spline decay
+    // but a different snap spec and a configurable physical drag axis.
+    pub(in crate::components) fn sync_toolbar<S: 'static>(
+        &self,
+        cx: &Cx<S>,
+        range: f32,
+        snap: MotionSpec,
+    ) -> bool {
+        let mut state = self.0.borrow_mut();
+        let before = state.visual();
+        let hidden = state.fraction() == 1.0;
+        state.sync(cx, range);
+        state.toolbar = true;
+        state.spec = snap;
+        if hidden && matches!(state.gesture, Gesture::Idle) {
+            state.offset = -state.range;
+        }
+        // The slots read visibility before their combined size is known.
+        // If resizing moved the bar to an endpoint, update focus and portals
+        // on the next poll even if no further scroll events arrive.
+        state.reported = before;
+        state.visual() != before
+    }
+
+    pub(in crate::components) fn bind_toolbar_drag(
+        &self,
+        element: El,
+        horizontal: bool,
+        reverse: bool,
+    ) -> El {
+        input::bind_drag_axis(&self.0, element, horizontal, reverse)
+    }
 }
 
 macro_rules! scroll_api {
@@ -289,6 +322,7 @@ enum Motion {
 #[derive(Clone, Copy)]
 struct State {
     behavior: Behavior,
+    toolbar: bool,
     wake_key: WakeKey,
     range: f32,
     offset: f32,
@@ -315,6 +349,7 @@ impl State {
         static NEXT: AtomicU64 = AtomicU64::new(0x4D42_4152_0000_0001);
         Rc::new(RefCell::new(Self {
             behavior,
+            toolbar: false,
             wake_key: WakeKey::new(NEXT.fetch_add(1, Ordering::Relaxed)),
             range: f32::MAX,
             offset: 0.0,
@@ -461,7 +496,12 @@ impl State {
         if !px.is_finite() {
             return false;
         }
-        // AppBar.kt intentionally ignores sub-one-percent collapse on release.
+        // Both components skip animation below one percent. A floating
+        // toolbar also gates keyboard focus on its displacement, so restore
+        // the exact resting position when settling a tiny displacement.
+        if self.toolbar && self.snap && self.fraction() < 0.01 {
+            self.offset = 0.0;
+        }
         self.motion = if self.behavior == Behavior::Pinned
             || self.fraction() < 0.01
             || self.fraction() == 1.0

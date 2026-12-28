@@ -343,7 +343,14 @@ impl State {
     fn wait_for_idle(&mut self, tx: &mut Tx) {
         // Rune doesn't emit a common scroll-ended event. One keyed wake
         // follows the last delta in a burst without accumulating deadlines.
-        self.motion = if self.snap && (0.01..1.0).contains(&self.fraction()) {
+        // Accumulate even tiny toolbar deltas until the gesture ends. Release
+        // then normalizes any remainder below the animation threshold.
+        let partial = if self.toolbar {
+            self.offset < 0.0 && self.offset > -self.range
+        } else {
+            (0.01..1.0).contains(&self.fraction())
+        };
+        self.motion = if self.snap && partial {
             let due = tx.clock() + SCROLL_IDLE.as_secs_f64();
             if tx.window_visible() {
                 tx.wake_at_key(self.wake_key, due);

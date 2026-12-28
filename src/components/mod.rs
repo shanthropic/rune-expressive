@@ -7,6 +7,7 @@ pub mod button_group;
 pub mod chip;
 pub mod divider;
 pub mod fab;
+pub mod floating_toolbar;
 pub mod icon_button;
 pub mod list_item;
 pub mod loading_indicator;
