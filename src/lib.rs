@@ -330,6 +330,7 @@ pub use components::switch::SwitchState;
 pub use components::text::text;
 pub use components::text::with_override as text_with_override;
 pub use components::text::with_style as text_with_style;
+pub use components::text_field::ConnectedTextFields;
 pub use components::text_field::OutlinedSecureTextField;
 pub use components::text_field::OutlinedTextField;
 pub use components::text_field::OutlinedTextFieldDefaults;

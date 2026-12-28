@@ -452,3 +452,52 @@ impl<'a, M: view::Model, const OUTLINED: bool> TextFieldBuilder<'a, M, OUTLINED>
         self.options.render(cx, self.model, access, OUTLINED)
     }
 }
+
+type BuildField<'a, S> =
+    Box<dyn FnOnce(&Cx<S>, CornerBasedShape) -> Result<El, TextFieldError> + 'a>;
+
+/// A vertical group. Each field keeps its own editor, actions and validation.
+/// A supporting row separates the adjacent containers, restoring both outer edges.
+#[must_use]
+pub struct ConnectedTextFields<'a, S> {
+    fields: Vec<(bool, BuildField<'a, S>)>,
+}
+
+impl<S> Default for ConnectedTextFields<'_, S> {
+    fn default() -> Self {
+        Self { fields: Vec::new() }
+    }
+}
+
+impl<'a, S: 'static> ConnectedTextFields<'a, S> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn field<M: view::Model, const OUTLINED: bool>(
+        mut self,
+        field: TextFieldBuilder<'a, M, OUTLINED>,
+        access: impl Fn(&mut S) -> &mut M + 'static,
+    ) -> Self {
+        let separated = field.options.supporting.is_some()
+            || (field.options.is_error && field.options.error.is_some());
+        self.fields.push((
+            separated,
+            Box::new(move |cx, shape| field.shape(shape).view(cx, access)),
+        ));
+        self
+    }
+
+    pub fn view(self, cx: &Cx<S>) -> Result<El, TextFieldError> {
+        let mut column = view::column().gap(TextFieldDefaults::CONNECTED_GAP_DP);
+        let count = self.fields.len();
+        let mut above = false;
+        for (index, (separated, build)) in self.fields.into_iter().enumerate() {
+            let below = !separated && index + 1 < count;
+            column =
+                column.child(build(cx, TextFieldDefaults::connected_shape(above, below))?.w_full());
+            above = below;
+        }
+        Ok(column)
+    }
+}

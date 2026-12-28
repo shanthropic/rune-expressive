@@ -7,7 +7,7 @@ use rune::Color;
 
 use crate::color::{ColorScheme, material_copy_alpha};
 use crate::interaction::DISABLED_CONTENT_OPACITY;
-use crate::shape::{CornerBasedShape, Shapes};
+use crate::shape::{CornerBasedShape, CornerSize, CornerTreatment, Shapes};
 
 /// Geometry shared by the two tonal treatments and their secure counterparts.
 pub struct TextFieldDefaults;
@@ -20,9 +20,32 @@ impl TextFieldDefaults {
     pub const LABELED_VERTICAL_PADDING_DP: f32 = 8.0;
     pub const AFFIX_GAP_DP: f32 = 2.0;
     pub const SUPPORTING_TOP_PADDING_DP: f32 = 4.0;
+    pub const CONNECTED_GAP_DP: f32 = 2.0;
+    pub const CONNECTED_OUTER_CORNER_DP: f32 = 12.0;
+    pub const CONNECTED_INNER_CORNER_DP: f32 = 4.0;
 
     pub fn rounded_shape(shapes: &Shapes) -> CornerBasedShape {
         shapes.medium.clone()
+    }
+
+    /// Adjacent containers meet only where no supporting row separates them.
+    pub fn connected_shape(join_above: bool, join_below: bool) -> CornerBasedShape {
+        let radius = |joined| {
+            CornerSize::Dp(if joined {
+                Self::CONNECTED_INNER_CORNER_DP
+            } else {
+                Self::CONNECTED_OUTER_CORNER_DP
+            })
+        };
+        CornerBasedShape {
+            corners: [
+                radius(join_above),
+                radius(join_above),
+                radius(join_below),
+                radius(join_below),
+            ],
+            treatment: CornerTreatment::Rounded,
+        }
     }
 
     pub fn tonal_colors(scheme: &ColorScheme) -> TextFieldColors {
