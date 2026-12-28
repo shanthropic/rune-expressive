@@ -82,6 +82,7 @@ struct Examples {
     columns: extended::ColumnSelection,
     trend_period: usize,
     activity: extended::IntensitySelection,
+    capacity: extended::CapacitySelection,
     count: u32,
     last: String,
 }
@@ -145,6 +146,7 @@ struct State {
     columns: extended::ColumnControls,
     trend: extended::TrendControls,
     activity: extended::IntensityControls,
+    capacity: extended::CapacityControls,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -202,6 +204,7 @@ impl State {
             columns: extended::ColumnControls::new(),
             trend: extended::TrendControls::new(),
             activity: extended::IntensityControls::new(),
+            capacity: extended::CapacityControls::new(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -238,6 +241,7 @@ impl State {
         changed |= self.columns.poll(tx)?;
         changed |= self.trend.poll(tx)?;
         changed |= self.activity.poll(tx)?;
+        changed |= self.capacity.poll(tx)?;
         changed |= ButtonInteractions::poll_all(&self.extended, tx).map_err(demo_error)?;
         for group in [&self.sizes, &self.periods, &self.period_steps] {
             changed |= group.poll(tx).map_err(demo_error)?;
@@ -278,6 +282,7 @@ impl State {
         self.columns.clear();
         self.trend.clear();
         self.activity.clear(&mut self.demo.activity);
+        self.capacity.clear();
         self.menu.clear();
         self.toggle.clear();
         self.loading_mode.clear();
@@ -1002,7 +1007,8 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(trip::refresh(s, cx, scheme, width)?)
         .child(extended::column_charts(s, cx, scheme)?)
         .child(extended::trend_chart(s, cx, scheme)?)
-        .child(extended::intensity_grid(s, cx, scheme)?))
+        .child(extended::intensity_grid(s, cx, scheme)?)
+        .child(extended::capacity_indicator(s, cx, scheme)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {

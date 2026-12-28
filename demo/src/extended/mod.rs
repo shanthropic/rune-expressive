@@ -1,3 +1,4 @@
+mod capacity_indicator;
 mod column_chart;
 mod intensity_grid;
 mod trend_chart;
@@ -11,6 +12,9 @@ use rune_expressive::{
 
 use crate::{State, demo_error, panel_header};
 
+pub(super) use capacity_indicator::{
+    CapacityControls, CapacitySelection, view as capacity_indicator,
+};
 pub(super) use column_chart::{ColumnControls, ColumnSelection, view as column_charts};
 pub(super) use intensity_grid::{
     IntensityControls, IntensitySelection, range_menu, view as intensity_grid,
