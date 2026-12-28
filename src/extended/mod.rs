@@ -4,11 +4,18 @@
 //! and use the same [`crate::MaterialExpressiveTheme`], interaction and motion
 //! foundations. Enabling this feature preserves Material defaults.
 
+pub mod capacity_indicator;
 pub mod column_chart;
 pub mod intensity_grid;
 pub mod trend_chart;
 mod visualization;
 
+pub use capacity_indicator::CapacityIndicator;
+pub use capacity_indicator::CapacityIndicatorDefaults;
+pub use capacity_indicator::CapacityIndicatorError;
+pub use capacity_indicator::CapacityIndicatorLayout;
+pub use capacity_indicator::CapacityIndicatorState;
+pub use capacity_indicator::CapacitySegment;
 pub use column_chart::ColumnChart;
 pub use column_chart::ColumnChartDefaults;
 pub use column_chart::ColumnChartError;
