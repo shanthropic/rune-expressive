@@ -19,6 +19,8 @@ Replace `hello-rune/Cargo.toml` with this manifest. Keep Rune on the same Git so
 {{manifest}}
 ```
 
+The default build includes all [Material components](/components/). The optional [Extended catalog](/extended/) shares the same foundations.
+
 ## src/main.rs
 
 Keep the theme scope and press state across frames. The poll hook updates the button while it moves.

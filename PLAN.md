@@ -26,7 +26,7 @@ The current revision was shallow-cloned from upstream `dev` and compared with th
 
 ## Architecture
 
-[MaterialTheme.kt][theme] defines ownership. Rune provides the subtree, drawing, layout and scheduling primitives. Keep shared foundations independent of `src/components`.
+[MaterialTheme.kt][theme] defines ownership. Rune provides the subtree, drawing, layout and scheduling primitives. Keep shared foundations independent of both [component catalogs](COMPONENTS.md). The optional `src/extended` layer can compose `src/components` and use the foundations directly. Material components remain independent of extensions.
 
 | AndroidX responsibility | Rune implementation |
 | --- | --- |

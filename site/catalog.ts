@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { previews } from './previews'
+import { extendedPreviews, materialPreviews, type Preview } from './previews'
 
 export const api = '/api/rune_expressive/'
 export const project = 'https://github.com/shanthropic/rune-expressive'
@@ -20,7 +20,7 @@ rune-expressive = { git = "${project}" }
 rune = { git = "${git}", rev = "${rev}" }`
 
 function guide(slug: string, symbol: string, doc: string) {
-  if (!existsSync(`target/doc/rune_expressive/${doc}`)) throw Error(`Missing rustdoc for ${symbol}. Run cargo doc --lib --no-deps.`)
+  if (!existsSync(`target/doc/rune_expressive/${doc}`)) throw Error(`Missing rustdoc for ${symbol}. Run cargo doc --lib --no-deps --features extended.`)
   const url = `/${slug}/`
   const raw = `/${slug}.md`
   const markdown = readFileSync(`site/content${raw}`, 'utf8').replaceAll('\r\n', '\n')
@@ -39,14 +39,19 @@ function guide(slug: string, symbol: string, doc: string) {
 
 export const start = guide('get-started', 'rune_expressive', 'index.html')
 export const foundations = guide('foundations', 'MaterialExpressiveTheme', 'theme/struct.MaterialExpressiveTheme.html')
+export const extended = guide('extended', 'rune_expressive::extended', 'extended/index.html')
 export type Guide = ReturnType<typeof guide>
 export type Component = Guide & { key: string, preview: string }
 
-const components = new Map(previews.map(([key, symbol, module, preview]) => {
-  const kind = existsSync(`target/doc/rune_expressive/components/${module}/type.${symbol}.html`) ? 'type' : 'struct'
-  const page = guide(`components/${key}`, symbol, `components/${module}/${kind}.${symbol}.html`)
-  return [key, { ...page, key, preview }]
-}))
+function componentGuides(namespace: 'components' | 'extended', entries: Preview[]): Component[] {
+  return entries.map(([key, symbol, module, preview]) => {
+    const path = `${namespace}/${module}`
+    const kind = existsSync(`target/doc/rune_expressive/${path}/type.${symbol}.html`) ? 'type' : 'struct'
+    return { ...guide(`${namespace}/${key}`, symbol, `${path}/${kind}.${symbol}.html`), key, preview }
+  })
+}
+const components = new Map(componentGuides('components', materialPreviews).map(item => [item.key, item]))
+export const extensions = componentGuides('extended', extendedPreviews)
 
 function group(id: string, title: string, keys: string[], shortTitle = title) {
   const items = keys.map(key => {
@@ -68,11 +73,11 @@ export const groups = [
 ]
 if (components.size) throw Error(`Uncategorized components: ${[...components.keys()].join(', ')}`)
 export const catalog = groups.flatMap(group => group.items)
-export const guides = [start, ...catalog, foundations]
+export const guides = [start, ...catalog, foundations, extended, ...extensions]
 
 export const search = [
   ...guides.map(g => ({ label: g.title, url: g.url, terms: `${g.symbol} ${g.summary}` })),
-  { label: 'Components', url: '/components/', terms: 'catalog' },
+  { label: 'Material components', url: '/components/', terms: 'catalog default' },
   { label: 'Playground', url: '/playground/', terms: 'demo' },
   { label: 'Rust API', url: api, terms: 'rustdoc' },
   ...guides.flatMap(g => g.anchors.map(({ label, id, terms }) => ({

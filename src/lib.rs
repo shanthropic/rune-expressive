@@ -17,6 +17,10 @@
 //! Toggle buttons, chips, floating toolbars and pull-to-refresh use retained
 //! interaction and motion state.
 //!
+//! The optional `extended` Cargo feature exposes `rune_expressive::extended`
+//! for original Rune Expressive components. The namespace is currently empty.
+//! Material components and shared foundations are available by default.
+//!
 //! The reference spring evaluator preserves Material sampling and completion rules.
 //! Methods named `to_rune_approx` opt into Rune's native motion policy.
 //!
@@ -209,6 +213,8 @@
 pub mod color;
 pub mod components;
 pub mod elevation;
+#[cfg(feature = "extended")]
+pub mod extended;
 pub mod interaction;
 pub mod layout;
 pub mod material_shapes;

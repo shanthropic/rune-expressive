@@ -450,7 +450,9 @@ export const previewStyles = [
   navigationStyles(), appBarStyles(), sheetStyles(), inputStyles(),
 ].join('')
 
-export const previews: [string, string, string, string][] = [
+export type Preview = [key: string, symbol: string, module: string, preview: string]
+export const extendedPreviews: Preview[] = []
+export const materialPreviews: Preview[] = [
   ['buttons', 'Button', 'button', `<span>${icon('check')}Save</span><span>Cancel</span>`],
   ['icon-buttons', 'IconButton', 'icon_button', `<span>${icon('heart')}</span><span>${icon('bookmark')}</span><span>${icon('star')}</span>`],
   ['split-buttons', 'SplitButtonLayout', 'split_button', `<span>${icon('play')} Play</span><span>${icon('shuffle')}</span>`],

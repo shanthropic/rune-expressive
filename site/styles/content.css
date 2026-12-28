@@ -65,7 +65,30 @@ h2:focus-visible { border-radius: 6px; outline: 2px solid var(--accent); outline
 .topics a { display: flex; align-items: center; padding: 20px; gap: 14px; font-weight: 500; border-radius: 20px; background: var(--panel); }
 .topics .icon { color: var(--accent); }
 
-.catalog > h1 { margin: clamp(12px, 2cqi, 28px) 0 14px; }
+.catalog-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; margin: clamp(12px, 2cqi, 28px) 0 14px; }
+.catalog-header nav { display: flex; padding: 4px; gap: 4px; background: var(--panel); border-radius: 40px; }
+.catalog-header a { color: var(--muted); padding-inline: 18px; }
+.catalog-header a[aria-current] { background: var(--accent); color: var(--on-accent); }
+.catalog-header .icon { width: 20px; height: 20px; }
+.extension-hero {
+  display: grid; grid-template-columns: 1.4fr 1fr; align-items: center; margin-top: 28px;
+  border-radius: var(--radius); background: radial-gradient(ellipse at 85% 45%, var(--selected), transparent 70%), var(--panel);
+}
+.extension-hero > div { padding: clamp(24px, 4cqi, 52px); }
+.extension-hero h2 { font-size: clamp(1.8rem, 3.5cqi, 3rem); }
+.extension-hero p { max-width: 50ch; margin: 16px 0 22px; font-size: clamp(1rem, 1.5cqi, 1.25rem); color: var(--muted); }
+.extension-hero img { width: 100%; max-height: 20rem; height: auto; }
+@media (prefers-contrast: more) { .extension-hero { background: var(--panel); } }
+.extension-setup { margin: clamp(32px, 4cqi, 52px) auto; max-width: 60rem; }
+@container page (width < 40rem) {
+  .catalog-header nav { width: 100%; }
+  .catalog-header a { flex: 1; padding-inline: 4px; gap: 6px; }
+  .extension-hero { grid-template-columns: 1fr; margin-top: 18px; text-align: center; }
+  .extension-hero img { grid-row: 1; height: min(44cqi, 12rem); margin-top: 12px; }
+  .extension-hero > div { padding: 12px 16px 24px; }
+  .extension-hero .actions { justify-content: center; }
+  .extension-hero .mtrl-button { padding-inline: 10px; }
+}
 .catalog { --group-height: 64px; }
 .catalog :is(h2, .tiles a) { scroll-margin-block-start: var(--group-height); }
 .groups {

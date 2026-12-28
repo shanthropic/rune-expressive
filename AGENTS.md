@@ -14,7 +14,9 @@
 - Wait for an explicit implementation request. Implement only the requested selection, using the documented defaults. Listing, planning, and completing another component do not grant authorization. Never start the next component automatically or add controls because a sample, slot, or dependency mentions them.
 - When a component, feature, layout or design token becomes available, review both [site](site/AGENTS.md) and [demo](demo/AGENTS.md) in the same change. Replace or refactor every matching custom implementation to use the public API and remove superseded code.
 - Keep implementation source URLs in `COMPONENTS.md`. Exclude design reference names, URLs, screenshots and copied assets from the site, docs, demo and their generated output. Preserve upstream code attribution.
-- Use the documented Expressive or current modern overload at the pinned AndroidX revision, including experimental APIs. Check the implementation and defaults. Skip deprecated and hidden overloads. Never add baseline, old, or legacy variants, even as fallbacks.
+- Keep foundations independent of both catalogs. Material components in `src/components/` must build without `extended`. Preserve their crate-root exports and defaults.
+- Put original reusable designs in `src/extended/` behind the `extended` Cargo feature. Export them from `src/extended/mod.rs` only. Prefer public Material APIs and shared foundations. Use the same theme, retained state and polling conventions; keep extension-specific defaults local.
+- For Material components, use the documented Expressive or current modern overload at the pinned AndroidX revision, including experimental APIs. Check the implementation and defaults. Skip deprecated and hidden overloads. Never add baseline, old, or legacy variants, even as fallbacks.
 - Local references under `sources/` are gitignored and read-only. Use the pinned links in [COMPONENTS.md](COMPONENTS.md) when the checkouts are absent. Use `sources/androidx` for Material behavior, `sources/rune` for current public framework capabilities, Cargo's checkout for the pinned Rune revision, and `sources/material` for web comparisons only.
 
 ## Library checks
@@ -30,6 +32,7 @@ RUSTDOCFLAGS="-D warnings" cargo +1.99.1 doc --lib --no-deps --locked --offline
 git diff --check
 ```
 
+- For extension or shared changes, repeat the build, test, Clippy and documentation checks with `--features extended` before any `--` separator. Build the site with the extended documentation.
 - Single test: `cargo +1.99.1 test --lib --locked --offline interaction::ripple::tests::quick_release_completes_enter_then_fades_and_stops -- --exact`.
 - Check token, geometry, and physics changes against the pinned Material versions. Headless checks do not establish rendering parity.
 

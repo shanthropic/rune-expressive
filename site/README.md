@@ -5,7 +5,7 @@ Run from the repository root with Bun 1.4.4, Rust 1.99.1, `wasm32-unknown-unknow
 ```sh
 bun install --cwd site --frozen-lockfile --ignore-scripts
 bun run --cwd site check
-cargo +1.99.1 doc --lib --no-deps
+cargo +1.99.1 doc --lib --no-deps --features extended
 bash demo/build-web.sh
 SITE_ORIGIN=http://127.0.0.1:8070 bun site/build.ts
 python -m http.server 8070 --bind 127.0.0.1 --directory target/site
@@ -54,4 +54,17 @@ The demo fetches Rune Expressive from GitHub. For unpublished library changes, t
 
 Write one Markdown file in [content](content). Start with a title, one plain sentence and short `##` sections. Keep section names unique and stable. [build.ts](build.ts) generates HTML, Markdown, search and `/llms.txt`. It reads the Rune revision from [Cargo.toml](../Cargo.toml).
 
-For an implemented component, add its guide under [components](content/components), register its preview and Rust symbol in [previews.ts](previews.ts), and assign its key to one group in [catalog.ts](catalog.ts). Check the [selection](../COMPONENTS.md), public API and playground together. Keep examples usable without WebGPU.
+## Component catalogs
+
+Keep one Components destination in the rail. The catalog switch uses ordinary links so each collection has its own URL, browser history and keyboard navigation. Material opens by default. Extended uses the same theme, cards and guide layout, with a layered plus illustration to identify the optional feature.
+
+Register each implemented component as `[slug, symbol, module, preview]` in [previews.ts](previews.ts):
+
+| Catalog | Guide | Registry | Rust module |
+| --- | --- | --- | --- |
+| Material | `content/components/<slug>.md` | `materialPreviews` | `components::<module>` |
+| Extended | `content/extended/<slug>.md` | `extendedPreviews` | `extended::<module>` |
+
+Assign Material keys to one group in [catalog.ts](catalog.ts). Extended guides appear automatically under `/extended/`. Update the [overview](content/extended.md) when the first component ships. Show `features = ["extended"]` and import from `rune_expressive::extended` in those guides. Extended FABs stay in Material.
+
+Check the [selection](../COMPONENTS.md), public API and playground together. Keep examples usable without WebGPU.

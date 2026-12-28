@@ -3,7 +3,11 @@ name = "rune-expressive"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "Material 3 Expressive design foundations for Rune"
+description = "Material 3 Expressive foundations and components for Rune"
+
+[features]
+default = []
+extended = []
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false, features = ["a11y-tree", "cpu-boot", "css-grid", "icons", "layer-effects", "metal-wgsl-compiler", "text-edit", "text-selection", "wgsl-compiler"] }

@@ -13,7 +13,7 @@ const destinations = [
 ]
 
 function navigation(url: string) {
-  const section = url.startsWith('/components/') ? '/components/' : url
+  const section = url.startsWith('/components/') || url.startsWith('/extended/') ? '/components/' : url
   const current = destinations.find(([, , href]) => section === href)?.[0]
   const items = destinations.map(([id, label, href]) =>
     `<m-navigation-rail-item value="${id}" href="${href}" icon="${glyph(id)}">${label}</m-navigation-rail-item>`)
