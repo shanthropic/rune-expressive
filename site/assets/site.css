@@ -144,7 +144,7 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .button-groups span { background: var(--sample-surface-container); font: var(--group-font); min-height: var(--group-height); border-radius: 100vmax var(--group-inner) var(--group-inner) 100vmax; padding: 0 min(.92em, 3cqi); }
 .button-groups span:nth-child(2) { background: var(--sample-primary); color: var(--sample-on-primary); border-radius: 100vmax; }
 .button-groups span:last-child { border-radius: var(--group-inner) 100vmax 100vmax var(--group-inner); }
-.toggle-buttons, .chips, .floating-toolbars, .text-fields { background: var(--tone); }
+.toggle-buttons, .chips, .floating-toolbars, .text-fields, .search { background: var(--tone); }
 .toggle-buttons span, .chips span { font: var(--sample-label); border-radius: var(--sample-corner); padding: 0 var(--sample-inset); }
 .toggle-buttons span { min-height: var(--split-height); gap: var(--split-gap); background: var(--sample-primary); color: var(--sample-on-primary); }
 .toggle-buttons span .icon { width: var(--split-icon); height: var(--split-icon); }
@@ -158,6 +158,7 @@ h2 { font-size: clamp(1.75rem, 3vw, 2.65rem); }
 .text-fields div { width: min(80%, 18rem); display: grid; align-content: center; font: var(--input-font); padding-inline: var(--field-padding); min-height: var(--field-height); background: var(--field-container); color: var(--field-input); border-radius: var(--field-outer) var(--field-outer) var(--field-inner) var(--field-inner); }
 .text-fields div:last-child { border-radius: var(--field-inner) var(--field-inner) var(--field-outer) var(--field-outer); }
 .text-fields small { font: var(--field-label); color: var(--sample-on-surface-variant); }
+.search > div { width: min(85%, 22rem); color: var(--search-placeholder); gap: var(--search-inset); }
 .floating-action-buttons, .extended-fabs { background: var(--tone); }
 .floating-action-buttons span, .extended-fabs span { background: var(--fab-container); color: var(--fab-content); border-radius: var(--fab-radius); min-width: var(--fab-height); min-height: var(--fab-height); padding: 0 var(--fab-inset, 0px); gap: var(--fab-gap, 0px); font: var(--fab-font, inherit); }
 .floating-action-buttons span .icon, .extended-fabs span .icon { height: var(--fab-icon); width: var(--fab-icon); }
@@ -278,13 +279,19 @@ th, td { padding: 10px 12px; border-block-end: var(--divider); }
 th:first-child { text-align: left; }
 
 /* Search */
-dialog { top: 10dvh; margin: 0 auto; background: var(--surface); color: var(--ink); border: none; border-radius: 26px; width: min(36rem, 94vw); padding: min(.65rem, 4dvh); max-height: 88dvh; }
-dialog::backdrop { background: #16112980; }
-dialog form { display: flex; gap: 10px; align-items: center; padding: 0 4px 8px 14px; border-block-end: var(--divider); }
-dialog input { width: 100%; min-width: 0; font-size: 1.125rem; padding: 8px; border-radius: .4em; }
-dialog nav { max-height: 56dvh; overflow-y: auto; margin-top: 6px; padding: 6px; border-radius: 22px; background: var(--panel); }
+dialog { top: 10dvh; margin: 0 auto; background: transparent; color: var(--search-text); border: none; width: min(var(--search-width), 94vw); padding: 0; max-height: 88dvh; }
+dialog::backdrop { background: var(--search-scrim); }
+dialog form, .search > div { display: flex; align-items: center; min-height: var(--search-height); background: var(--search-container); padding-inline: var(--search-inset); border-radius: 100vmax; font: var(--input-font); }
+dialog form { gap: var(--search-inset); padding-inline-end: var(--search-screen-gap); }
+dialog input { width: 100%; min-width: 0; padding-block: var(--search-screen-gap); }
+dialog input::placeholder { color: var(--search-placeholder); }
+dialog nav, dialog p { max-height: var(--search-results); overflow-y: auto; margin-top: var(--search-gap); padding: var(--search-screen-gap); border-radius: var(--search-radius); background: var(--search-container); }
 dialog nav:empty { display: none; }
 dialog p { padding: 16px; text-align: center; }
+@media (max-width: 37.5rem) {
+  dialog { top: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; padding: var(--search-screen-inset); background: var(--search-full-screen-container); }
+  dialog nav, dialog p { margin-top: var(--search-screen-gap); max-height: calc(100dvh - var(--search-height) - 3 * var(--search-screen-gap)); background: transparent; }
+}
 @media (max-height: 24rem) {
   dialog { top: 0; max-height: 100dvh; }
   dialog nav { max-height: none; overflow: visible; }

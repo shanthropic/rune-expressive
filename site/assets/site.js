@@ -80,6 +80,7 @@ dialog.addEventListener('click', event => {
   if (event.target.closest('a, button') || event.target === dialog) dialog.close()
 })
 dialog.addEventListener('keydown', event => {
+  if (event.isComposing) return
   if (event.key === 'Escape') {
     event.preventDefault()
     dialog.close()

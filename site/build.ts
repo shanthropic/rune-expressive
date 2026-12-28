@@ -418,12 +418,25 @@ function loadingPreview() {
   return `<div class="indicator-pair" style="${previewColors()}"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${glyph}</svg><svg class="indicator-contained" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="${Math.min(width, height) / 2}"/>${glyph}</svg></div>`
 }
 
+// Keep native HTML input, focus restoration and links available independently
+// of the Rune canvas. Use the same docked gap and contained layout as the demo.
 function inputStyles() {
+  const search = librarySource('components/search')
   const field = librarySource('components/text_field/defaults')
   const chip = librarySource('components/chip/defaults')
   const { corner, space } = geometry(field, bodyLarge.size)
   const size = (src: string, key: string) => `${dimension(src, key) / bodyLarge.size}rem`
   return `\n:root {
+  ${previewColors('search', ['container', 'full_screen_container', 'text', 'placeholder'], search)};
+  --search-height: ${size(search, 'INPUT_FIELD_HEIGHT_DP')};
+  --search-width: ${size(search, 'MAX_WIDTH_DP')};
+  --search-inset: ${size(search, 'HORIZONTAL_PADDING_DP')};
+  --search-gap: ${size(search, 'DOCKED_DROPDOWN_GAP_DP')};
+  --search-radius: ${size(search, 'DOCKED_DROPDOWN_RADIUS_DP')};
+  --search-results: ${100 * defaultNumber(search, 'DOCKED_MAX_HEIGHT_FRACTION')}dvh;
+  --search-scrim: color-mix(in srgb, ${schemeColor('scrim')} ${100 * defaultNumber(search, 'DOCKED_SCRIM_OPACITY')}%, transparent);
+  --search-screen-gap: ${size(search, 'FULL_SCREEN_RESULTS_GAP_DP')};
+  --search-screen-inset: ${size(search, 'FULL_SCREEN_TOP_PADDING_DP')} ${size(search, 'FULL_SCREEN_HORIZONTAL_PADDING_DP')};
   --input-font: ${font('body_large')};
 }
 .preview {
@@ -500,6 +513,7 @@ const previews: [string, string, string, string][] = [
   ['lists', 'SegmentedListItem', 'list_item', listPreview()],
   ['menus', 'DropdownMenuPopup', 'menu', menuPreview()],
   ['text-fields', 'TextField', 'text_field', '<div><small>From</small>Pine loop</div><div><small>To</small>Fox ridge</div>'],
+  ['search', 'SearchBar', 'search', `<div>${icon('search')}Search trails</div>`],
   ['radio-buttons', 'RadioButton', 'radio_button', `<div class="control-sample"><div>${radioGlyph(true)}Terrain</div><div>${radioGlyph(false)}Street</div></div>`],
   ['dividers', 'HorizontalDivider', 'divider', '<div class="control-sample"><div>Map summary</div><div>Map style<br>Terrain</div><div>Layers visible<br>2 of 4</div></div>'],
   ['switches', 'Switch', 'switch', `<div class="control-sample"><div>Trails${switchOn}</div><div>Bike routes${switchOff}</div></div>`],
