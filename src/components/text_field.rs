@@ -49,6 +49,8 @@ pub use defaults::TextFieldColors;
 pub use defaults::TextFieldDefaults;
 pub use defaults::TextFieldPalette;
 pub use motion::TextFieldMotion;
+pub(super) use view::Model as TextFieldModel;
+pub(super) use view::plain_input;
 
 use std::fmt;
 

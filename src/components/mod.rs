@@ -12,6 +12,7 @@ pub mod loading_indicator;
 pub mod menu;
 pub mod navigation;
 pub mod radio_button;
+pub mod search;
 pub mod split_button;
 pub mod surface;
 pub mod switch;
