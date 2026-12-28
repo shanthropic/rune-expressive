@@ -5,6 +5,7 @@
 //! foundations. Enabling this feature preserves Material defaults.
 
 pub mod column_chart;
+pub mod intensity_grid;
 pub mod trend_chart;
 mod visualization;
 
@@ -14,6 +15,12 @@ pub use column_chart::ColumnChartError;
 pub use column_chart::ColumnChartState;
 pub use column_chart::ColumnSeries;
 pub use column_chart::SegmentedColumn;
+pub use intensity_grid::GridColumnGroup;
+pub use intensity_grid::IntensityGrid;
+pub use intensity_grid::IntensityGridCellLayout;
+pub use intensity_grid::IntensityGridDefaults;
+pub use intensity_grid::IntensityGridError;
+pub use intensity_grid::IntensityGridState;
 pub use trend_chart::TrendChart;
 pub use trend_chart::TrendChartDefaults;
 pub use trend_chart::TrendChartError;
