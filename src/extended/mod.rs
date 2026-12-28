@@ -1,5 +1,13 @@
 //! Original Rune Expressive components (Cargo feature `extended`).
 //!
-//! This namespace is currently empty. Extensions can compose [`crate::components`]
+//! Extensions can compose [`crate::components`]
 //! and use the same [`crate::MaterialExpressiveTheme`], interaction and motion
 //! foundations. Enabling this feature preserves Material defaults.
+
+pub mod stacked_bars;
+
+pub use stacked_bars::StackedBar;
+pub use stacked_bars::StackedBars;
+pub use stacked_bars::StackedBarsError;
+pub use stacked_bars::StackedBarsState;
+pub use stacked_bars::StackedSeries;

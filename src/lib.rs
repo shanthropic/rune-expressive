@@ -18,7 +18,7 @@
 //! interaction and motion state.
 //!
 //! The optional `extended` Cargo feature exposes `rune_expressive::extended`
-//! for original Rune Expressive components. The namespace is currently empty.
+//! for original Rune Expressive components including Stacked Bars.
 //! Material components and shared foundations are available by default.
 //!
 //! The reference spring evaluator preserves Material sampling and completion rules.
