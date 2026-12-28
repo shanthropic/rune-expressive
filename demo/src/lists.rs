@@ -1,8 +1,8 @@
 use rune::{Cursor, Cx, El, Icon, Key, Mods, PayloadDragOutcome, Tx, col, icon, row};
 use rune_expressive::{
-    ButtonInteractions, ColorScheme, ContentColor, IconButton, ListItemDefaults, ListItemState,
-    RadioButton, RadioButtonState, RippleError, SegmentedListItem, ThemeValues, text,
-    text_with_style,
+    ButtonInteractions, ColorScheme, ContentColor, IconToggleButton, ListItemDefaults,
+    ListItemState, RadioButton, RadioButtonState, RippleError, SegmentedListItem, ThemeValues,
+    text, text_with_style,
 };
 
 use super::{PANEL_INSET, State, glyphs, panel};
@@ -144,8 +144,8 @@ fn section(cx: &Cx<State>, width: f32, title: &'static str, rows: El) -> El {
     col().w(width).h_fit().gap(6.0).child(heading).child(rows)
 }
 
-fn toggle_saved(s: &mut State) {
-    s.demo.plan.saved = !s.demo.plan.saved;
+fn set_saved(s: &mut State, saved: bool) {
+    s.demo.plan.saved = saved;
     s.demo.record(if s.demo.plan.saved {
         "Saved Pine loop"
     } else {
@@ -164,12 +164,7 @@ fn outing(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> Result<El, Rip
     let mut colors = ListItemDefaults::segmented_colors(cx);
     colors.container = scheme.surface_container;
     let shapes = ListItemDefaults::segmented_shapes(cx, 0, 1, None);
-    let save = IconButton::new(if plan.saved {
-        "Unsave Pine loop"
-    } else {
-        "Save Pine loop"
-    })
-    .enabled(s.enabled);
+    let save = IconToggleButton::new("Save Pine loop", plan.saved).enabled(s.enabled);
     SegmentedListItem::clickable(shapes, words("Pine loop"))
         .enabled(s.enabled)
         .colors(colors)
@@ -191,7 +186,7 @@ fn outing(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> Result<El, Rip
                 cx,
                 &s.lists.save,
                 |tint, size| icon(&glyphs::ICONS[1][usize::from(plan.saved)], size).color(tint),
-                toggle_saved,
+                set_saved,
             )
         })
         .view_with_state_and_long_press(
@@ -205,7 +200,7 @@ fn outing(s: &State, cx: &mut Cx<State>, scheme: &ColorScheme) -> Result<El, Rip
                     "Left Pine loop"
                 });
             },
-            toggle_saved,
+            |s| set_saved(s, !s.demo.plan.saved),
         )
 }
 

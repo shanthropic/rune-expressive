@@ -1,10 +1,10 @@
 use rune::{Cx, El, Tx, col, icon, row};
 use rune_expressive::{
     BottomSheet, BottomSheetScope, Button, ButtonInteractions, ColorScheme, HorizontalDivider,
-    IconButton, LargeFlexibleTopAppBar, MediumFlexibleTopAppBar, ModalBottomSheet, RadioButton,
-    RadioButtonState, ScrollViewport, SheetState, SheetValue, Switch, SwitchState, ThemeValues,
-    TopAppBar, TopAppBarAlignment, TopAppBarScope, TopAppBarState, TwoRowsTopAppBar,
-    TypographyStyle, text, text_with_style,
+    IconButton, IconToggleButton, LargeFlexibleTopAppBar, MediumFlexibleTopAppBar,
+    ModalBottomSheet, RadioButton, RadioButtonState, ScrollViewport, SheetState, SheetValue,
+    Switch, SwitchState, ThemeValues, TopAppBar, TopAppBarAlignment, TopAppBarScope,
+    TopAppBarState, TwoRowsTopAppBar, TypographyStyle, text, text_with_style,
 };
 
 use super::{State, control_label, demo_error, glyphs, panel, reveal_on_focus};
@@ -288,15 +288,15 @@ pub(super) fn app_bars(
     let scope = &s.trails.top_scope;
     let save = |cx: &mut Cx<State>| {
         let saved = selection.saved[selection.trail];
-        let action = IconButton::new(format!("Save {}", trail.name))
+        let action = IconToggleButton::new(format!("Save {}", trail.name), saved)
             .enabled(s.enabled)
             .view_with_interactions(
                 cx,
                 &s.trails.save,
                 |tint, size| icon(&glyphs::ICONS[1][usize::from(saved)], size).color(tint),
-                |s| {
+                |s, checked| {
                     let i = s.demo.trails.trail;
-                    s.demo.trails.saved[i] = !s.demo.trails.saved[i];
+                    s.demo.trails.saved[i] = checked;
                     let action = if s.demo.trails.saved[i] {
                         "Saved"
                     } else {
@@ -305,8 +305,7 @@ pub(super) fn app_bars(
                     s.demo.record(format!("{action} {}", TRAILS[i].name));
                 },
             )
-            .expect("valid app bar action")
-            .checked(saved);
+            .expect("valid app bar action");
         [action]
     };
     let bar = match selection.variant {

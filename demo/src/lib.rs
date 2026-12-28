@@ -13,8 +13,8 @@ use rune_expressive::{
     Button, ButtonColors, ButtonGroup, ButtonGroupItem, ButtonInteractions, ButtonSize,
     ButtonStyle, CircularWavyProgressIndicator, ColorScheme, ContainedLoadingIndicator,
     DropdownMenuPopup, DropdownMenuPopupPositionProvider, FlexibleBottomAppBar,
-    FloatingActionButtonMenu, FloatingActionButtonMenuItem, IconButton, IconButtonStyle,
-    IconButtonWidthOption, LargeExtendedFloatingActionButton, LinearWavyProgressIndicator,
+    FloatingActionButtonMenu, FloatingActionButtonMenuItem, IconButtonStyle, IconButtonWidthOption,
+    IconToggleButton, LargeExtendedFloatingActionButton, LinearWavyProgressIndicator,
     LoadingIndicator, MaterialExpressiveTheme, MediumExtendedFloatingActionButton,
     MediumFloatingActionButton, MenuAnchorPosition, RippleError, ScrollViewport,
     SmallExtendedFloatingActionButton, SplitButtonAction, SplitButtonDefaults, SplitButtonLayout,
@@ -381,7 +381,7 @@ fn icons(s: &State, cx: &Cx<State>, scheme: &ColorScheme, width: f32) -> Result<
     .enumerate()
     {
         let active = s.demo.icons[i];
-        let action = IconButton::new(name)
+        let action = IconToggleButton::new(name, active)
             .style(style)
             .width(option)
             .enabled(s.enabled)
@@ -389,15 +389,14 @@ fn icons(s: &State, cx: &Cx<State>, scheme: &ColorScheme, width: f32) -> Result<
                 cx,
                 &s.icons[i],
                 |tint, size| icon(&glyphs::ICONS[i][usize::from(active)], size).color(tint),
-                move |state| {
-                    state.demo.icons[i] = !state.demo.icons[i];
+                move |state, checked| {
+                    state.demo.icons[i] = checked;
                     state.demo.record(format!(
                         "{name} {}",
                         if state.demo.icons[i] { "on" } else { "off" }
                     ));
                 },
-            )?
-            .checked(active);
+            )?;
         actions = actions.child(action);
     }
     Ok(panel(scheme, "02", "Icon buttons", width, None).child(actions))
