@@ -420,12 +420,20 @@ function loadingPreview() {
 
 function inputStyles() {
   const field = librarySource('components/text_field/defaults')
+  const chip = librarySource('components/chip/defaults')
   const { corner, space } = geometry(field, bodyLarge.size)
+  const size = (src: string, key: string) => `${dimension(src, key) / bodyLarge.size}rem`
   return `\n.preview {
   ${previewColors('sample', ['primary', 'on_primary', 'secondary_container', 'on_secondary_container', 'on_surface', 'on_surface_variant', 'surface_container', 'outline_variant'])};
   --sample-label: ${font('label_large')};
   --sample-inset: ${space('Space200').replace('em', 'rem')};
   --sample-corner: ${corner('MEDIUM').replace('em', 'rem')};
+}
+.chips {
+  --chip-height: ${size(chip, 'HEIGHT_DP')};
+  --chip-inset: ${size(chip, 'HORIZONTAL_SPACING_DP')};
+  --chip-gap: ${size(chip, 'COMPACT_HORIZONTAL_SPACING_DP')};
+  --chip-icon: ${size(chip, 'ICON_SIZE_DP')};
 }
 \n`
 }
@@ -465,6 +473,7 @@ const previews: [string, string, string, string][] = [
   ['split-buttons', 'SplitButtonLayout', 'split_button', `<span>${icon('play')} Play</span><span>${icon('shuffle')}</span>`],
   ['button-groups', 'ButtonGroup', 'button_group', `<span>Day</span><span>${icon('check')}Week</span><span>Month</span>`],
   ['toggle-buttons', 'ToggleButton', 'toggle_button', `<span>${icon('check')}Saved</span>`],
+  ['chips', 'FilterChip', 'chip', `<span>${icon('check')}Nearby</span><span>Open</span>`],
   ['floating-action-buttons', 'MediumFloatingActionButton', 'fab', `<span>${icon('heart')}</span>`],
   ['extended-fabs', 'SmallExtendedFloatingActionButton', 'fab', `<span>${icon('play')}Play mix</span>`],
   ['fab-menu', 'FloatingActionButtonMenu', 'fab', `<span>${icon('heart')}</span><span>${icon('shuffle')}</span><span>${icon('close')}</span>`],
