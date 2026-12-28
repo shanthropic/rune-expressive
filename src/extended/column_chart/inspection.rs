@@ -2,7 +2,7 @@
 
 use rune::{BoolHandler, Direction, El, Key, Phase, PointerKind, StepHandler, Tx, ValueHandler};
 
-use super::{data::Data, state::StackedBarsState};
+use super::{data::Data, state::SegmentedState};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Mode {
@@ -48,7 +48,9 @@ impl Inspection {
     pub(super) fn remap(&mut self, old: &Data, new: &Data) {
         let find = |i: usize| {
             let previous = old.bars.get(i)?;
-            new.bars.iter().position(|bar| bar.key == previous.key)
+            new.bars
+                .iter()
+                .position(|bar| bar.interval.key == previous.interval.key)
         };
         let cursor = find(self.cursor);
         self.cursor = cursor.unwrap_or_default();
@@ -88,13 +90,7 @@ impl Inspection {
     }
 }
 
-pub(super) fn bind(
-    owner: El,
-    state: &StackedBarsState,
-    data: &Data,
-    enabled: bool,
-    rtl: bool,
-) -> El {
+pub(super) fn bind(owner: El, state: &SegmentedState, data: &Data, enabled: bool, rtl: bool) -> El {
     let owner = owner.label(data.title.clone()).disabled(!enabled);
     let Some(last) = data.bars.len().checked_sub(1) else {
         return owner.focusable(false).role("group").description("No data");
@@ -102,15 +98,22 @@ pub(super) fn bind(
     let mut owner = owner
         .focusable(enabled)
         .dir(if rtl { Direction::Rtl } else { Direction::Ltr });
-    if data.lower {
-        owner = owner.description("Values below the baseline use an independent scale.");
-    }
+    let note = data
+        .lower
+        .then_some("Values below the baseline use an independent scale.");
     if !enabled || last == 0 {
-        owner = owner.role("group").a11y_value(data.accessible.join("; "));
+        owner = crate::extended::visualization::cartesian::static_plot(
+            owner,
+            &data.text.accessible,
+            note,
+        );
         if !enabled {
             return owner;
         }
     } else {
+        if let Some(note) = note {
+            owner = owner.description(note);
+        }
         let inspection = state.inspection().borrow();
         let current = inspection.index().unwrap_or(inspection.cursor).min(last);
         let step = state.clone();
@@ -122,7 +125,7 @@ pub(super) fn bind(
             .role("slider")
             .range_value(current as f64, 0.0, last as f64)
             .range_step(1.0)
-            .a11y_value(data.accessible[current].clone())
+            .a11y_value(data.text.accessible[current].clone())
             .on_step_handler(StepHandler::any(move |delta, tx| {
                 step.inspection()
                     .borrow_mut()

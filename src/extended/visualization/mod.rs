@@ -2,6 +2,7 @@
 
 //! Shared layouts, drawing and presentation for the Extended data views.
 
+pub mod cartesian;
 mod frame;
 mod geometry;
 pub mod motion;

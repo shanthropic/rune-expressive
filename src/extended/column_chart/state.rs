@@ -1,40 +1,103 @@
-use std::cell::{Cell, RefCell};
+// SPDX-License-Identifier: Apache-2.0
+
+use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rune::{El, IntersectionSpec, Live, LiveRev, Provided, Tx};
+use rune::{El, Live, Provided, Tx};
 
 use super::{
-    StackedBarsError,
+    ColumnChartError,
     data::Data,
     defaults::{DETAIL_GAP, Style},
     inspection::Inspection,
     layout::{Frame, Layout},
+};
+use crate::extended::visualization::{
+    Host,
+    cartesian::PointState,
     motion::{Clock, Transition, mix},
 };
-use crate::{MeasurementToken, MotionError, MotionRole, MotionScheme, SurfaceScope};
+use crate::{MeasurementToken, MotionRole, MotionScheme, SurfaceScope};
 
-/// Retain one state per mounted chart. Clones share the same chart.
+/// Retain one state per mounted chart and window. Clones share the same chart.
+/// Switching between single and segmented data resets motion and inspection
+/// once the replacement chart has been built successfully.
+#[derive(Clone, Default)]
+pub struct ColumnChartState(Rc<RefCell<Option<Active>>>);
+
 #[derive(Clone)]
-pub struct StackedBarsState(pub(super) Rc<Inner>);
+enum Active {
+    Single(PointState),
+    Segmented(SegmentedState),
+}
+
+impl ColumnChartState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Release chart data and stop pending motion when removing the chart.
+    pub fn clear(&self) {
+        match self.0.take() {
+            Some(Active::Single(state)) => state.clear(),
+            Some(Active::Segmented(state)) => state.clear(),
+            None => {}
+        }
+    }
+
+    /// Advance the active plot from the app poll hook. Rebuild when this returns `true`.
+    pub fn poll(&self, tx: &mut Tx) -> Result<bool, ColumnChartError> {
+        match self.0.borrow().as_ref() {
+            Some(Active::Single(state)) => Ok(state.poll(tx)?),
+            Some(Active::Segmented(state)) => state.poll(tx),
+            None => Ok(false),
+        }
+    }
+
+    pub(super) fn single(
+        &self,
+        build: impl FnOnce(&PointState) -> Result<El, ColumnChartError>,
+    ) -> Result<El, ColumnChartError> {
+        let active = self.0.borrow().clone();
+        if let Some(Active::Single(state)) = active {
+            return build(&state);
+        }
+        let state = PointState::default();
+        let view = build(&state)?;
+        self.clear();
+        self.0.replace(Some(Active::Single(state)));
+        Ok(view)
+    }
+
+    pub(super) fn segmented(
+        &self,
+        build: impl FnOnce(&SegmentedState) -> Result<El, ColumnChartError>,
+    ) -> Result<El, ColumnChartError> {
+        let active = self.0.borrow().clone();
+        if let Some(Active::Segmented(state)) = active {
+            return build(&state);
+        }
+        let state = SegmentedState::new();
+        let view = build(&state)?;
+        self.clear();
+        self.0.replace(Some(Active::Segmented(state)));
+        Ok(view)
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct SegmentedState(pub(super) Rc<Inner>);
 
 pub(super) struct Inner {
-    pub card: SurfaceScope,
+    pub host: Host,
     pub detail: SurfaceScope,
-    pub key: String,
     pub data: RefCell<Option<Data>>,
     pub scene: RefCell<Option<Scene>>,
     inspection: RefCell<Inspection>,
-    generation: Cell<u64>,
-    mount: Cell<u64>,
-    visible: Cell<bool>,
-    pub revision: LiveRev,
     pub ring: Live<[f32; 4]>,
     pub offset: Live<[f32; 2]>,
     pub opacity: Live<f32>,
-    pub rise: Live<[f32; 2]>,
-    pub fade: Live<f32>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -51,7 +114,7 @@ impl Bounds {
     pub fn layout(self, size: [f32; 2]) -> Layout {
         Layout::new(size, self.count, self.gap, self.rtl, self.lower)
     }
-    pub fn validate(self, frame: &Frame, style: &Style) -> Result<(), StackedBarsError> {
+    pub fn validate(self, frame: &Frame, style: &Style) -> Result<(), ColumnChartError> {
         let layout = self.layout(self.size);
         let mut valid = true;
         layout.segments(frame, |_, _, rect| {
@@ -60,7 +123,7 @@ impl Bounds {
         if valid {
             Ok(())
         } else {
-            Err(StackedBarsError::InvalidGeometry)
+            Err(ColumnChartError::InvalidGeometry)
         }
     }
     fn overlay(self, frame: &Frame, index: usize) -> [f32; 5] {
@@ -97,7 +160,9 @@ pub(super) struct Scene {
 impl Scene {
     pub fn new(bounds: Bounds, frame: Frame, style: Style, scheme: Provided<MotionScheme>) -> Self {
         let mut bars = Transition::new(frame.zeroed());
-        bars.retarget(frame, MotionRole::SlowSpatial);
+        if bars.current != frame {
+            bars.retarget(frame, MotionRole::SlowSpatial);
+        }
         Self {
             bounds,
             style,
@@ -124,7 +189,13 @@ impl Scene {
                 self.bars = Transition::new(target.zeroed());
                 self.detail = None;
             }
-            self.bars.retarget(target, MotionRole::DefaultSpatial);
+            if self.bars.current == target {
+                // A reversal can return to the displayed sample before the
+                // preceding target has even received its first poll.
+                self.bars = Transition::new(target);
+            } else {
+                self.bars.retarget(target, MotionRole::DefaultSpatial);
+            }
             self.stagger = Duration::ZERO;
         }
         if total_changed {
@@ -221,35 +292,22 @@ impl Scene {
             0.,
         ]);
         inner.opacity.set(self.opacity.current);
-        inner.rise.set([0., self.rise.current]);
-        inner.fade.set(self.fade.current);
+        inner.host.rise.set([0., self.rise.current]);
+        inner.host.fade.set(self.fade.current);
     }
 }
 
-impl Default for StackedBarsState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-impl StackedBarsState {
-    pub fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
+impl SegmentedState {
+    fn new() -> Self {
         Self(Rc::new(Inner {
-            card: SurfaceScope::new(),
+            host: Host::default(),
             detail: SurfaceScope::new(),
-            key: format!("stacked-bars-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
             data: RefCell::default(),
             scene: RefCell::default(),
             inspection: RefCell::default(),
-            generation: Cell::new(0),
-            mount: Cell::new(0),
-            visible: Cell::new(false),
-            revision: LiveRev::new(),
             ring: Live::new([0.; 4]),
             offset: Live::new([0.; 2]),
             opacity: Live::new(0.),
-            rise: Live::new([0.; 2]),
-            fade: Live::new(1.),
         }))
     }
     pub(super) fn inspection(&self) -> &RefCell<Inspection> {
@@ -259,58 +317,29 @@ impl StackedBarsState {
         let bounds = self.0.scene.borrow().as_ref()?.bounds;
         bounds.layout([width, bounds.size[1]]).pick(x)
     }
-    /// Release data and stop pending motion when removing this chart.
-    pub fn clear(&self) {
-        self.0.mount.set(self.0.mount.get().wrapping_add(1));
-        self.0.visible.set(false);
+    fn clear(&self) {
+        self.0.host.clear();
         self.0.data.take();
         self.0.scene.take();
         self.0.inspection.take();
-        self.0
-            .generation
-            .set(self.0.generation.get().wrapping_add(1));
     }
-    pub(super) fn attach(&self, mut card: El) -> El {
-        let generation = self.0.generation.get().wrapping_add(1);
-        self.0.generation.set(generation);
-        if self.0.visible.get() && self.0.scene.borrow().as_ref().is_some_and(Scene::pending) {
-            card = card.child(crate::motion::poll_after_build());
-        }
+    pub(super) fn attach(&self, card: El) -> El {
+        let pending = self.0.scene.borrow().as_ref().is_some_and(Scene::pending);
         let state = self.clone();
-        let mounted = self.clone();
-        // A reset can leave the card at the same layout path. Remount its
-        // observer so an already visible chart receives a fresh first entry.
-        card.key(format!("{}-card-{}", self.0.key, self.0.mount.get()))
-            .on_intersection_any(IntersectionSpec::new(), move |entry, tx| {
-                tx.live_only();
-                state.0.visible.set(entry.is_intersecting);
-                if entry.is_intersecting {
-                    tx.request_poll();
-                }
-            })
-            .on_unmount_any(move |tx| {
-                tx.live_only();
-                if mounted.0.generation.get() == generation {
-                    mounted.clear()
-                }
-            })
+        self.0.host.attach(card, pending, move || state.clear())
     }
-    /// Advance live presentation from the app poll hook. Returns whether the view needs rebuilding.
-    pub fn poll(&self, tx: &mut Tx) -> Result<bool, StackedBarsError> {
-        if !self.0.visible.get() || !tx.window_visible() {
+    fn poll(&self, tx: &mut Tx) -> Result<bool, ColumnChartError> {
+        if !self.0.host.visible(tx) {
             return Ok(false);
         }
         let mut scene = self.0.scene.borrow_mut();
         let Some(s) = scene.as_mut() else {
             return Ok(false);
         };
-        let now = Duration::try_from_secs_f64(tx.t()).map_err(|_| MotionError::InvalidTime)?;
-        let clock = Clock {
-            now,
-            scheme: &s.scheme,
-        };
+        let clock = Clock::new(tx, &s.scheme)?;
+        let now = clock.now;
         // Validate every motion lane before committing any presentation change.
-        let bars = clock.bars(&s.bars, tx, s.bounds.count, s.stagger)?;
+        let bars = clock.staggered(&s.bars, tx, s.bounds.count, s.stagger, Frame::interpolate)?;
         let dim = clock.tween(&s.emphasis, tx, |a, b, t| {
             a.iter().zip(b).map(|(x, y)| mix(x, y, t)).collect()
         })?;
@@ -333,7 +362,7 @@ impl StackedBarsState {
         s.rise.publish(rise, now);
         s.fade.publish(fade, now);
         if redraw {
-            self.0.revision.bump();
+            self.0.host.revision.bump();
         }
         s.publish(&self.0);
         Ok(false)
