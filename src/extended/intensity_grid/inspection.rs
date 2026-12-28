@@ -12,6 +12,29 @@ fn available((r, c): Position, bounds: Bounds, mask: Option<&[bool]>) -> bool {
     mask.is_none_or(|mask| mask[r * bounds.columns + c])
 }
 
+fn vertical(
+    (r, c): Position,
+    mut rows: impl Iterator<Item = usize>,
+    bounds: Bounds,
+    mask: Option<&[bool]>,
+) -> Option<Position> {
+    for row in rows.by_ref() {
+        if available((row, c), bounds, mask) {
+            return Some((row, c));
+        }
+        // A shared column connects the two rows via horizontal arrows. Otherwise
+        // cross to the nearest cell before a later same-column match can skip this row.
+        let columns = (0..bounds.columns).filter(|&i| available((row, i), bounds, mask));
+        if columns.clone().any(|i| available((r, i), bounds, mask)) {
+            break;
+        }
+        if let Some(column) = columns.min_by_key(|&i| i.abs_diff(c)) {
+            return Some((row, column));
+        }
+    }
+    rows.map(|i| (i, c)).find(|&p| available(p, bounds, mask))
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Inspection {
     pub cursor: Position,
@@ -75,13 +98,8 @@ impl Inspection {
                 self.dismiss();
                 return true;
             }
-            Key::Up => (0..r)
-                .rev()
-                .map(|i| (i, c))
-                .find(|&p| available(p, bounds, mask)),
-            Key::Down => (r + 1..bounds.rows)
-                .map(|i| (i, c))
-                .find(|&p| available(p, bounds, mask)),
+            Key::Up => vertical(self.cursor, (0..r).rev(), bounds, mask),
+            Key::Down => vertical(self.cursor, r + 1..bounds.rows, bounds, mask),
             Key::Left | Key::Right => {
                 // Raw keys are physical; the data and Home/End are logical.
                 if (*key == Key::Right) != rtl {

@@ -58,6 +58,8 @@ Supply finite, nonnegative measurements. The largest measurement normally sets t
 
 Hover or tap a cell to see its full row label, column label and value. Press **Tab** to enter the grid once and use the arrow keys to move in two dimensions. **Home** and **End** stay in the current row. **Escape** dismisses inspection. The focused cell’s accessible name includes the same details. Use `format_value` for numbers, `missing_text` for gaps and `format_cell` to localize the whole phrase.
 
+Arrow keys skip padding and include missing observations. **Up** and **Down** stay in the same column unless the next nonempty row shares no available columns with the current row. In that case, they move to the nearest cell in that row.
+
 Rows start at 24 dp with 4 dp gaps. Narrow layouts can compress gaps. For custom shapes Rune cannot outline, the focus border follows the rectangular cell bounds.
 
 ## Compare regions across months
