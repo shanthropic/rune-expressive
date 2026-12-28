@@ -12,14 +12,15 @@
 //! [`ButtonInteractions`] supplies the shared ripple, hover, focus and
 //! elevation lifecycle. Keep one interaction value per action and poll it from
 //! the app hook. Retain [`ExtendedFloatingActionButtonExpansion`] for the
-//! text-and-icon transition.
+//! text-and-icon transition and [`FloatingActionButtonVisibility`] for
+//! show/hide motion. The first build initializes both at their targets.
 //!
 //! Rune's box shadow approximates the Android platform shadow. A fill alone
 //! does not clip children or supply a matching shadow caster; see
 //! [`crate::shape`] for custom outline limits. The optional `enabled` builder
 //! is an adapter extension; AndroidX FABs have no disabled parameter.
 
-use rune::{Color, Cx, Direction, El, el, text};
+use rune::{Color, Cx, Direction, El, Spring, el, text};
 
 use super::button::{
     ButtonElevation, ButtonFace, ButtonInteractions, ButtonShapes, ButtonSizing, button_direction,
@@ -39,6 +40,8 @@ mod toggle;
 pub use menu::FloatingActionButtonMenu;
 pub use menu::FloatingActionButtonMenuItem;
 pub use motion::ExtendedFloatingActionButtonExpansion;
+pub use motion::FloatingActionButtonVisibility;
+pub use motion::FloatingActionButtonVisibilityAlignment;
 pub use toggle::FloatingActionButtonAlignment;
 pub use toggle::ToggleFloatingActionButton;
 pub use toggle::ToggleFloatingActionButtonDefaults;
@@ -248,6 +251,9 @@ impl FloatingActionButtonElevation {
 pub struct FloatingActionButtonDefaults;
 
 impl FloatingActionButtonDefaults {
+    /// Scale at the hidden endpoint of [`FloatingActionButtonVisibility`].
+    pub const SHOW_HIDE_TARGET_SCALE: f32 = 0.2;
+
     pub const fn minimum_interactive_size_dp() -> f32 {
         crate::layout::MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP
     }
@@ -304,6 +310,7 @@ pub(super) struct FabStyle {
     pub elevation: Option<FloatingActionButtonElevation>,
     pub shape: Option<Shape>,
     pub minimum_interactive_size: bool,
+    visibility: Option<(FloatingActionButtonVisibility, bool)>,
     expansion: Option<ExtendedFloatingActionButtonExpansion>,
     available_width_dp: Option<f32>,
 }
@@ -317,6 +324,7 @@ impl FabStyle {
             elevation: None,
             shape: None,
             minimum_interactive_size: true,
+            visibility: None,
             expansion: None,
             available_width_dp: None,
         }
@@ -386,6 +394,12 @@ impl FabStyle {
         content: El,
         on_press: impl Fn(&mut S) + 'static,
     ) -> Result<El, RippleError> {
+        let visibility = self
+            .visibility
+            .as_ref()
+            .map(|(state, visible)| (state, state.sync(cx, *visible)));
+        // Mount one wake for both transitions on the returned root. Expansion
+        // can start or reverse even when visibility discards the row.
         let pending = self.motion_pending();
         let wake = |root: El| {
             if pending {
@@ -394,6 +408,24 @@ impl FabStyle {
                 root
             }
         };
+        let interactive = visibility
+            .as_ref()
+            .is_none_or(|(_, frame)| frame.interactive());
+        let interactions = if interactive {
+            interactions
+        } else {
+            // An exiting layer is decorative. Detach first so a pending touch,
+            // held Space or pointer release cannot reappear on reversal.
+            if let Some(interactions) = interactions {
+                interactions.clear();
+            }
+            None
+        };
+        if let Some((_, frame)) = &visibility
+            && let Some(hidden) = frame.hidden()
+        {
+            return Ok(wake(hidden));
+        }
         let theme = ThemeValues::current(cx);
         let scheme = &theme.color_scheme;
         let colors = self
@@ -426,7 +458,7 @@ impl FabStyle {
                 .min_h(minimum.max(height))
         };
         let mut target = bounds().label(label);
-        if self.enabled {
+        if self.enabled && interactive {
             target = target.on_press(on_press);
         }
         // FloatingActionButtonElevation.tonalElevation() stays at the default
@@ -453,7 +485,32 @@ impl FabStyle {
             sizing: ButtonSizing::Intrinsic,
         };
         let content = content.a11y_hidden();
-        let button = face.view(cx, interactions, target, visual, content)?;
+        let button = if let Some((modifier, frame)) = visibility {
+            // Rune scales hit testing with a scaled element. Keep the input
+            // owner outside the inert, composited layer, including the shadow.
+            // The pivot includes the same minimum reservation as the input owner.
+            let mut layer = face.view(cx, interactions, bounds().inert(), visual, content)?;
+            target = target
+                .role("button")
+                .disabled(!self.enabled)
+                .focusable(self.enabled && interactive)
+                .keyboard_focus_only()
+                .press_on_return()
+                .press_on_space_release()
+                .center()
+                .motion(Spring::NONE);
+            if !self.enabled {
+                target = target.hit();
+            } else if let Some(state) = interactions {
+                target = state.attach::<S>(target, true);
+            } else if interactive {
+                target = modifier.hover(target);
+                layer = modifier.hover(layer);
+            }
+            frame.apply(cx, modifier, target, layer)
+        } else {
+            face.view(cx, interactions, target, visual, content)?
+        };
         Ok(wake(with_direction(cx, button)))
     }
 }
@@ -498,6 +555,17 @@ impl MediumFloatingActionButton {
 
     pub fn minimum_interactive_size(mut self, enabled: bool) -> Self {
         self.style = self.style.minimum_interactive_size(enabled);
+        self
+    }
+
+    /// Scale and fade the entire FAB. Retain `state` per action, poll it
+    /// alongside any [`ButtonInteractions`], and keep building while hidden.
+    pub fn animate_visibility(
+        mut self,
+        state: &FloatingActionButtonVisibility,
+        visible: bool,
+    ) -> Self {
+        self.style.visibility = Some((state.clone(), visible));
         self
     }
 
@@ -843,6 +911,13 @@ macro_rules! extended_fab {
                 if width.is_finite() && width >= 0.0 {
                     self.inner.style.available_width_dp = Some(width);
                 }
+                self
+            }
+
+            /// Show or hide the entire action, independently of expansion. Keep
+            /// building the FAB and polling `state` through the exit transition.
+            pub fn animate_visibility(mut self, state: &FloatingActionButtonVisibility, visible: bool) -> Self {
+                self.inner.style.visibility = Some((state.clone(), visible));
                 self
             }
 

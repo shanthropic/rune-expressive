@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rune::text::{RichLayoutOptions, measure_with};
-use rune::{Cx, Direction, El, LineHeightMode, Spring, Tx, el};
+use rune::{Cx, Direction, El, LineHeightMode, Spring, Transition, Tx, el};
 
-use super::{FabStyle, button_direction};
+use super::{FabStyle, FloatingActionButtonDefaults, button_direction};
 use crate::interaction::RippleError;
 use crate::motion::{MotionRole, MotionSpec, ScalarMotion, wake_frame};
 use crate::shape::LayoutDirection;
@@ -53,6 +53,10 @@ impl FabStyle {
         self.expansion
             .as_ref()
             .is_some_and(|expansion| expansion.0.pending())
+            || self
+                .visibility
+                .as_ref()
+                .is_some_and(|(visibility, _)| visibility.state.pending())
     }
 }
 
@@ -265,5 +269,188 @@ impl ExtendedFloatingActionButtonExpansion {
         viewport
             .w(width.clamp(0.0, available))
             .child(line.w(full.min(available)))
+    }
+}
+
+/// Logical pivot for showing and hiding a FAB. Start and end use the scoped
+/// [`LayoutDirection`]; provide it when building a right-to-left subtree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatingActionButtonVisibilityAlignment {
+    TopStart,
+    TopCenter,
+    TopEnd,
+    CenterStart,
+    Center,
+    CenterEnd,
+    BottomStart,
+    BottomCenter,
+    BottomEnd,
+}
+
+impl FloatingActionButtonVisibilityAlignment {
+    fn origin(self, size: [f32; 2], scale: f32, direction: LayoutDirection) -> [f32; 2] {
+        let x = match self {
+            Self::TopStart | Self::CenterStart | Self::BottomStart => 0.0,
+            Self::TopCenter | Self::Center | Self::BottomCenter => 0.5,
+            Self::TopEnd | Self::CenterEnd | Self::BottomEnd => 1.0,
+        };
+        let x = if direction == LayoutDirection::Rtl {
+            1.0 - x
+        } else {
+            x
+        };
+        let y = match self {
+            Self::TopStart | Self::TopCenter | Self::TopEnd => 0.0,
+            Self::CenterStart | Self::Center | Self::CenterEnd => 0.5,
+            Self::BottomStart | Self::BottomCenter | Self::BottomEnd => 1.0,
+        };
+        // Alignment.align positions a one-device-pixel square in the measured
+        // layer. Rune takes fractions, so normalize the rounded pivot back.
+        let pivot = |side: f32, bias: f32| {
+            let pixels = (side * scale).round();
+            if pixels.is_finite() && pixels > 0.0 {
+                ((pixels - 1.0) * bias).round() / pixels
+            } else {
+                bias
+            }
+        };
+        [pivot(size[0], x), pivot(size[1], y)]
+    }
+}
+
+/// Retained visibility modifier for a medium or extended FAB. Clones share
+/// trajectories. Keep building the FAB during exit, including when hidden.
+/// The action becomes inert on exit and measures zero at exactly zero alpha. Rune
+/// composites the unclipped shadow and face together; it determines the paint
+/// bounds of the layer instead of exposing a separate shadow inset.
+#[derive(Clone)]
+pub struct FloatingActionButtonVisibility {
+    state: Rc<State>,
+    alignment: FloatingActionButtonVisibilityAlignment,
+    target_scale: f32,
+    specs: [Option<MotionSpec>; 2],
+}
+
+impl FloatingActionButtonVisibility {
+    /// Start at the first requested visibility without an entrance animation.
+    pub fn new(alignment: FloatingActionButtonVisibilityAlignment) -> Self {
+        Self {
+            state: State::new(),
+            alignment,
+            target_scale: FloatingActionButtonDefaults::SHOW_HIDE_TARGET_SCALE,
+            specs: [None; 2],
+        }
+    }
+
+    /// Change the logical pivot without resetting the retained trajectories.
+    pub fn alignment(mut self, alignment: FloatingActionButtonVisibilityAlignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+
+    /// Scale at the hidden endpoint. Negative or non-finite values are ignored.
+    pub fn target_scale(mut self, scale: f32) -> Self {
+        if scale.is_finite() && scale >= 0.0 {
+            self.target_scale = scale;
+        }
+        self
+    }
+
+    /// Override the theme's `FastSpatial` motion for the scale progress.
+    pub fn scale_animation_spec(mut self, spec: MotionSpec) -> Self {
+        self.specs[0] = Some(spec);
+        self
+    }
+
+    /// Override the theme's `FastEffects` motion for the opacity progress.
+    pub fn alpha_animation_spec(mut self, spec: MotionSpec) -> Self {
+        self.specs[1] = Some(spec);
+        self
+    }
+
+    /// Advance scale and opacity. Rebuild when this returns true.
+    pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        self.state.poll(tx)
+    }
+
+    /// Reset the transition when removing the action from the view tree.
+    pub fn clear(&self) {
+        self.state.motion.set(None);
+    }
+
+    pub(super) fn sync<S: 'static>(&self, cx: &Cx<S>, visible: bool) -> VisibilityFrame {
+        let motion = self.state.sync(cx, visible, self.specs);
+        let [progress, alpha] = motion.values;
+        self.state.range.set([self.target_scale, 1.0]);
+        let scale = lerp(self.state.range.get(), progress);
+        VisibilityFrame {
+            scale: if scale.is_finite() {
+                scale.max(0.0)
+            } else {
+                0.0
+            },
+            alpha,
+            visible,
+        }
+    }
+
+    pub(super) fn hover(&self, element: El) -> El {
+        // The compact ButtonFace puts its own hover group around the fill.
+        // Share pointer hover with the unscaled owner outside the inert layer.
+        element
+            .hover_group_pointer()
+            .hover_group_shared(self.state.key.clone())
+    }
+}
+
+pub(super) struct VisibilityFrame {
+    scale: f32,
+    alpha: f32,
+    visible: bool,
+}
+
+impl VisibilityFrame {
+    pub(super) fn interactive(&self) -> bool {
+        self.visible && self.alpha > 0.0 && self.scale > 0.0
+    }
+
+    pub(super) fn hidden(&self) -> Option<El> {
+        // Negative spring samples paint transparently but still occupy space.
+        (self.alpha == 0.0).then(|| {
+            // A zero-sized flex item would still add the parent's gap.
+            el().absolute(0.0, 0.0)
+                .size(0.0, 0.0)
+                .motion(Spring::NONE)
+                .transition(Transition::none())
+                .inert()
+                .a11y_hidden()
+        })
+    }
+
+    pub(super) fn apply<S: 'static>(
+        self,
+        cx: &Cx<S>,
+        modifier: &FloatingActionButtonVisibility,
+        target: El,
+        face: El,
+    ) -> El {
+        let key = &modifier.state.key;
+        let size = cx.layout_size(key).unwrap_or_default();
+        let [x, y] = modifier
+            .alignment
+            .origin(size, cx.env().scale, button_direction(cx));
+        let layer = face
+            .key(key.as_ref())
+            .inert()
+            .a11y_hidden()
+            .origin(x, y)
+            .scale(self.scale)
+            .layer_opacity(self.alpha.clamp(0.0, 1.0));
+        let target = if self.interactive() {
+            target
+        } else {
+            target.inert().a11y_hidden()
+        };
+        target.child(layer)
     }
 }

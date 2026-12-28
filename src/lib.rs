@@ -272,6 +272,8 @@ pub use components::fab::FloatingActionButtonElevation;
 pub use components::fab::FloatingActionButtonMenu;
 pub use components::fab::FloatingActionButtonMenuItem;
 pub use components::fab::FloatingActionButtonSize;
+pub use components::fab::FloatingActionButtonVisibility;
+pub use components::fab::FloatingActionButtonVisibilityAlignment;
 pub use components::fab::LargeExtendedFloatingActionButton;
 pub use components::fab::MediumExtendedFloatingActionButton;
 pub use components::fab::MediumFloatingActionButton;
