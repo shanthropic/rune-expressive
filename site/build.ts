@@ -181,7 +181,7 @@ function actionStyles() {
   --icon-button-glyph: ${number(iconButton, 'icon_size_dp')};
   --icon-button-corner: ${corner('MEDIUM')};
 }
-.split-buttons {
+.split-buttons, .toggle-buttons {
   gap: ${dimension(split, 'SPACING_DP')}px;
   --split-inner: ${inner};
   --split-leading: ${space(start)} ${space(end)};
@@ -464,6 +464,7 @@ const previews: [string, string, string, string][] = [
   ['icon-buttons', 'IconButton', 'icon_button', `<span>${icon('heart')}</span>`],
   ['split-buttons', 'SplitButtonLayout', 'split_button', `<span>${icon('play')} Play</span><span>${icon('shuffle')}</span>`],
   ['button-groups', 'ButtonGroup', 'button_group', `<span>Day</span><span>${icon('check')}Week</span><span>Month</span>`],
+  ['toggle-buttons', 'ToggleButton', 'toggle_button', `<span>${icon('check')}Saved</span>`],
   ['floating-action-buttons', 'MediumFloatingActionButton', 'fab', `<span>${icon('heart')}</span>`],
   ['extended-fabs', 'SmallExtendedFloatingActionButton', 'fab', `<span>${icon('play')}Play mix</span>`],
   ['fab-menu', 'FloatingActionButtonMenu', 'fab', `<span>${icon('heart')}</span><span>${icon('shuffle')}</span><span>${icon('close')}</span>`],
