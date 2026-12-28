@@ -30,8 +30,10 @@ jobs:
             demo -> target
       - name: Install wasm-bindgen
         run: cargo +1.99.1 install wasm-bindgen-cli --version 0.2.130 --locked
-      - name: Build API documentation
-        run: cargo +1.99.1 doc --lib --no-deps
+      - name: Check the default Material library
+        run: cargo +1.99.1 check --lib
+      - name: Build API documentation including extensions
+        run: cargo +1.99.1 doc --lib --no-deps --features extended
       - name: Build playground from this checkout
         shell: bash
         run: |
