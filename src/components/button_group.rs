@@ -12,6 +12,7 @@
 //! for the row and the button indications' physical clips to agree.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -237,7 +238,31 @@ impl ButtonGroup {
         items: &[ButtonGroupItem],
         content: impl FnMut(&mut Cx<S>, ButtonGroupSlot<'_>) -> Result<El, RippleError>,
     ) -> Result<El, RippleError> {
-        self.build(cx, items, None, content)
+        self.build(cx, items, None, None, content)
+    }
+
+    /// A named radio group with one Tab stop. The supplied index controls
+    /// selection for the entire row, including activation of the current choice.
+    /// Item widths and compression limits still apply.
+    pub fn view_single_select<'a, S: 'static>(
+        &self,
+        cx: &mut Cx<S>,
+        label: impl Into<String>,
+        selected: usize,
+        items: &[ButtonGroupItem],
+        mut button: impl FnMut(usize, bool) -> ToggleButton<'a>,
+        on_select: impl Fn(&mut S, usize) + 'static,
+    ) -> Result<El, RippleError> {
+        let on_select = Rc::new(on_select);
+        let group = self.build(cx, items, None, Some(selected), |cx, slot| {
+            let index = slot.index;
+            let checked = index == selected;
+            let select = Rc::clone(&on_select);
+            let action =
+                slot.toggle_button(cx, button(index, checked), move |s, _| select(s, index))?;
+            Ok(action.role("radio").focus_selected(checked))
+        })?;
+        Ok(group.role("radiogroup").label(label.into()).focus_group())
     }
 
     /// Fits a prefix at rest. The overflow indicator can narrow by the final
@@ -253,7 +278,13 @@ impl ButtonGroup {
         content: impl FnMut(&mut Cx<S>, ButtonGroupSlot<'_>) -> Result<El, RippleError>,
         indicator: impl FnOnce(&mut Cx<S>, ButtonGroupSlot<'_>) -> Result<El, RippleError>,
     ) -> Result<El, RippleError> {
-        let group = self.build(cx, items, Some((max_width_dp, indicator_width_dp)), content)?;
+        let group = self.build(
+            cx,
+            items,
+            Some((max_width_dp, indicator_width_dp)),
+            None,
+            content,
+        )?;
         let state = self.state.borrow();
         let Some((indicator_action, width_dp)) = &state.overflow else {
             return Ok(group);
@@ -287,6 +318,7 @@ impl ButtonGroup {
         cx: &mut Cx<S>,
         items: &[ButtonGroupItem],
         bounds: Option<(f32, f32)>,
+        selected: Option<usize>,
         mut content: impl FnMut(&mut Cx<S>, ButtonGroupSlot<'_>) -> Result<El, RippleError>,
     ) -> Result<El, RippleError> {
         if !self.expanded_ratio.is_finite() || self.expanded_ratio < 0.0 {
@@ -327,7 +359,7 @@ impl ButtonGroup {
         }
         for (index, member) in state.members.iter().enumerate() {
             let width_dp = member.width as f32 / scale;
-            let checked = items[index].checked;
+            let checked = selected.map(|i| i == index).or(items[index].checked);
             let slot = ButtonGroupSlot {
                 index,
                 width_dp,
