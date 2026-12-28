@@ -59,6 +59,8 @@ The optional `extended` Cargo feature exposes `rune_expressive::extended` for or
 rune-expressive = { git = "https://github.com/shanthropic/rune-expressive", features = ["extended"] }
 ```
 
+Use [column charts](site/content/extended/column-charts.md) to compare values or their contributions, [trend charts](site/content/extended/trend-charts.md) to follow a series, [intensity grids](site/content/extended/intensity-grids.md) to compare two dimensions, and [capacity indicators](site/content/extended/capacity-indicators.md) to show usage against a fixed limit.
+
 [Theming and motion](site/content/foundations.md) · [Component status](COMPONENTS.md) · [Playground source](demo/src/lib.rs) · [Build the docs and playground](site/README.md)
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for upstream copyrights and attribution.
