@@ -1,4 +1,5 @@
 mod column_chart;
+mod intensity_grid;
 mod trend_chart;
 
 use rune::{Cx, El, col};
@@ -11,6 +12,9 @@ use rune_expressive::{
 use crate::{State, demo_error, panel_header};
 
 pub(super) use column_chart::{ColumnControls, ColumnSelection, view as column_charts};
+pub(super) use intensity_grid::{
+    IntensityControls, IntensitySelection, range_menu, view as intensity_grid,
+};
 pub(super) use trend_chart::{TrendControls, view as trend_chart};
 
 const DAYS: [&str; 7] = [
