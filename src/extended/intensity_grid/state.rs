@@ -114,10 +114,9 @@ impl Scene {
     }
 
     pub fn reveal(&self, host: &str, tx: &mut Tx) {
-        if self.bounds.size[0] > self.bounds.viewport {
-            let (r, c) = self.inspection.cursor;
-            tx.scroll_into_view(self.cell_key(&self.row_key(host, r), c));
-        }
+        // A vertical ancestor can clip the active row even when every column fits.
+        let (r, c) = self.inspection.cursor;
+        tx.scroll_into_view(self.cell_key(&self.row_key(host, r), c));
     }
 
     pub fn sync(
@@ -198,7 +197,7 @@ impl Scene {
             scene.opacity = Transition::new(0.);
         }
         scene.inspection.reconcile(bounds, grid.mask);
-        scene.reveal_pending &= scene.inspection.keyboard() && bounds.size[0] > bounds.viewport;
+        scene.reveal_pending &= scene.inspection.keyboard();
         let selected = scene.inspection.selected();
         if let Some(cell) = selected {
             let rect = measurement.layout.rect(cell);

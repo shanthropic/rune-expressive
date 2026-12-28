@@ -119,7 +119,8 @@ impl IntensityGridState {
         if let Some(scene) = self.0.scene.borrow_mut().as_mut() {
             let before = scene.inspection;
             change(&mut scene.inspection, scene.bounds, scene.mask.as_deref());
-            if scene.inspection.keyboard() && !before.keyboard() {
+            // Leaving a hover preview during a scroll must not pull the grid back.
+            if scene.inspection.keyboard && !before.keyboard {
                 scene.reveal(&self.0.host.key, tx);
             }
             if scene.inspection != before {
