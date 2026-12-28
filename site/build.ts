@@ -424,6 +424,7 @@ function inputStyles() {
   const search = librarySource('components/search')
   const field = librarySource('components/text_field/defaults')
   const chip = librarySource('components/chip/defaults')
+  const wheel = librarySource('components/scroll_field')
   const { corner, space } = geometry(field, bodyLarge.size)
   const size = (src: string, key: string) => `${dimension(src, key) / bodyLarge.size}rem`
   return `\n:root {
@@ -460,6 +461,14 @@ function inputStyles() {
   --chip-inset: ${size(chip, 'HORIZONTAL_SPACING_DP')};
   --chip-gap: ${size(chip, 'COMPACT_HORIZONTAL_SPACING_DP')};
   --chip-icon: ${size(chip, 'ICON_SIZE_DP')};
+}
+.scroll-field {
+  ${previewColors('wheel', ['container', 'content', 'selected_content'], wheel)};
+  --wheel-height: ${size(wheel, 'SCROLL_FIELD_HEIGHT_DP')};
+  --wheel-step: ${size(wheel, 'ITEM_HEIGHT_DP')};
+  --wheel-type: ${font('display_medium')};
+  --wheel-selected: ${font('display_large_emphasized')};
+  --wheel-corner: ${corner('LARGE').replace('em', 'rem')};
 }
 \n`
 }
@@ -514,6 +523,7 @@ const previews: [string, string, string, string][] = [
   ['menus', 'DropdownMenuPopup', 'menu', menuPreview()],
   ['text-fields', 'TextField', 'text_field', '<div><small>From</small>Pine loop</div><div><small>To</small>Fox ridge</div>'],
   ['search', 'SearchBar', 'search', `<div>${icon('search')}Search trails</div>`],
+  ['scroll-field', 'ScrollField', 'scroll_field', '<div>14<strong>15</strong>16</div>'],
   ['radio-buttons', 'RadioButton', 'radio_button', `<div class="control-sample"><div>${radioGlyph(true)}Terrain</div><div>${radioGlyph(false)}Street</div></div>`],
   ['dividers', 'HorizontalDivider', 'divider', '<div class="control-sample"><div>Map summary</div><div>Map style<br>Terrain</div><div>Layers visible<br>2 of 4</div></div>'],
   ['switches', 'Switch', 'switch', `<div class="control-sample"><div>Trails${switchOn}</div><div>Bike routes${switchOff}</div></div>`],
