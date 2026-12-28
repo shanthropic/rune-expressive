@@ -408,14 +408,15 @@ function sheetPreview() {
   return `<div class="sheet-sample"><div>Fox ridge</div>4 km · 1 hour</div>`
 }
 
-function loadingPreview() {
+function loadingPreview(containedOnly = false) {
   const source = librarySource('components/loading_indicator')
   const width = defaultNumber(source, 'CONTAINER_WIDTH_DP')
   const height = defaultNumber(source, 'CONTAINER_HEIGHT_DP')
   const active = defaultNumber(source, 'INDICATOR_SIZE_DP')
   // Original decorative glyph; it is not a sampled frame of the morph sequence.
   const glyph = `<g transform="translate(${width / 2} ${height / 2}) scale(${active / 40})"><path d="M0-20C5-20 5-11 10-10S20-6 20 0 11 5 10 10 6 20 0 20-5 11-10 10-20 6-20 0-11-5-10-10-6-20 0-20Z"/></g>`
-  return `<div class="indicator-pair" style="${previewColors()}"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${glyph}</svg><svg class="indicator-contained" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="${Math.min(width, height) / 2}"/>${glyph}</svg></div>`
+  const plain = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${glyph}</svg>`
+  return `<div class="indicator-pair" style="${previewColors()}">${containedOnly ? '' : plain}<svg class="indicator-contained" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="${Math.min(width, height) / 2}"/>${glyph}</svg></div>`
 }
 
 // Keep native HTML input, focus restoration and links available independently
@@ -522,6 +523,7 @@ const previews: [string, string, string, string][] = [
   ['fab-menu', 'FloatingActionButtonMenu', 'fab', `<span>${icon('heart')}</span><span>${icon('shuffle')}</span><span>${icon('close')}</span>`],
   ['floating-toolbars', 'HorizontalFloatingToolbar', 'floating_toolbar', `<div>${icon('trails')}${icon('camp')}${icon('heart')}</div>`],
   ['loading-indicators', 'LoadingIndicator', 'loading_indicator', loadingPreview()],
+  ['pull-to-refresh', 'PullToRefreshBox', 'pull_to_refresh', `${loadingPreview(true)}<div class="segments"><div>${icon('trails')}New trails</div></div>`],
   ['wavy-progress', 'LinearWavyProgressIndicator', 'wavy_progress', wavyPreview()],
   ['navigation-bar', 'ShortNavigationBar', 'navigation', navigationPreview('bar')],
   ['navigation-rail', 'WideNavigationRail', 'navigation', navigationPreview('rail')],
