@@ -2,6 +2,7 @@
 #![deny(deprecated)]
 
 mod glyphs;
+mod inputs;
 mod lists;
 mod map;
 mod menus;
@@ -131,6 +132,7 @@ struct State {
     style_popup: DropdownMenuPopup,
     navigation: navigation::Controls,
     trails: trails::Controls,
+    inputs: inputs::Controls,
     size: usize,
     enabled: bool,
     demo: Examples,
@@ -188,6 +190,7 @@ impl State {
             ),
             navigation: Default::default(),
             trails: trails::Controls::new(),
+            inputs: inputs::Controls::new(),
             size: 1,
             enabled: true,
             demo: Examples::default(),
@@ -219,6 +222,7 @@ impl State {
         for expansion in &self.expansion {
             changed |= expansion.poll(tx).map_err(demo_error)?;
         }
+        changed |= self.inputs.poll(tx)?;
         changed |= ButtonInteractions::poll_all(&self.extended, tx).map_err(demo_error)?;
         for group in [&self.sizes, &self.periods, &self.period_steps] {
             changed |= group.poll(tx).map_err(demo_error)?;
@@ -254,6 +258,7 @@ impl State {
         for expansion in &self.expansion {
             expansion.clear();
         }
+        self.inputs.cancel();
         self.menu.clear();
         self.toggle.clear();
         self.loading_mode.clear();
@@ -905,6 +910,7 @@ fn status_controls(s: &State, cx: &Cx<State>) -> Result<[El; 2], RippleError> {
         state.size = 1;
         state.enable_examples.clear();
         state.cancel_selection_input();
+        state.inputs = inputs::Controls::new();
         state.navigation.reset();
         state.trails.reset_inline_sheet();
         state.clear_feedback();
@@ -961,7 +967,9 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(navigation::bar(s, cx, scheme, width).map_err(demo_error)?)
         .child(navigation::rail(s, cx, scheme, width).map_err(demo_error)?)
         .child(trails::app_bars(s, cx, scheme, width)?)
-        .child(trails::sheets(s, cx, scheme, width)?))
+        .child(trails::sheets(s, cx, scheme, width)?)
+        .child(inputs::fields(s, cx, scheme, width)?)
+        .child(inputs::search(s, cx, scheme, width)))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -997,7 +1005,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         if let Some(sheet) = trails::modal(s, cx).expect("valid modal sheet") {
             root = root.child(sheet);
         }
-        menus::with_popups(s, cx, root).expect("valid route menu geometry")
+        let root = menus::with_popups(s, cx, root).expect("valid route menu geometry");
+        inputs::overlays(s, cx, root).expect("valid field menu geometry")
     })
 }
 
