@@ -3,7 +3,7 @@
 Run from the repository root with Bun 1.4.4, Rust 1.99.1, `wasm32-unknown-unknown` and `wasm-bindgen` 0.2.130.
 
 ```sh
-cargo +1.99.1 doc --lib --no-deps
+cargo +1.99.1 doc --lib --no-deps --features extended
 bash demo/build-web.sh
 SITE_ORIGIN=http://127.0.0.1:8070 bun site/build.ts
 python -m http.server 8070 --bind 127.0.0.1 --directory target/site
@@ -39,4 +39,13 @@ The demo fetches Rune Expressive from GitHub. For unpublished library changes, t
 
 Write one Markdown file in [content](content). Start with a title, one plain sentence and short `##` sections. Keep section names unique and stable. [build.ts](build.ts) generates HTML, Markdown, search and `/llms.txt`. It reads the Rune revision from [Cargo.toml](../Cargo.toml).
 
-For an implemented component, add its guide under [components](content/components) and register its preview and Rust symbol in `previews`. Check the [selection](../COMPONENTS.md), public API and playground together. Keep examples usable without WebGPU. The live [playground](../demo/) runs separately at `/playground/`.
+For an implemented component, register `[slug, symbol, module, preview]` in `build.ts` using the same namespace as the library:
+
+| Catalog | Guide | Registry | Rust module |
+| --- | --- | --- | --- |
+| Material | `content/components/<slug>.md` | `materialPreviews` | `components::<module>` |
+| Extended | `content/extended/<slug>.md` | `extendedPreviews` | `extended::<module>` |
+
+Extended guides should show `features = ["extended"]` and import from `rune_expressive::extended`. Both catalogs share the Components page. The site only shows separate groups once an extension has a guide and preview.
+
+Check the [selection](../COMPONENTS.md), public API and playground together. Keep examples usable without WebGPU. The live [playground](../demo/) runs separately at `/playground/`.

@@ -511,7 +511,8 @@ function wavyPreview() {
   return `<div class="indicator-stack" style="${previewColors()}"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="none" stroke-width="${stroke}" stroke-linecap="round"><circle class="indicator-track" cx="${size / 2}" cy="${size / 2}" r="${radius}" stroke-dasharray="${trackLength} ${Math.PI * 2 * radius}" transform="rotate(${trackStart} ${size / 2} ${size / 2})"/><path class="indicator-active" d="${ring}"/></svg><svg class="indicator-linear" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" fill="none" stroke-width="${stroke}" stroke-linecap="round"><path class="indicator-track" d="M${end + gap + stroke} ${height / 2}H${width - stroke / 2}"/><path class="indicator-active" d="${line}"/><circle class="indicator-stop" cx="${width - stop / 2}" cy="${height / 2}" r="${stop / 2}" stroke="none"/></svg></div>`
 }
 
-const previews: [string, string, string, string][] = [
+type Preview = [key: string, symbol: string, module: string, preview: string]
+const materialPreviews: Preview[] = [
   ['buttons', 'Button', 'button', '<span>Save</span>'],
   ['icon-buttons', 'IconButton', 'icon_button', `<span>${icon('heart')}</span>`],
   ['split-buttons', 'SplitButtonLayout', 'split_button', `<span>${icon('play')} Play</span><span>${icon('shuffle')}</span>`],
@@ -539,6 +540,7 @@ const previews: [string, string, string, string][] = [
   ['dividers', 'HorizontalDivider', 'divider', '<div class="control-sample"><div>Map summary</div><div>Map style<br>Terrain</div><div>Layers visible<br>2 of 4</div></div>'],
   ['switches', 'Switch', 'switch', `<div class="control-sample"><div>Trails${switchOn}</div><div>Bike routes${switchOff}</div></div>`],
 ]
+const extendedPreviews: Preview[] = []
 const sections = [
   ['/', 'Home', 'home'], ['/get-started/', 'Get started', 'start'],
   ['/components/', 'Components', 'components'], ['/foundations/', 'Foundations', 'foundations'],
@@ -559,7 +561,7 @@ function guide(slug: string, symbol: string, doc: string) {
     return { label, id: label.toLowerCase().replace(/[^a-z0-9]+/g, '-'), terms: text.join(' ').trim() }
   })
   const reference = `${api}${doc}`
-  if (!existsSync(`target/doc/rune_expressive/${doc}`)) throw Error(`Missing rustdoc for ${symbol}. Run cargo doc --lib --no-deps.`)
+  if (!existsSync(`target/doc/rune_expressive/${doc}`)) throw Error(`Missing rustdoc for ${symbol}. Run cargo doc --lib --no-deps --features extended.`)
   const source = `${markdown}\n\n[${symbol} API](${reference}) · [Playground](/playground/)\n`
   return { url, raw, title, summary, body: body.join('\n\n'), anchors, reference, source, symbol }
 }
@@ -568,11 +570,16 @@ const start = guide('get-started', 'rune_expressive', 'index.html')
 const foundations = guide('foundations', 'MaterialExpressiveTheme', 'theme/struct.MaterialExpressiveTheme.html')
 type Guide = ReturnType<typeof guide>
 type Component = Guide & { key: string, preview: string }
-const components: Component[] = previews.map(([key, symbol, module, preview]) => {
-  const kind = existsSync(`target/doc/rune_expressive/components/${module}/type.${symbol}.html`) ? 'type' : 'struct'
-  return { ...guide(`components/${key}`, symbol, `components/${module}/${kind}.${symbol}.html`), key, preview }
-})
-const guides = [start, ...components, foundations]
+function componentGuides(namespace: 'components' | 'extended', entries: Preview[]): Component[] {
+  return entries.map(([key, symbol, module, preview]) => {
+    const path = `${namespace}/${module}`
+    const kind = existsSync(`target/doc/rune_expressive/${path}/type.${symbol}.html`) ? 'type' : 'struct'
+    return { ...guide(`${namespace}/${key}`, symbol, `${path}/${kind}.${symbol}.html`), key, preview }
+  })
+}
+const material = componentGuides('components', materialPreviews)
+const extended = componentGuides('extended', extendedPreviews)
+const guides = [start, ...material, ...extended, foundations]
 const escape = Bun.escapeHTML
 const search = [
   ...guides.map(g => ({ label: g.title, url: g.url, terms: g.symbol })),
@@ -591,7 +598,7 @@ function write(path: string, text: string) {
 
 function page(url: string, title: string, description: string, main: string, raw?: string) {
   function link([href, label, name]: string[]) {
-    const active = url === href || (href === '/components/' && url.startsWith(href))
+    const active = url === href || (href === '/components/' && (url.startsWith(href) || url.startsWith('/extended/')))
     return `<a href="${href}"${active ? ` aria-current="${href === url ? 'page' : 'true'}"` : ''}>${destination(name, label)}</a>`
   }
   const links = sections.map(link).join('')
@@ -637,10 +644,17 @@ function artwork(g: Component) {
   return `<div class="preview ${g.key}" aria-hidden="true">${g.preview}</div>`
 }
 
-function tiles(descriptions = false) {
+function tiles(components: Component[], descriptions = false) {
   return `<div class="tiles">${components.map(g => `<a href="${g.url}">${artwork(g)}
     <div><strong>${g.title}${icon('next')}</strong>${descriptions ? `<p>${g.summary}</p>` : ''}</div>
   </a>`).join('')}</div>`
+}
+
+function catalog(descriptions = false) {
+  if (!extended.length) return tiles(material, descriptions)
+  const heading = descriptions ? 'h2' : 'h3'
+  return `<section><${heading}>Material components</${heading}>${tiles(material, descriptions)}</section>
+    <section><${heading}>Extended components</${heading}>${tiles(extended, descriptions)}</section>`
 }
 
 function article(g: Guide | Component) {
@@ -702,13 +716,13 @@ page('/', 'Home', tagline, `
     </div>
     <img src="/assets/expressive.svg" alt="" width="660" height="500">
   </section>
-  <section class="collection"><h2><a href="/components/">Components ${icon('next')}</a></h2>${tiles()}</section>
+  <section class="collection"><h2><a href="/components/">Components ${icon('next')}</a></h2>${catalog()}</section>
   <section class="collection"><h2><a href="/foundations/">Foundations ${icon('next')}</a></h2>
     <div class="topics">${foundations.anchors.map(({ label, id }, i) => `<a href="/foundations/#${id}">${icon(['foundations','palette','type','components','motion','shuffle'][i])}${label}</a>`).join('')}</div>
   </section>`)
 
 page('/components/', 'Components', 'Browse Rune Expressive components and Rust examples.',
-  `<section class="catalog"><h1>Components</h1>${tiles(true)}</section>`)
+  `<section class="catalog"><h1>Components</h1>${catalog(true)}</section>`)
 for (const g of guides) {
   page(g.url, g.title, g.summary, article(g), g.raw)
   write(g.raw, g.source.replaceAll('](/', `](${origin}${base}/`))
