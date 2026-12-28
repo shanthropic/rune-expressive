@@ -17,6 +17,7 @@ use crate::theme::surface_border;
 pub(crate) enum ButtonSizing {
     Intrinsic,
     ExactWidth,
+    Stacked { exact_width: bool },
     Icon,
     IconToggle(IconButtonStyle),
     Split,
@@ -24,7 +25,23 @@ pub(crate) enum ButtonSizing {
 
 impl ButtonSizing {
     pub(super) fn exact_width(self) -> bool {
-        matches!(self, Self::ExactWidth | Self::Icon | Self::IconToggle(_))
+        matches!(
+            self,
+            Self::ExactWidth
+                | Self::Icon
+                | Self::IconToggle(_)
+                | Self::Stacked { exact_width: true }
+        )
+    }
+
+    /// The next target wins the overlap. Move the face up by half that
+    /// distance, leaving the hit boundary halfway through the visual gap.
+    pub(in crate::components) fn center_offset_y(self) -> f32 {
+        if matches!(self, Self::Stacked { .. }) {
+            crate::components::button_group::ButtonGroupDefaults::VERTICAL_SPACE_BETWEEN_DP * 0.5
+        } else {
+            0.0
+        }
     }
 }
 

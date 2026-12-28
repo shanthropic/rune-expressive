@@ -23,6 +23,7 @@ use super::button::{
     ButtonColors, ButtonDefaults, ButtonElevation, ButtonFace, ButtonInteractions, ButtonShapes,
     ButtonSize, ButtonSizing, ButtonStyle, button_direction, button_label, group_label,
 };
+use super::button_group::fit_vertical_corners;
 use crate::color::{ColorScheme, material_copy_alpha};
 use crate::interaction::{DISABLED_CONTENT_OPACITY, RippleError};
 use crate::layout::MinimumInteractiveComponentSize;
@@ -197,9 +198,10 @@ pub struct ToggleButton<'a> {
     width_dp: Option<f32>,
 }
 
-pub(super) enum ToggleLayout<'a> {
+pub(super) enum ToggleLayout {
     Standalone,
-    Row(Option<&'a ButtonShapes>),
+    Row(Option<ButtonShapes>),
+    Column { frame: Shape, stacked: bool },
 }
 
 impl<'a> ToggleButton<'a> {
@@ -314,7 +316,7 @@ impl<'a> ToggleButton<'a> {
         self,
         cx: &Cx<S>,
         interactions: Option<&ButtonInteractions>,
-        layout: ToggleLayout<'_>,
+        layout: ToggleLayout,
         on_change: impl Fn(&mut S, bool) + 'static,
     ) -> Result<El, RippleError> {
         let theme = ThemeValues::current(cx);
@@ -326,6 +328,7 @@ impl<'a> ToggleButton<'a> {
             .resolve(checked)
             .resolve(self.enabled);
         let single_line = matches!(layout, ToggleLayout::Row(_));
+        let stacked = matches!(layout, ToggleLayout::Column { stacked: true, .. });
         let border = self.border.unwrap_or_else(|| {
             ToggleButtonDefaults::border(self.style, self.enabled, checked, scheme)
         });
@@ -355,20 +358,43 @@ impl<'a> ToggleButton<'a> {
                 .px(padding.min((width - em - icon_width).max(0.0) * 0.5));
             width
         } else {
-            target = target.w_fit().shrink();
+            target = if matches!(layout, ToggleLayout::Column { .. }) {
+                target.w_fit().max_w_full()
+            } else {
+                target.w_fit().shrink()
+            };
             visual = visual.px(padding);
             padding * 2.0 + icon_width + self.label.chars().count() as f32 * 10.0
         };
         let exact_width = self.width_dp.is_some();
-        let reserve = minimum;
-        let sizing = if exact_width {
+        let mut reserve = minimum;
+        let sizing = if stacked {
+            let sizing = ButtonSizing::Stacked { exact_width };
+            // 1 dp above and 7 dp below even a wrapped face. The next target
+            // starts 6 dp before this one ends, leaving 1 dp of clear space.
+            let extra = ButtonDefaults::minimum_interactive_size_dp()
+                - ToggleButtonDefaults::SIZE.height_dp();
+            let shift = sizing.center_offset_y();
+            target = target.pt(extra * 0.5 + shift).pb(extra * 0.5 - shift);
+            reserve -= extra;
+            sizing
+        } else if exact_width {
             ButtonSizing::ExactWidth
         } else {
             ButtonSizing::Intrinsic
         };
         let size = [width, height];
         let shapes = match layout {
-            ToggleLayout::Row(Some(shapes)) if self.shapes.is_none() => shapes.clone(),
+            ToggleLayout::Column { frame, .. } => {
+                let bounds =
+                    interactions.map_or(size, |state| state.visual_size(size, exact_width));
+                let frame = fit_vertical_corners(&frame, bounds, cx.env().scale)?;
+                ButtonShapes {
+                    shape: frame.clone(),
+                    pressed_shape: frame,
+                }
+            }
+            ToggleLayout::Row(Some(shapes)) if self.shapes.is_none() => shapes,
             _ => self
                 .shapes
                 .unwrap_or_else(|| ToggleButtonDefaults::shapes_for(self.size, &theme.shapes))

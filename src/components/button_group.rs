@@ -10,17 +10,18 @@
 //! widths in logical dp, independent of the animated sizes. Rune mirrors the
 //! row and its logical corners together in RTL. Provide [`LayoutDirection`]
 //! for the row and the button indications' physical clips to agree.
+//! [`VerticalButtonGroup`] stacks single-choice toggles at their natural widths.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rune::{Color, Cx, Direction, El, Spring, Tx, row};
+use rune::{Color, Cx, Direction, El, Spring, Tx, col, row};
 
 use super::button::{Button, ButtonInteractions, ButtonShapes};
 use super::icon_button::IconButton;
-use super::toggle_button::{ToggleButton, ToggleButtonShapes, ToggleLayout};
+use super::toggle_button::{ToggleButton, ToggleButtonDefaults, ToggleButtonShapes, ToggleLayout};
 use crate::interaction::{
     PressInteraction, PressInteractionReceiver, RippleError, RippleInteraction,
 };
@@ -28,7 +29,9 @@ use crate::layout::{
     MINIMUM_INTERACTIVE_COMPONENT_SIZE_DP, MeasurementToken, MinimumInteractiveComponentSize,
 };
 use crate::motion::{MotionRole, MotionScheme, MotionSpec, ScalarMotion};
-use crate::shape::{CornerBasedShape, CornerSize, CornerTreatment, LayoutDirection, Shape};
+use crate::shape::{
+    AnimatedShape, CornerBasedShape, CornerSize, CornerTreatment, LayoutDirection, Shape, Shapes,
+};
 use crate::theme::ThemeValues;
 
 /// Defaults for standard and connected groups.
@@ -38,6 +41,8 @@ impl ButtonGroupDefaults {
     pub const EXPANDED_RATIO: f32 = 0.15;
     pub const SPACE_BETWEEN_DP: f32 = MeasurementToken::Space150.dp();
     pub const CONNECTED_SPACE_BETWEEN_DP: f32 = MeasurementToken::Space25.dp();
+    /// The sample stacks 48 dp targets at a 42 dp pitch for 40 dp faces.
+    pub const VERTICAL_SPACE_BETWEEN_DP: f32 = -6.0;
     /// End padding of `ButtonDefaults.ContentPadding` used by `animateWidth`.
     pub const COMPRESSION_LIMIT_DP: f32 = MeasurementToken::Space300.dp();
 
@@ -68,6 +73,35 @@ impl ButtonGroupDefaults {
         ToggleButtonShapes {
             shape: shape(CornerSize::SMALL),
             pressed_shape: shape(CornerSize::EXTRA_SMALL),
+            checked_shape: Shape::CornerBased(CornerBasedShape::FULL),
+        }
+    }
+
+    /// VerticalButtonGroupSample uses 100% outer corners and the small toggle's
+    /// pressed shape. A sole member has both outer ends. These are the logical
+    /// shapes before [`VerticalButtonGroup`] fits them to Rune's live clips.
+    pub fn vertical_connected_shapes(
+        index: usize,
+        count: usize,
+        shapes: &Shapes,
+    ) -> ToggleButtonShapes {
+        let top = if index == 0 {
+            CornerSize::FULL
+        } else {
+            CornerSize::SMALL
+        };
+        let bottom = if index == count.saturating_sub(1) {
+            CornerSize::FULL
+        } else {
+            CornerSize::SMALL
+        };
+        ToggleButtonShapes {
+            shape: Shape::CornerBased(CornerBasedShape {
+                corners: [top.clone(), top, bottom.clone(), bottom],
+                treatment: CornerTreatment::Rounded,
+            }),
+            pressed_shape: ToggleButtonDefaults::shapes_for(ToggleButtonDefaults::SIZE, shapes)
+                .pressed_shape,
             checked_shape: Shape::CornerBased(CornerBasedShape::FULL),
         }
     }
@@ -140,7 +174,7 @@ impl ButtonGroupSlot<'_> {
         button.width(self.width_dp).view_inner(
             cx,
             Some(self.interactions),
-            ToggleLayout::Row(shapes.as_ref()),
+            ToggleLayout::Row(shapes),
             on_change,
         )
     }
@@ -513,6 +547,238 @@ impl ButtonGroup {
         state.members.clear();
         state.overflow = None;
     }
+}
+
+/// Connected toggle buttons in a single-selection column. Retain one group
+/// per column. Positions identify members until [`Self::clear`] is called.
+///
+/// Adjacent 48 dp targets overlap by 6 dp. The later target starts in the
+/// gap between faces, including when the label wraps. Oversized rounded
+/// corners are capped after sampling to fit Rune's live clips. Unsupported
+/// cut or custom clips return [`RippleError::Shape`] before motion advances.
+#[derive(Default)]
+pub struct VerticalButtonGroup {
+    members: RefCell<Vec<VerticalMember>>,
+}
+
+impl VerticalButtonGroup {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Supply the selected index and one builder for all choices. The group
+    /// owns the positional shapes and radio semantics. The caller owns selection,
+    /// labels, styles, enabled states and any optional icons.
+    pub fn view<'a, S: 'static>(
+        &self,
+        cx: &Cx<S>,
+        label: impl Into<String>,
+        selected: usize,
+        count: usize,
+        mut button: impl FnMut(usize, bool) -> ToggleButton<'a>,
+        on_select: impl Fn(&mut S, usize) + 'static,
+    ) -> Result<El, RippleError> {
+        let theme = ThemeValues::current(cx);
+        let on_select = Rc::new(on_select);
+        let mut group = col()
+            .items_start()
+            .h_fit()
+            .motion(Spring::NONE)
+            .role("radiogroup")
+            .label(label.into())
+            .focus_group();
+        if let Some(direction) = cx.provided::<LayoutDirection>() {
+            group = group.dir(match *direction {
+                LayoutDirection::Ltr => Direction::Ltr,
+                LayoutDirection::Rtl => Direction::Rtl,
+            });
+        }
+        let mut members = self.members.borrow_mut();
+        members.truncate(count);
+        let mut needs_poll = false;
+        for index in 0..count {
+            let checked = selected == index;
+            let mut button = button(index, checked);
+            button.checked = checked;
+            let shapes =
+                ButtonGroupDefaults::vertical_connected_shapes(index, count, &theme.shapes);
+            let mut new_member =
+                (index == members.len()).then(|| VerticalMember::new(shapes.clone(), checked));
+            let member = new_member.as_mut().unwrap_or_else(|| &mut members[index]);
+            let enabled = button.enabled;
+            let pressed = enabled && member.action.interactions.press_source().is_pressed();
+            let target = vertical_target(&shapes, checked, pressed);
+            let motion = if member.shapes != shapes || cx.is_reduced_motion() {
+                AnimatedShape::new(target.clone())
+            } else {
+                member.motion.clone()
+            };
+            motion.sync(cx);
+            needs_poll |= motion.target() != *target;
+            // Retain the source geometry through interruptions. Feed a single
+            // fitted frame to the shared face so fill, ripple, border and shadow
+            // agree and the face does not start a second shape animation.
+            let select = Rc::clone(&on_select);
+            let activated = Rc::clone(&member.activated);
+            let mut item = button
+                .view_inner(
+                    cx,
+                    Some(&member.action.interactions),
+                    ToggleLayout::Column {
+                        frame: motion.shape(),
+                        stacked: count > 1,
+                    },
+                    move |s, _| {
+                        activated.set(Some(rune::commit_generation()));
+                        select(s, index);
+                    },
+                )?
+                .key(&member.action.key)
+                .role("radio")
+                .focus_selected(checked);
+            // Commit reduced motion and theme changes only after the fitted
+            // face and its matching indication have both been accepted.
+            member.activated.set(None);
+            member.checked = checked;
+            member.enabled = enabled;
+            member.spec = theme.motion(MotionRole::FastSpatial);
+            member.shapes = shapes;
+            member.motion = motion;
+            if let Some(new_member) = new_member {
+                members.push(new_member);
+            }
+            if index > 0 {
+                item = item.mt(ButtonGroupDefaults::VERTICAL_SPACE_BETWEEN_DP);
+            }
+            group = group.child(item);
+        }
+        if needs_poll {
+            group = group.child(crate::motion::poll_after_build());
+        }
+        Ok(group)
+    }
+
+    /// Poll all indications and motion. Rebuild when this returns `Ok(true)`.
+    pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
+        let mut rebuild = false;
+        let mut members = self.members.borrow_mut();
+        let mut next = Vec::new();
+        for (index, member) in members.iter().enumerate() {
+            if !member.action.interactions.poll_button_input(tx) {
+                continue;
+            }
+            let pressed = member.enabled && member.action.interactions.press_source().is_pressed();
+            let target = vertical_target(&member.shapes, member.checked, pressed);
+            let motion = member.motion.clone();
+            let validate = |shape| {
+                let (size, scale) = member.action.interactions.visual_metrics()?;
+                fit_vertical_corners(shape, size, scale)
+            };
+            if motion.target() != *target {
+                // Rune can poll after activation and before the next build. Wait
+                // for the caller's new selection before leaving the press shape.
+                if member.activated.get() == Some(rune::commit_generation()) {
+                    tx.wake_after(Duration::ZERO);
+                    continue;
+                }
+                // A cut treatment could otherwise fail halfway through a blend.
+                validate(target)?;
+                motion.animate_to_tx(target.clone(), member.spec, tx)?;
+            }
+            if motion.poll(tx)? {
+                validate(&motion.shape())?;
+                rebuild = true;
+            }
+            next.push((index, motion));
+        }
+        if tx.window_visible() {
+            for member in members.iter() {
+                rebuild |= member.action.interactions.poll_button_feedback(tx)?;
+            }
+        }
+        for (index, motion) in next {
+            members[index].motion = motion;
+        }
+        Ok(rebuild)
+    }
+
+    /// Cancel feedback before removing, reordering or replacing choices. The
+    /// next build gives each choice a fresh Rune key to isolate held presses.
+    pub fn clear(&self) {
+        self.members.borrow_mut().clear();
+    }
+}
+
+struct VerticalMember {
+    action: RetainedAction,
+    activated: Rc<Cell<Option<u64>>>,
+    shapes: ToggleButtonShapes,
+    checked: bool,
+    enabled: bool,
+    spec: MotionSpec,
+    motion: AnimatedShape,
+}
+
+impl VerticalMember {
+    fn new(shapes: ToggleButtonShapes, checked: bool) -> Self {
+        let initial = vertical_target(&shapes, checked, false);
+        Self {
+            action: RetainedAction::default(),
+            activated: Rc::default(),
+            motion: AnimatedShape::new(initial.clone()),
+            shapes,
+            checked,
+            enabled: true,
+            spec: MotionScheme::default().fast_spatial,
+        }
+    }
+}
+
+fn vertical_target(shapes: &ToggleButtonShapes, checked: bool, pressed: bool) -> &Shape {
+    if pressed {
+        &shapes.pressed_shape
+    } else if checked {
+        &shapes.checked_shape
+    } else {
+        &shapes.shape
+    }
+}
+
+// A 100% end paired with an 8 dp inner corner exceeds Rune's native limit.
+// Keep Material's pair fitting (including its effect on the opposite corner),
+// then cap only the oversized radii. Re-evaluate against the measured size.
+pub(super) fn fit_vertical_corners(
+    shape: &Shape,
+    size: [f32; 2],
+    scale: f32,
+) -> Result<Shape, RippleError> {
+    if !scale.is_finite() || scale <= 0.0 || !scale.recip().is_finite() {
+        return Err(RippleError::InvalidScale);
+    }
+    let fitted = if let Shape::CornerBased(corners) = shape
+        && corners.treatment == CornerTreatment::Rounded
+    {
+        let half = size[0].min(size[1]) * 0.5;
+        let mut radii = corners
+            .resolved_corners(size, LayoutDirection::Ltr)
+            .map_err(RippleError::Shape)?
+            .map(|r| r.min(half));
+        // Rune packs mixed clip radii in device pixels. Uniform clips retain
+        // float precision. Keep fill, border and shadow within the same limit.
+        if radii != [radii[0]; 4] {
+            radii = radii.map(|r| r.min(254.0 / scale));
+        }
+        Shape::CornerBased(CornerBasedShape {
+            corners: radii.map(CornerSize::Dp),
+            treatment: CornerTreatment::Rounded,
+        })
+    } else {
+        shape.clone()
+    };
+    fitted
+        .rune_element_corners(size)
+        .map_err(RippleError::Shape)?;
+    Ok(fitted)
 }
 
 // Rune dispatches release to the current handler at the down path. Keep the

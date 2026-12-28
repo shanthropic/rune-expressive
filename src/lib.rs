@@ -250,6 +250,7 @@ pub use components::button_group::ButtonGroup;
 pub use components::button_group::ButtonGroupDefaults;
 pub use components::button_group::ButtonGroupItem;
 pub use components::button_group::ButtonGroupSlot;
+pub use components::button_group::VerticalButtonGroup;
 pub use components::divider::DividerDefaults;
 pub use components::divider::HorizontalDivider;
 pub use components::divider::VerticalDivider;

@@ -98,7 +98,7 @@ struct ButtonHit(Arc<()>);
 #[derive(Clone)]
 struct ButtonLayout {
     size: [f32; 2],
-    exact_width: bool,
+    sizing: ButtonSizing,
     explicit: Option<RippleLayout>,
     configuration: Option<ResolvedRipple>,
     direction: LayoutDirection,
@@ -355,7 +355,7 @@ impl ButtonInteractions {
         )?;
         self.0.layout.replace(Some(ButtonLayout {
             size: target_size,
-            exact_width: true,
+            sizing: ButtonSizing::ExactWidth,
             explicit: Some(layout),
             configuration,
             direction: button_direction(cx),
@@ -411,11 +411,11 @@ impl ButtonInteractions {
         let text_toggle = spec.checked.is_some()
             && matches!(
                 spec.sizing,
-                ButtonSizing::Intrinsic | ButtonSizing::ExactWidth
+                ButtonSizing::Intrinsic | ButtonSizing::ExactWidth | ButtonSizing::Stacked { .. }
             );
         let layout = ButtonLayout {
             size: self.visual_size(spec.size, spec.sizing.exact_width()),
-            exact_width: spec.sizing.exact_width(),
+            sizing: spec.sizing,
             explicit: template,
             configuration,
             direction: spec.direction,
@@ -497,7 +497,21 @@ impl ButtonInteractions {
         self.0.motion.borrow().as_ref()?.outline()
     }
 
-    pub(super) fn visual_size(&self, fallback: [f32; 2], exact_width: bool) -> [f32; 2] {
+    /// The next build will use the latest measurement, including wrapped text.
+    pub(in crate::components) fn visual_metrics(&self) -> Result<([f32; 2], f32), RippleError> {
+        let layout = self.0.layout.borrow();
+        let layout = layout.as_ref().ok_or(RippleError::MissingLayout)?;
+        Ok((
+            self.visual_size(layout.size, layout.sizing.exact_width()),
+            layout.scale,
+        ))
+    }
+
+    pub(in crate::components) fn visual_size(
+        &self,
+        fallback: [f32; 2],
+        exact_width: bool,
+    ) -> [f32; 2] {
         if let Some(layout) = self
             .0
             .layout
@@ -538,7 +552,7 @@ impl ButtonInteractions {
             state.measured.set(Some([w, h]));
             if state.layout.borrow().as_ref().is_none_or(|layout| {
                 layout.explicit.is_some()
-                    || (layout.size[1] == h && (layout.exact_width || layout.size[0] == w))
+                    || (layout.size[1] == h && (layout.sizing.exact_width() || layout.size[0] == w))
             }) {
                 tx.live_only();
             }
@@ -565,19 +579,31 @@ impl ButtonInteractions {
     /// Drains the indication receiver and publishes one live frame. The result
     /// reports publication only. Rune redraws live layers directly.
     pub fn poll(&self, tx: &mut Tx) -> Result<bool, RippleError> {
-        if self.0.suspended(tx) {
+        if !self.poll_button_input(tx) {
             return Ok(false);
         }
-        self.0.poll_pointer(tx);
         self.0.indication.poll(tx)
+    }
+
+    // The vertical group needs the latest delayed touch before validating
+    // its own shape motion. Publish feedback only after those checks succeed.
+    pub(in crate::components) fn poll_button_input(&self, tx: &mut Tx) -> bool {
+        if self.0.suspended(tx) {
+            return false;
+        }
+        self.0.poll_pointer(tx);
+        true
     }
 
     /// Polls shape, elevation and toggle outline. A true result requests a rebuild.
     pub fn poll_button_motion(&self, tx: &mut Tx) -> Result<bool, RippleError> {
-        if self.0.suspended(tx) {
+        if !self.poll_button_input(tx) {
             return Ok(false);
         }
-        self.0.poll_pointer(tx);
+        self.poll_motion(tx)
+    }
+
+    fn poll_motion(&self, tx: &mut Tx) -> Result<bool, RippleError> {
         let mut motion = self.0.motion.borrow_mut();
         let Some(motion) = motion.as_mut() else {
             return Ok(false);
@@ -608,10 +634,18 @@ impl ButtonInteractions {
 
     /// Polls all button motion, returning only whether the view must rebuild.
     pub fn poll_button(&self, tx: &mut Tx) -> Result<bool, RippleError> {
-        let rebuild = self.poll_button_motion(tx)?;
-        if tx.window_visible() {
-            self.0.indication.poll(tx)?;
+        if !self.poll_button_input(tx) {
+            return Ok(false);
         }
+        self.poll_button_feedback(tx)
+    }
+
+    pub(in crate::components) fn poll_button_feedback(
+        &self,
+        tx: &mut Tx,
+    ) -> Result<bool, RippleError> {
+        let rebuild = self.poll_motion(tx)?;
+        self.0.indication.poll(tx)?;
         Ok(rebuild)
     }
 
@@ -644,7 +678,10 @@ impl ButtonInteractions {
             .map_or(Ok(false), |ripple| ripple.poll(tx))
     }
 
-    /// Ends owned input and discards retained geometry when the action is removed.
+    /// Ends feedback and discards retained geometry when the action is removed.
+    /// Rune owns activation. Give a replacement action a different `El::key`;
+    /// clearing feedback alone cannot prevent a held press activating a new
+    /// handler at the same Rune path.
     pub fn clear(&self) {
         self.0.detach();
         self.0.motion.take();
@@ -677,6 +714,7 @@ impl ButtonInteractions {
             return target;
         };
         let size = layout.size;
+        let offset_y = layout.sizing.center_offset_y();
         let focus_ring = layout.configuration.is_some_and(|c| c.focus.is_some());
         let target = self
             .0
@@ -709,7 +747,7 @@ impl ButtonInteractions {
                 state.down.set(Some(PointerDown {
                     position: [
                         point.x - (point.w - size[0]).max(0.0) * 0.5,
-                        point.y - (point.h - size[1]).max(0.0) * 0.5,
+                        point.y - (point.h - size[1]).max(0.0) * 0.5 - offset_y,
                     ],
                     window: [point.window_x, point.window_y],
                     time,
