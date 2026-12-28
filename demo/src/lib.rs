@@ -977,7 +977,8 @@ fn gallery(s: &State, cx: &mut Cx<State>) -> Result<El, String> {
         .child(inputs::fields(s, cx, scheme, width)?)
         .child(inputs::search(s, cx, scheme, width))
         .child(trip::toggles(s, cx, scheme, width).map_err(demo_error)?)
-        .child(trip::chips(s, cx, scheme, width).map_err(demo_error)?))
+        .child(trip::chips(s, cx, scheme, width).map_err(demo_error)?)
+        .child(trip::toolbar(s, cx, scheme, width).map_err(demo_error)?))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -1000,6 +1001,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         // Keep menus and both modal surfaces outside the scrolling gallery and
         // above the persistent bottom app bar.
         let mut root = col()
+            .overlay_target(rune_expressive::AppBarMenuState::OVERLAY_TARGET)
             .w_full()
             .h_full()
             .fill(scheme.background)
